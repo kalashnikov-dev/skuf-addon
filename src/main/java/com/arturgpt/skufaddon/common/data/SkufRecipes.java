@@ -266,8 +266,8 @@ public class SkufRecipes {
                 .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
                 .inputItems(cableGtSingle, SkufMaterials.pokhuit)
                 .outputItems(SkufSingleblockMachines.VIBE_STABILIZER[GTValues.MV].asStack())
-                .duration(300)
-                .EUt(240)
+                .duration(600)
+                .EUt(120)
                 .save(provider);
 
         // ── HV: dodik_circuit_extreme + crystallizedDodikSweat cable ──────────
@@ -308,8 +308,8 @@ public class SkufRecipes {
                 .inputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
                 .inputItems(cableGtSingle, SkufMaterials.crystallizedDodikSweat)
                 .outputItems(SkufSingleblockMachines.VIBE_STABILIZER[GTValues.HV].asStack())
-                .duration(300)
-                .EUt(960)
+                .duration(600)
+                .EUt(480)
                 .save(provider);
 
         // SKU-68: craft_casing_pohuit_reinforced
