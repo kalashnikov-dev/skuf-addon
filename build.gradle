@@ -148,6 +148,7 @@ dependencies {
     modRuntimeOnly("dev.emi:emi-forge:${emi_version}+${minecraft_version}")
     modCompileOnly("curse.maven:jade-324717:5390389")
     modRuntimeOnly("curse.maven:jade-324717:5390389")
+    modCompileOnly("curse.maven:xaeros-minimap-263420:6515024")
 
     // FTB Quests + deps (runtime only — for testing the quest book in runClient).
     // curse.maven does NOT resolve transitive deps, so every link is listed explicitly.

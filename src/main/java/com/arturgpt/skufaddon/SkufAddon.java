@@ -11,6 +11,7 @@ import com.arturgpt.skufaddon.common.data.SkufSingleblockMachines;
 import com.arturgpt.skufaddon.common.data.SkufSounds;
 import com.arturgpt.skufaddon.observer.ObserverConfig;
 import com.arturgpt.skufaddon.observer.ObserverEvents;
+import com.arturgpt.skufaddon.reports.ReportNetwork;
 
 import com.gregtechceu.gtceu.api.GTCEuAPI;
 import com.gregtechceu.gtceu.api.data.chemical.material.event.MaterialEvent;
@@ -40,6 +41,7 @@ public class SkufAddon {
     public static final GTRegistrate REGISTRATE = GTRegistrate.create(MOD_ID);
 
     public SkufAddon() {
+        ReportNetwork.init();
         ModLoadingContext.get().registerConfig(
                 ModConfig.Type.COMMON,
                 ObserverConfig.SPEC,
