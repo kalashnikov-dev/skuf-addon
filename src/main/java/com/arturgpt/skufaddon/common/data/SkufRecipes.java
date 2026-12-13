@@ -54,6 +54,14 @@ public class SkufRecipes {
                 .EUt(16)
                 .save(provider);
 
+        // Two batches supply the first board before the Normis filter is available.
+        GTRecipeTypes.CENTRIFUGE_RECIPES.recipeBuilder("sweat_from_rotten_flesh")
+                .inputItems(Items.ROTTEN_FLESH, 2)
+                .outputFluids(SkufMaterials.sweat.getFluid(100))
+                .duration(200)
+                .EUt(16)
+                .save(provider);
+
         GTRecipeTypes.CENTRIFUGE_RECIPES.recipeBuilder("puff_smoke_extraction")
                 .inputItems(dust, SkufMaterials.normieDust)
                 .circuitMeta(5)
@@ -65,7 +73,7 @@ public class SkufRecipes {
 
     // SKU-47: 3 tiered circuit boards — Dodik → Lyudskaya → Zapizdosh
     private static void circuitsChain(Consumer<FinishedRecipe> provider) {
-        // LV: dodik_circuit_basic from 2x honestSteelPlate + 2x electrically_wet_sweat + circuit(1)
+        // LV: 2 honest steel plates + 200 mB sweat, circuit 1.
         GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("circuit_1_craft_dodik_board")
                 .inputItems(plate, SkufMaterials.honestSteel, 2)
                 .inputFluids(SkufMaterials.sweat.getFluid(200))
@@ -827,6 +835,12 @@ public class SkufRecipes {
                 "PPP", "PCP", "PPP",
                 'P', ChemicalHelper.get(plate, SkufMaterials.honestSteel),
                 'C', ChemicalHelper.get(cableGtSingle, SkufMaterials.honestSteel));
+
+        // GT's 'f' is a file. Hand filing gives one bit, the CNC gives two per rod.
+        VanillaRecipeHelper.addShapedRecipe(provider, "cnc_bit_by_hand",
+                SkufItems.CNC_BIT.asStack(),
+                "fR",
+                'R', ChemicalHelper.get(rod, SkufMaterials.honestSteel));
 
         // ── LV Machines (Bootstrap only) ──────────────────────────────────────
         // LV CNC Machine
