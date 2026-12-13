@@ -2,33 +2,57 @@
 	default_hide_dependency_lines: false
 	default_quest_shape: ""
 	filename: "sauna"
-	group: ""
+	group: "1861FBCB21E0F648"
 	icon: "skufaddon:egor_core"
 	id: "2D1AD669BD41F729"
 	images: [ ]
 	order_index: 4
-	title: "5 · Сауна и Челябинск (HV/EV)"
+	title: "&5EV&r - Сауна Егора"
 	quest_links: [
 		{
 			id: "648BE7A8F555A86B"
 			linked_quest: "4EF3DC1D61E7E914"
 			shape: "hexagon"
 			size: 1.5d
+			x: -4.0d
+			y: -2.5d
+		},
+		{
+			id: "477387EE4F816AEF"
+			linked_quest: "250BBC055B9F3B53"
+			shape: "circle"
+			size: 1.2d
 			x: 0.0d
+			y: -2.5d
+		},
+		{
+			id: "214346037C36ACB4"
+			linked_quest: "03457DB057BC89BF"
+			shape: "circle"
+			size: 1.0d
+			x: 4.0d
+			y: -2.5d
+		},
+		{
+			id: "40FE27A941E7D387"
+			linked_quest: "7A52C309D1EEED91"
+			shape: "circle"
+			size: 1.2d
+			x: 6.5d
 			y: -2.5d
 		}
 	]
 	quests: [
 	{
 		id: "00DECA6EF01B736F"
-		title: "5.1 · Ядро Сауны Егора"
-		subtitle: "Сердце теплообменника"
+		title: "5.1 · Ядро Егора"
+		subtitle: "Сердце сауны"
 		icon: "skufaddon:egor_core"
-		x: 0.0d
+		x: -4.0d
 		y: 0.0d
 		shape: "hexagon"
-		size: 2.0d
-		description: ["&b[Цель]: Собрать Ядро Егора.", "&7[Крафт]: Ассемблер: 2 gem + 4 плиты стали + вайб.", "&o«Управляет мощными тепловыми потоками.»"]
+		size: 1.6d
+		description: ["&bСобери Ядро Егора.", "&7На программе 8 сборщика EV соедини 2 кристалла Правильной Материи, 4 плиты Честной Стали и 1 000 мБ Стабилизированного Вайба при 1 920 EU/t."]
 		dependencies: ["4EF3DC1D61E7E914"]
 		tasks: [
 		{
@@ -37,25 +61,45 @@
 			type: "item"
 		}
 		]
+	},
+	{
+		id: "241688A1B1CF8C46"
+		title: "5.2 · Нормисная Сингулярность"
+		subtitle: "Для Сауны Егора"
+		icon: "skufaddon:normis_singularity"
+		x: -1.0d
+		y: 0.0d
+		shape: "hexagon"
+		size: 1.6d
+		description: ["&bСожми Нормисную Сингулярность. Для Сауны нужны две.", "&7Переработай 1 000 мБ Жижняка Потерь в центрифуге на программе 5, чтобы получить пыль Шлака Игнора.", "&7На одну сингулярность сборщику EV нужны программа 16, 16 Нормис-пыли и 4 пыли Шлака Игнора. Расход энергии составляет 1 920 EU/t."]
+		dependencies: ["250BBC055B9F3B53"]
+		tasks: [
+		{
+			id: "6C01112BCB742183"
+			item: "skufaddon:normis_singularity"
+			type: "item"
+		}
+		]
 		rewards: [
 		{
-			id: "5C8B269082164DE7"
-			type: "xp"
-			xp: 300
+			id: "0AC2E0BA655AE0CE"
+			type: "item"
+			item: "skufaddon:slag_ignore_dust"
+			count: 2
 		}
 		]
 	},
 	{
 		id: "3220CD7516A48BB7"
-		title: "5.2 · Сауна Егора (Мультиблок)"
-		subtitle: "Термальный гигант"
+		title: "5.3 · Сауна Егора"
+		subtitle: "Сборка контроллера при 2 048 EU/t"
 		icon: "skufaddon:sauna_egora"
 		x: -2.5d
 		y: 2.5d
 		shape: "gear"
-		size: 1.5d
-		description: ["&b[Цель]: Возвести Сауну Егора.", "&7[Крафт]: Ядро + 2 правильные вещи + рамы похуита.", "&o«Жаркая парилка для загородных жидкостей.»"]
-		dependencies: ["00DECA6EF01B736F"]
+		size: 1.8d
+		description: ["&bСобери контроллер Сауны Егора.", "&7В сборщике EV на программе 8 соедини Ядро Егора, 2 Нормисные Сингулярности, 4 рамы Похуита и 2 000 мБ Стабилизированного Вайба.", "&o«Артур зашёл остыть. Егор поддал пару.»"]
+		dependencies: ["00DECA6EF01B736F", "241688A1B1CF8C46"]
 		tasks: [
 		{
 			id: "6D70A0FDC31145A5"
@@ -65,90 +109,68 @@
 		]
 		rewards: [
 		{
-			id: "2E3D17491187FEEE"
-			type: "xp"
-			xp: 400
+			id: "52F9C33AFB6E699F"
+			type: "item"
+			item: "gtceu:titanium_plate"
+			count: 2
+			random_bonus: 1
 		}
 		]
 	},
 	{
-		id: "250BBC055B9F3B53"
-		title: "5.3 · Плотный Жижняк"
-		subtitle: "Сверхгустой концентрат"
-		icon: "skufaddon:dense_jizhnyak_bucket"
-		x: 2.5d
-		y: 2.5d
+		id: "3E9A997E1EC5ACAB"
+		title: "5.4 · Микрокапсула Правильной Материи"
+		subtitle: "Химия EV"
+		icon: "skufaddon:correct_matter_microcapsule"
+		x: 1.5d
+		y: 0.0d
 		shape: "circle"
-		size: 1.0d
-		description: ["&b[Цель]: Получить плотный жижняк.", "&7[Крафт]: Сепарация жижняка (2000) в центрифуге.", "&o«Густота достигает предела.»"]
-		dependencies: ["00DECA6EF01B736F"]
-		tasks: [
-		{
-			id: "77EDBAC19F3D845C"
-			amount: 1000L
-			fluid: "skufaddon:dense_jizhnyak"
-			type: "fluid"
-		}
-		]
-		rewards: [
-		{
-			id: "10B5ED0901BF8D07"
-			type: "xp"
-			xp: 200
-		}
-		]
-	},
-	{
-		id: "2F5A2CE56ED82988"
-		title: "5.4 · Челябинский Сланец"
-		subtitle: "Минерал рафинирования"
-		icon: "skufaddon:chelyabinsk_shale_dust"
-		x: 2.5d
-		y: 5.0d
-		shape: "circle"
-		size: 1.0d
-		description: ["&b[Цель]: Добыть Челябинский Сланец.", "&7[Крафт]: Копай суровые челябинские жилы.", "&o«Каменный компонент для сжатия бетона.»"]
+		size: 1.2d
+		description: ["&bЗапечатай кристалл Правильной Материи в микрокапсуле.", "&7В химреакторе EV смешай 1 000 мБ Плотного Жижняка и 200 мБ Стабилизированного Вайба. Получишь 500 мБ Благородного Газа Падика.", "&7В том же реакторе соедини кристалл, ещё 500 мБ Плотного Жижняка и 250 мБ газа. Оба рецепта требуют 1 920 EU/t."]
 		dependencies: ["250BBC055B9F3B53"]
 		tasks: [
 		{
-			id: "3CA121DD00ADFAB5"
-			count: 4L
-			item: { Count: 1, id: "skufaddon:chelyabinsk_shale_dust" }
+			id: "13F0B9F60578BC04"
+			item: "skufaddon:correct_matter_microcapsule"
 			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "47770BAA514667AA"
-			type: "xp"
-			xp: 200
 		}
 		]
 	},
 	{
-		id: "7CC16F39DD4A3854"
-		title: "5.5 · Запрещённый Хладагент (Sauna Capstone)"
-		subtitle: "Капстоун EV-эры"
-		icon: "skufaddon:coolant_of_denial_bucket"
-		x: 0.0d
-		y: 6.0d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&b[Цель]: Сварить Хладагент Отрицания.", "&7[Крафт]: Химия: слёзы + похуит + вода.", "&o«Охлаждает самые горячие пуканы эндгейма.»"]
-		dependencies: ["3220CD7516A48BB7" "2F5A2CE56ED82988"]
+		id: "54033911D882AEC1"
+		title: "5.5 · Антизумерное Ядро"
+		subtitle: "Компонент Абсолютного Похуита"
+		icon: "skufaddon:antizoomer_core"
+		x: 4.0d
+		y: 0.0d
+		shape: "gear"
+		size: 1.5d
+		description: ["&bСобери Антизумерное Ядро.", "&7В сборщике EV на программе 10 соедини 2 кристалла Правильной Материи, 2 плиты Честной Стали и 4 пыли Уральского Изотопа при 2 048 EU/t.", "&7Изотоп можно добыть в центрифуге MV или в Челябинском Провале. Оставь ещё 2 порции для IV."]
+		dependencies: ["03457DB057BC89BF"]
 		tasks: [
 		{
-			id: "321BA0690DB62A9F"
-			amount: 1000L
-			fluid: "skufaddon:coolant_of_denial"
-			type: "fluid"
+			id: "02CB0803520E5883"
+			item: "skufaddon:antizoomer_core"
+			type: "item"
 		}
 		]
-		rewards: [
+	},
+	{
+		id: "32DD521CD60EBB86"
+		title: "5.6 · Правильная Разрабская Схема"
+		subtitle: "Компонент Абсолютного Похуита"
+		icon: "skufaddon:correct_developer_schematic"
+		x: 6.5d
+		y: 0.0d
+		shape: "square"
+		size: 1.5d
+		description: ["&bИзготовь Правильную Разрабскую Схему.", "&7В сборщике EV на программе 11 соедини Обугленную Плату Разработчика, кристалл Правильной Материи и 500 мБ Стабилизированного Вайба при 2 048 EU/t.", "&o«Впервые в истории проекта схема совпала с тем, что построил Артур.»"]
+		dependencies: ["7A52C309D1EEED91"]
+		tasks: [
 		{
-			id: "33DF41D1F7780D04"
-			type: "xp"
-			xp: 500
+			id: "77EF49F5896F773C"
+			item: "skufaddon:correct_developer_schematic"
+			type: "item"
 		}
 		]
 	}

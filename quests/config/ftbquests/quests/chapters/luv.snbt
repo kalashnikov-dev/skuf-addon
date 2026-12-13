@@ -2,16 +2,16 @@
 	default_hide_dependency_lines: false
 	default_quest_shape: ""
 	filename: "luv"
-	group: ""
+	group: "1861FBCB21E0F648"
 	icon: "skufaddon:casing_pohuit_reinforced"
 	id: "29C330695C31AAB9"
 	images: [ ]
 	order_index: 6
-	title: "7 · Распадение Смысла (LuV)"
+	title: "&dLuV&r - Распадение Смысла"
 	quest_links: [
 		{
 			id: "63559722D1E082EB"
-			linked_quest: "241688A1B1CF8C46"
+			linked_quest: "177500648274811D"
 			shape: "hexagon"
 			size: 1.5d
 			x: 0.0d
@@ -22,14 +22,14 @@
 	{
 		id: "569584363DD20C43"
 		title: "7.1 · Усиленный Похуитовый Корпус"
-		subtitle: "Вход в LuV эру"
+		subtitle: "Запас корпусов для LuV"
 		icon: "skufaddon:casing_pohuit_reinforced"
 		x: 0.0d
 		y: 0.0d
 		shape: "hexagon"
 		size: 2.0d
-		description: ["&b[Цель]: Собрать усиленный корпус.", "&7[Крафт]: 6 плит похуита + фрейм + Людская плата.", "&o«Выдерживает колоссальные меметические нагрузки.»"]
-		dependencies: ["241688A1B1CF8C46"]
+		description: ["&bПолучи один Усиленный Похуитовый Корпус.", "&7Рецепт доступен уже в сборщике HV при 512 EU/t. Из 6 плит Похуита, 1 рамы Похуита и Людской Платы получишь сразу 2 корпуса.", "&6Дальше по ветке требуются две пыли, для которых в этой версии пока нет способа получения в выживании."]
+		dependencies: ["177500648274811D"]
 		tasks: [
 		{
 			id: "7D28FF60F83E5775"
@@ -37,24 +37,17 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "2481CB499BC44535"
-			type: "xp"
-			xp: 600
-		}
-		]
 	},
 	{
 		id: "1827EB64F97DAA79"
 		title: "7.2 · Меметический Нейтрон"
-		subtitle: "Субатомный смысл"
+		subtitle: "В разработке"
 		icon: "skufaddon:memetic_neutron_dust"
 		x: -2.5d
 		y: 2.5d
 		shape: "gear"
 		size: 1.5d
-		description: ["&b[Цель]: Синтезировать меметический нейтрон.", "&7[Крафт]: Меметический Коллайдер: столкновение смыслов.", "&o«Фиолетовый кристаллоид фундаментальной логики.»"]
+		description: ["&bДля зачёта нужна 1 порция пыли Меметического Нейтрона.", "&6Материал зарегистрирован, но рецепта его получения из доступных ресурсов пока нет. Меметический Коллайдер ещё не добавлен.", "&o«Артур, в какой ветке у тебя коллайдер?»"]
 		dependencies: ["569584363DD20C43"]
 		tasks: [
 		{
@@ -63,24 +56,17 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "1039CDD3EB6176AC"
-			type: "xp"
-			xp: 700
-		}
-		]
 	},
 	{
 		id: "726D9EE6D44512C7"
 		title: "7.3 · Дефектный Смысл"
-		subtitle: "Побочный продукт распада"
+		subtitle: "В разработке"
 		icon: "skufaddon:defective_meaning_dust"
 		x: 2.5d
 		y: 2.5d
 		shape: "gear"
 		size: 1.5d
-		description: ["&b[Цель]: Отсепарировать дефектный смысл.", "&7[Крафт]: Центрифуга: 2x defective_meaning ➔ normie_dust + slag_ignore.", "&o«Опасные отходы сепарируются на полезный шлак.»"]
+		description: ["&bДля зачёта нужна 1 порция пыли Дефектного Смысла.", "&6Источника этой пыли в выживании пока нет. В центрифуге HV доступна только переработка.", "&7Из 2 порций пыли Дефектного Смысла получаются 1 Нормис-пыль и 1 пыль Шлака Игнора."]
 		dependencies: ["569584363DD20C43"]
 		tasks: [
 		{
@@ -89,37 +75,23 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "0389F83713FD7E6A"
-			type: "xp"
-			xp: 700
-		}
-		]
 	},
 	{
 		id: "736185B14439C664"
-		title: "7.4 · Стабилизатор Смысла (LuV Capstone)"
-		subtitle: "Капстоун LuV-эры"
+		title: "7.4 · Запас Абсолютного Похуита"
+		subtitle: "Временная цель LuV"
 		icon: "skufaddon:absolute_pohuit"
 		x: 0.0d
 		y: 5.5d
 		shape: "hexagon"
 		size: 1.8d
-		description: ["&b[Цель]: Собрать Стабилизатор Смысла.", "&7[Крафт]: ABSOLUTE_POHUIT + memetic_neutron + NORMIS_SINGULARITY.", "&o«Капстоун LuV. Смысл зафиксирован навечно!»"]
-		dependencies: ["1827EB64F97DAA79" "726D9EE6D44512C7"]
+		description: ["&bПосле двух предыдущих заданий покажи 1 Абсолютный Похуит из главы IV.", "&7Сборщик IV на программе 12 принимает Правильную Вещь, 2 пыли Уральского Изотопа, Антизумерное Ядро, Правильную Разрабскую Схему и 1 000 мБ Стабилизированного Вайба.", "&6Стабилизатор Смысла ещё в разработке. Книга проверяет только наличие Похуита."]
+		dependencies: ["1827EB64F97DAA79", "726D9EE6D44512C7"]
 		tasks: [
 		{
 			id: "6BFDF3185B06CCC7"
 			item: "skufaddon:absolute_pohuit"
 			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "31D5A6B5E93B69F7"
-			type: "xp"
-			xp: 1000
 		}
 		]
 	}

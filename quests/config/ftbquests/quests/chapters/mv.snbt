@@ -2,86 +2,50 @@
 	default_hide_dependency_lines: false
 	default_quest_shape: ""
 	filename: "mv"
-	group: ""
+	group: "1861FBCB21E0F648"
 	icon: "skufaddon:dodik_circuit_2"
 	id: "70511E6F3F9AE75B"
 	images: [ ]
 	order_index: 2
-	title: "3 · Разрабская неоднозначность (MV)"
+	title: "&bMV&r - Разрабская неоднозначность"
 	quest_links: [
 		{
 			id: "50952F1D6DB08DA7"
 			linked_quest: "65B6084F47DF0A09"
 			shape: "hexagon"
 			size: 1.5d
-			x: 0.0d
+			x: -2.0d
 			y: -2.5d
+		},
+		{
+			id: "053B1BA8A7572312"
+			linked_quest: "1BD92A9308B238F8"
+			shape: "square"
+			size: 1.2d
+			x: 2.0d
+			y: 2.5d
+		},
+		{
+			id: "54D9ECC3DFC212E4"
+			linked_quest: "2902B7DEDFFF4531"
+			shape: "circle"
+			size: 1.2d
+			x: -4.0d
+			y: 10.0d
 		}
 	]
 	quests: [
 	{
-		id: "00867FB74E28DC98"
-		title: "3.1 · Схема Додика II"
-		subtitle: "Сердце MV вычислений"
-		icon: "skufaddon:dodik_circuit_2"
-		x: 0.0d
-		y: 0.0d
-		shape: "hexagon"
-		size: 2.0d
-		description: ["&b[Цель]: Собрать плату Додика II.", "&7[Крафт]: 2x dodik_1 + плиты похуита.", "&o«Удваивает вычислительный похуизм в MV.»"]
-		dependencies: ["65B6084F47DF0A09"]
-		tasks: [
-		{
-			id: "49DF60663E3EB978"
-			item: "skufaddon:dodik_circuit_2"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "5A25537253AD7606"
-			type: "xp"
-			xp: 120
-		}
-		]
-	},
-	{
-		id: "5D3F2A111A11D6D6"
-		title: "3.2 · Скуфизатор (Мультиблок)"
-		subtitle: "Каталитический конвертер"
-		icon: "skufaddon:skufizator"
-		x: -2.5d
-		y: 2.5d
-		shape: "gear"
-		size: 1.5d
-		description: ["&b[Цель]: Построить мультиблок Скуфизатор.", "&7[Крафт]: Ассемблер: скрипт Мыпошко + правильные вещи.", "&o«Удваивает выход похуита из скуфита.»"]
-		dependencies: ["00867FB74E28DC98"]
-		tasks: [
-		{
-			id: "5E963B805C9E15CC"
-			item: "skufaddon:skufizator"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "59049C6136D82735"
-			type: "xp"
-			xp: 150
-		}
-		]
-	},
-	{
 		id: "087EC074FA395C07"
-		title: "3.3 · Рафинированный Похуит"
-		subtitle: "Инертный эндгейм сплав"
+		title: "3.1 · Первый Похуит"
+		subtitle: "Сначала в шахту"
 		icon: "skufaddon:pokhuit_ingot"
-		x: -2.5d
-		y: 5.0d
+		x: -2.0d
+		y: 0.0d
 		shape: "square"
 		size: 1.2d
-		description: ["&b[Цель]: Получить слиток Похуита.", "&7[Крафт]: Скуфитор: слиток скуфита + пот.", "&o«Абсолютно инертный материал.»"]
-		dependencies: ["5D3F2A111A11D6D6"]
+		description: ["&bПолучи 4 слитка Похуита из руды.", "&7Ищи жилы в глубинном сланце от Y=−16 до Y=24. Похуит также встречается в жилах Скуфита.", "&7Подготовь плиты для Людской Платы. Позже Скуфизатор позволит получать Похуит из Скуфита."]
+		dependencies: ["65B6084F47DF0A09"]
 		tasks: [
 		{
 			id: "794140FB42274BBD"
@@ -92,23 +56,97 @@
 		]
 		rewards: [
 		{
-			id: "45B3F579CBAE0962"
-			type: "xp"
-			xp: 100
+			id: "3EC210527FA9FFA3"
+			type: "item"
+			item: "skufaddon:pokhuit_plate"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "00867FB74E28DC98"
+		title: "3.2 · Людская Плата"
+		subtitle: "Электроника MV"
+		icon: "skufaddon:dodik_circuit_2"
+		x: -2.0d
+		y: 2.5d
+		shape: "hexagon"
+		size: 1.6d
+		description: ["&bСобери Людскую Плату в химическом реакторе.", "&7В отдельном слоте схемы химреактора MV выставь программу 2. В два предметных слота положи 2 Платы Додика I и 2 плиты Похуита.", "&o«Теперь с тобой хотя бы станок заговорит по-человечески.»"]
+		dependencies: ["087EC074FA395C07"]
+		tasks: [
+		{
+			id: "49DF60663E3EB978"
+			item: "skufaddon:dodik_circuit_2"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "1C9EF793BBFA1327"
+			type: "item"
+			item: "gtceu:advanced_integrated_circuit"
+		}
+		]
+	},
+	{
+		id: "1C53E0C758408943"
+		title: "3.3 · Пот-Дистиллятор MV"
+		subtitle: "Перегонка Жижняка"
+		icon: "skufaddon:mv_pot_distillery"
+		x: 0.0d
+		y: 5.0d
+		shape: "gear"
+		size: 1.5d
+		description: ["&bСобери Пот-Дистиллятор MV.", "&7Для корпуса MV отправь в сборщик 8 плит Похуита и одинарный кабель Похуита.", "&7Добавь к корпусу раму Скуфита, Людскую Плату и ещё один кабель Похуита."]
+		dependencies: ["00867FB74E28DC98", "1BD92A9308B238F8"]
+		tasks: [
+		{
+			id: "69596DB44BF3AA01"
+			item: "skufaddon:mv_pot_distillery"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "13BECFAA81CE7B01"
+		title: "3.4 · Правильная Материя"
+		subtitle: "Кристаллы и пыль"
+		icon: "skufaddon:correct_matter_gem"
+		x: 0.0d
+		y: 7.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bВырасти 2 кристалла Правильной Материи.", "&7В Пот-Дистилляторе 1 000 мБ Жижняка дают 1 пыль Правильной Материи и 500 мБ дыма при 48 EU/t.", "&7На кристалл в автоклаве уйдут 1 пыль и 250 мБ воды при 60 EU/t. Отложи ещё пыль для Вайба."]
+		dependencies: ["1C53E0C758408943"]
+		tasks: [
+		{
+			id: "468366A76D3D23DC"
+			count: 2L
+			item: { Count: 1, id: "skufaddon:correct_matter_gem" }
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "04F47EABFA78263C"
+			type: "item"
+			item: "skufaddon:correct_matter_dust"
+			count: 2
 		}
 		]
 	},
 	{
 		id: "1601089008B5B382"
-		title: "3.4 · Стабилизатор Вайба"
-		subtitle: "Гармонизатор"
+		title: "3.5 · Стабилизатор Вайба"
+		subtitle: "Стабильность по расписанию"
 		icon: "skufaddon:mv_vibe_stabilizer"
-		x: 2.5d
-		y: 2.5d
+		x: 0.0d
+		y: 10.0d
 		shape: "gear"
 		size: 1.5d
-		description: ["&b[Цель]: Собрать Стабилизатор Вайба.", "&7[Крафт]: MV корпус + схема Додика II.", "&o«Удерживает колебания вайба под контролем.»"]
-		dependencies: ["00867FB74E28DC98"]
+		description: ["&bСобери Стабилизатор Вайба MV.", "&7В сборщике MV соедини корпус MV, плиту Правильной Материи, раму Похуита, Людскую Плату и одинарный кабель Похуита.", "&7Сборка займёт 30 секунд при 120 EU/t. Всего понадобится 72 000 EU.", "&7Дай стабилизатору 1 пыль Правильной Материи и 1 000 мБ Пота. На выходе получишь 1 000 мБ Стабилизированного Вайба."]
+		dependencies: ["13BECFAA81CE7B01"]
 		tasks: [
 		{
 			id: "23B7B839EF69063E"
@@ -116,25 +154,18 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "39347F48EF6E54D2"
-			type: "xp"
-			xp: 150
-		}
-		]
 	},
 	{
 		id: "03457DB057BC89BF"
-		title: "3.5 · Уральский Изотоп"
-		subtitle: "Тяжёлый концентрат"
+		title: "3.6 · Уральский Изотоп"
+		subtitle: "Побочная ветка"
 		icon: "skufaddon:ural_isotope_dust"
-		x: 2.5d
-		y: 5.0d
+		x: 5.0d
+		y: 2.5d
 		shape: "circle"
 		size: 1.0d
-		description: ["&b[Цель]: Выделить Уральский Изотоп.", "&7[Крафт]: Центрифугирование жижняка.", "&o«Высокоэнергетический компонент эндгейма.»"]
-		dependencies: ["1601089008B5B382"]
+		description: ["&bНакопи 4 порции пыли Уральского Изотопа.", "&7На программе 2 центрифуга извлечёт из 4 000 мБ Жижняка одну порцию изотопа и вернёт 500 мБ Пота.", "&7Изотоп пригодится для Антизумерного Ядра. Первую Правильную Вещь можно собрать без него."]
+		dependencies: ["1BD92A9308B238F8"]
 		tasks: [
 		{
 			id: "288FD6410594B160"
@@ -143,25 +174,18 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "2E4E61268CC43B0F"
-			type: "xp"
-			xp: 100
-		}
-		]
 	},
 	{
 		id: "511AB278B933C188"
-		title: "3.6 · Скрипт Мыпошко"
-		subtitle: "Программный алгоритм"
+		title: "3.7 · Скрипт Мыпошко"
+		subtitle: "Автоматизация по-артуровски"
 		icon: "skufaddon:myposhko_script"
-		x: -1.0d
-		y: 7.0d
+		x: 2.0d
+		y: 12.5d
 		shape: "circle"
 		size: 1.2d
-		description: ["&b[Цель]: Написать скрипт Мыпошко.", "&7[Крафт]: Ассемблер: нормисная пыль + вайб.", "&o«Скрипт оптимизирует производственный цикл.»"]
-		dependencies: ["087EC074FA395C07"]
+		description: ["&bСобери Скрипт Мыпошко.", "&7В сборщик положи 2 Нормис-пыли, кристалл Правильной Материи и Людскую Плату. Подай 250 мБ Стабилизированного Вайба.", "&o«На моём компе работало.»"]
+		dependencies: ["1601089008B5B382"]
 		tasks: [
 		{
 			id: "733AAF08442EF451"
@@ -169,25 +193,18 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "2B76063D3F65B6BD"
-			type: "xp"
-			xp: 100
-		}
-		]
 	},
 	{
 		id: "6879F9BC196E4CFB"
-		title: "3.7 · Правильная Вещь (MV Capstone)"
-		subtitle: "Капстоун MV-эры"
+		title: "3.8 · Правильная Вещь"
+		subtitle: "Главная цель MV"
 		icon: "skufaddon:pravilnaya_vesh"
-		x: 0.0d
-		y: 9.0d
+		x: -2.0d
+		y: 12.5d
 		shape: "hexagon"
 		size: 1.8d
-		description: ["&b[Цель]: Создать Правильную Вещь.", "&7[Крафт]: Ассемблер: gem + плиты + вайб + dodik_2.", "&o«Символ эталона MV. Открывает путь в HV!»"]
-		dependencies: ["511AB278B933C188" "03457DB057BC89BF"]
+		description: ["&bСобери первую Правильную Вещь.", "&7В сборщике соедини 2 кристалла Правильной Материи, 2 плиты Честной Стали, Резак ЧПУ и Людскую Плату. Добавь 250 мБ Стабилизированного Вайба.", "&7Для Скуфизатора понадобятся две такие Вещи. Забери запасной Резак ЧПУ в наградах для второй сборки.", "&o«Артур, не трогай. Хоть одна вещь на базе сделана правильно.»"]
+		dependencies: ["1601089008B5B382", "2902B7DEDFFF4531"]
 		tasks: [
 		{
 			id: "3B11C92B24F3D4A7"
@@ -197,9 +214,76 @@
 		]
 		rewards: [
 		{
-			id: "22A927A98207005F"
-			type: "xp"
-			xp: 200
+			id: "01E1864A227D12E2"
+			type: "item"
+			item: "skufaddon:cnc_cutter"
+		}
+		]
+	},
+	{
+		id: "5D3F2A111A11D6D6"
+		title: "3.9 · Скуфизатор"
+		subtitle: "Производство Похуита"
+		icon: "skufaddon:skufizator"
+		x: 0.0d
+		y: 15.0d
+		shape: "gear"
+		size: 1.5d
+		description: ["&bСобери контроллер Скуфизатора.", "&7Подготовь 2 000 мБ Жижняка Потерь. В центрифуге MV на программе 3 проведи четыре цикла по 2 000 мБ Жижняка. За каждый цикл получишь 500 мБ потерь и 1 000 мБ Плотного Жижняка.", "&7В сборщике на программе 6 соедини Скрипт Мыпошко, 2 Правильные Вещи, 4 рамы Скуфита и весь Жижняк Потерь.", "&7Собранный мультиблок из 1 слитка Скуфита и 250 мБ Пота сделает 2 слитка Похуита."]
+		dependencies: ["6879F9BC196E4CFB", "511AB278B933C188"]
+		tasks: [
+		{
+			id: "5E963B805C9E15CC"
+			item: "skufaddon:skufizator"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "0360365632D45AB1"
+			type: "item"
+			item: "skufaddon:skufit_ingot"
+			count: 6
+			random_bonus: 2
+		}
+		]
+	},
+	{
+		id: "372D4B54D47551E1"
+		title: "3.10 · Высоковольтный Конденсатор"
+		subtitle: "Заготовка для монитора"
+		icon: "skufaddon:capacitor"
+		x: -5.0d
+		y: 0.0d
+		shape: "circle"
+		size: 1.0d
+		description: ["&bСобери Высоковольтный Конденсатор.", "&7В сборщике MV на программе 4 соедини 2 плиты Честной Стали и пыль Похуита. Рецепт требует 128 EU/t.", "&7Для Разбитого Монитора понадобится Подгоревший Конденсатор. Отправь обычный в дуговую печь с 2 000 мБ Дыма от Пыхчения.", "&o«Артур, он и должен был так пахнуть?»"]
+		dependencies: ["087EC074FA395C07"]
+		tasks: [
+		{
+			id: "079AAABA41D9C273"
+			item: "skufaddon:capacitor"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "250BBC055B9F3B53"
+		title: "3.11 · Плотный Жижняк"
+		subtitle: "Два продукта за цикл"
+		icon: "skufaddon:dense_jizhnyak_bucket"
+		x: 5.0d
+		y: 5.0d
+		shape: "circle"
+		size: 1.0d
+		description: ["&bНабери 1 000 мБ Плотного Жижняка.", "&7В центрифуге MV на программе 3 переработай 2 000 мБ Жижняка при 120 EU/t. Во второй выход пойдёт 500 мБ Жижняка Потерь.", "&7Сохраняй обе жидкости. Густая фракция нужна для Челябинского Провала, а из потерь можно получить Шлак Игнора."]
+		dependencies: ["1BD92A9308B238F8"]
+		tasks: [
+		{
+			id: "77EDBAC19F3D845C"
+			amount: 1000L
+			fluid: "skufaddon:dense_jizhnyak"
+			type: "fluid"
 		}
 		]
 	}

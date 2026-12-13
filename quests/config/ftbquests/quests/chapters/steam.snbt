@@ -2,50 +2,52 @@
 	default_hide_dependency_lines: false
 	default_quest_shape: ""
 	filename: "steam"
-	group: ""
+	group: "1861FBCB21E0F648"
 	icon: "skufaddon:skufit_ingot"
 	id: "0B2D9C477EA74775"
 	images: [ ]
 	order_index: 0
-	title: "1 · Грязный двор (Steam)"
+	title: "Steam - Грязный двор"
 	quest_links: [ ]
 	quests: [
 	{
 		id: "24998D6C22595BD8"
-		title: "1.1 · Скуфит из Земли"
+		title: "1.1 · Скуфит из земли"
 		subtitle: "Первый металл Урала"
-		icon: "skufaddon:skufit_ingot"
+		icon: "skufaddon:raw_skufit"
 		x: 0.0d
 		y: 0.0d
 		shape: "hexagon"
 		size: 2.0d
-		description: ["&b[Цель]: Найти жилу скуфитовой руды.", "&7[Крафт]: Копай на глубине в жилах skufit_vein.", "&o«Урал не даёт даром. Первые шаги сквозь руду.»"]
+		description: ["&bДобудь 8 кусков сырого Скуфита.", "&7Ищи жилы в обычном мире на высоте от Y=16 до Y=90. На поверхности присмотрись к камешкам Скуфита.", "&o«Артур уже нашёл жилу. Координаты забыл.»"]
 		tasks: [
 		{
 			id: "270FF2986703C5F0"
 			count: 8L
-			item: { Count: 1, id: "skufaddon:skufit_ingot" }
+			item: { Count: 1, id: "skufaddon:raw_skufit" }
 			type: "item"
 		}
 		]
 		rewards: [
 		{
-			id: "5D82A4C597E4DE61"
-			type: "xp"
-			xp: 20
+			id: "1224A12F83B90002"
+			type: "item"
+			item: "minecraft:torch"
+			count: 6
+			random_bonus: 2
 		}
 		]
 	},
 	{
 		id: "664BF6490CB41688"
-		title: "1.2 · Пыль Нормиса"
-		subtitle: "Органический катализатор"
+		title: "1.2 · Нормис-пыль"
+		subtitle: "Переработка органики"
 		icon: "skufaddon:normie_dust_dust"
-		x: -2.5d
-		y: 2.0d
+		x: -2.0d
+		y: 2.5d
 		shape: "circle"
 		size: 1.0d
-		description: ["&b[Цель]: Добыть первую нормисную пыль.", "&7[Крафт]: Измельчай плоть или фильтруй отходы.", "&o«Из органики выжимаем катализатор заводов.»"]
+		description: ["&bСобери 4 порции Нормис-пыли.", "&7В дробителе 2 куска гнилой плоти дают 1 пыль. На первые четыре порции уйдёт 8 кусков.", "&o«Вот и первая польза от ночной смены.»"]
 		dependencies: ["24998D6C22595BD8"]
 		tasks: [
 		{
@@ -57,49 +59,24 @@
 		]
 		rewards: [
 		{
-			id: "33DCCFDC3105D716"
-			type: "xp"
-			xp: 20
-		}
-		]
-	},
-	{
-		id: "663196DB6811AEF5"
-		title: "1.3 · Скуфий Пот"
-		subtitle: "Жидкий ресурс разработки"
-		icon: "skufaddon:sweat_bucket"
-		x: 2.5d
-		y: 2.0d
-		shape: "circle"
-		size: 1.0d
-		description: ["&b[Цель]: Собрать ведро пота.", "&7[Крафт]: Выделяется в фильтрах и миксерах.", "&o«Пот и труд всё перетрут.»"]
-		dependencies: ["24998D6C22595BD8"]
-		tasks: [
-		{
-			id: "103EB56C6A560B11"
-			amount: 1000L
-			fluid: "skufaddon:sweat"
-			type: "fluid"
-		}
-		]
-		rewards: [
-		{
-			id: "26C829B9A19E3A1D"
-			type: "xp"
-			xp: 20
+			id: "4BAD09C7824A9120"
+			type: "item"
+			item: "minecraft:rotten_flesh"
+			count: 4
+			random_bonus: 2
 		}
 		]
 	},
 	{
 		id: "4B5F2702876AE320"
-		title: "1.4 · Скуфитовый Слиток"
+		title: "1.3 · Слитки Скуфита"
 		subtitle: "Основа сплавов"
 		icon: "skufaddon:skufit_ingot"
-		x: 0.0d
-		y: 3.0d
+		x: 2.0d
+		y: 2.5d
 		shape: "square"
 		size: 1.2d
-		description: ["&b[Цель]: Переплавить руду в чистые слитки.", "&7[Крафт]: Печь или плавильня.", "&o«Чистый скуфит готовит почву для стали.»"]
+		description: ["&bВыплавь 2 слитка Скуфита из добытой руды.", "&7Оставь их для сплавной печи."]
 		dependencies: ["24998D6C22595BD8"]
 		tasks: [
 		{
@@ -111,23 +88,24 @@
 		]
 		rewards: [
 		{
-			id: "6DD493D0D2E78440"
-			type: "xp"
-			xp: 30
+			id: "579376CCA26BD063"
+			type: "item"
+			item: "minecraft:coal"
+			count: 3
 		}
 		]
 	},
 	{
 		id: "49C5E0626E9485DA"
-		title: "1.5 · Честная Сталь (Steam Capstone)"
-		subtitle: "Капстоун паровой эры"
+		title: "1.4 · Честная Сталь"
+		subtitle: "Переход к LV"
 		icon: "skufaddon:honest_steel_ingot"
 		x: 0.0d
-		y: 5.5d
+		y: 5.0d
 		shape: "hexagon"
 		size: 1.8d
-		description: ["&b[Цель]: Получить Честную Сталь.", "&7[Крафт]: Скуфит + нормисная пыль в сплавильне.", "&o«Капстоун паровой эры. Пропуск в LV!»"]
-		dependencies: ["4B5F2702876AE320" "664BF6490CB41688"]
+		description: ["&bПолучи 4 слитка Честной Стали.", "&7Сплавная печь за цикл превращает 1 слиток Скуфита и 2 Нормис-пыли в 2 слитка Честной Стали.", "&o«Дальше сталь пойдёт на плиты, кабели и нервы.»"]
+		dependencies: ["4B5F2702876AE320", "664BF6490CB41688"]
 		tasks: [
 		{
 			id: "208C425C79DCF889"
@@ -138,9 +116,10 @@
 		]
 		rewards: [
 		{
-			id: "0C4E9D926BA789A2"
-			type: "xp"
-			xp: 50
+			id: "6B87257340F351D2"
+			type: "item"
+			item: "skufaddon:honest_steel_plate"
+			count: 2
 		}
 		]
 	}

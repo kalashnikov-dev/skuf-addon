@@ -2,12 +2,12 @@
 	default_hide_dependency_lines: false
 	default_quest_shape: ""
 	filename: "zpm"
-	group: ""
+	group: "1861FBCB21E0F648"
 	icon: "skufaddon:vibe_singularity"
 	id: "679B9D6F24079B47"
 	images: [ ]
 	order_index: 7
-	title: "8 · Сингулярный Порядок (ZPM)"
+	title: "&cZPM&r - Сингулярный Порядок"
 	quest_links: [
 		{
 			id: "775536AF902DD0C2"
@@ -21,14 +21,14 @@
 	quests: [
 	{
 		id: "0B4BA88EEB9D346C"
-		title: "8.1 · Сингулярный Втыкатель"
-		subtitle: "Вход в ZPM эру"
+		title: "8.1 · Сингулярность Вайба"
+		subtitle: "Шестнадцать вёдер Вайба"
 		icon: "skufaddon:vibe_singularity"
 		x: 0.0d
 		y: 0.0d
 		shape: "hexagon"
 		size: 2.0d
-		description: ["&b[Цель]: Построить Сингулярный Втыкатель.", "&7[Крафт]: Мультиблок сжатия вайба ZPM класса.", "&o«Гасит тильт и прессует вайб в точку.»"]
+		description: ["&bПолучи 1 Сингулярность Вайба.", "&7Положи в автоклав ZPM 2 кристалла Правильной Материи и подай 16 000 мБ Стабилизированного Вайба. Через 40 секунд забери сингулярность.", "&o«Артур, куда делся весь вайб с базы?»"]
 		dependencies: ["736185B14439C664"]
 		tasks: [
 		{
@@ -37,24 +37,17 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "06497A615C040281"
-			type: "xp"
-			xp: 800
-		}
-		]
 	},
 	{
 		id: "32CF3A022C9B9580"
-		title: "8.2 · Сингулярность Вайба"
-		subtitle: "Астральный сгусток"
+		title: "8.2 · Запас для Ядра Порядка"
+		subtitle: "Повторная проверка"
 		icon: "skufaddon:vibe_singularity"
 		x: -2.5d
 		y: 2.5d
 		shape: "gear"
 		size: 1.5d
-		description: ["&b[Цель]: Сжать Сингулярность Вайба.", "&7[Крафт]: Автоклав: 16B вайба + 4B пота + 2x correct_matter.", "&o«Сияющий астральный шар чистейшего настроения.»"]
+		description: ["&bОставь 1 Сингулярность Вайба в инвентаре для зачёта.", "&7Подойдёт та же сингулярность, что в задании 8.1. Она понадобится в сборщике для Ядра Заводского Порядка.", "&o«Артур, погоди. Дай ещё раз посмотреть.»"]
 		dependencies: ["0B4BA88EEB9D346C"]
 		tasks: [
 		{
@@ -63,24 +56,17 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "7C2D199FD1E4AD00"
-			type: "xp"
-			xp: 900
-		}
-		]
 	},
 	{
 		id: "170EA64FF478B040"
-		title: "8.3 · Ядро Заводского Порядка (ZPM Capstone)"
-		subtitle: "Капстоун ZPM-эры"
+		title: "8.3 · Ядро Заводского Порядка"
+		subtitle: "Сборка ZPM"
 		icon: "skufaddon:factory_order_core"
 		x: 0.0d
 		y: 5.5d
 		shape: "hexagon"
 		size: 1.8d
-		description: ["&b[Цель]: Собрать Ядро Заводского Порядка.", "&7[Крафт]: Ассемблер: vibe_singularity + correct_matter + dodik_3.", "&o«Капстоун ZPM. Идеальный фабричный порядок!»"]
+		description: ["&bСобери Ядро Заводского Порядка.", "&7В сборщике ZPM соедини 1 Сингулярность Вайба, 4 кристалла Правильной Материи, 8 плит Честной Стали и 1 Запиздош-мейнфрейм из главы HV.", "&6Для этого рецепта нужна сингулярность из задания 8.1."]
 		dependencies: ["32CF3A022C9B9580"]
 		tasks: [
 		{
@@ -91,9 +77,10 @@
 		]
 		rewards: [
 		{
-			id: "5D665668A252BC60"
-			type: "xp"
-			xp: 1200
+			id: "36A96375B64FF551"
+			type: "item"
+			item: "gtceu:naquadah_alloy_plate"
+			count: 2
 		}
 		]
 	}

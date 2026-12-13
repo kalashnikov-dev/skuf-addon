@@ -2,12 +2,12 @@
 	default_hide_dependency_lines: false
 	default_quest_shape: ""
 	filename: "lv"
-	group: ""
+	group: "1861FBCB21E0F648"
 	icon: "skufaddon:dodik_circuit_1"
 	id: "276F2086A41D63FA"
 	images: [ ]
 	order_index: 1
-	title: "2 · ЧПУ-станкчанин (LV)"
+	title: "&7LV&r - ЧПУ-станкчанин"
 	quest_links: [
 		{
 			id: "1F2A4B5FAE6EAC5F"
@@ -21,14 +21,14 @@
 	quests: [
 	{
 		id: "22C40CF98FAE31A0"
-		title: "2.1 · Обугленный Корпус LV"
-		subtitle: "Вход в эру электричества"
+		title: "2.1 · Тлеющий Пукан"
+		subtitle: "Корпус LV"
 		icon: "skufaddon:lv_smoldering_pukan"
-		x: 0.0d
+		x: -2.0d
 		y: 0.0d
 		shape: "hexagon"
-		size: 2.0d
-		description: ["&b[Цель]: Собрать первый LV корпус.", "&7[Крафт]: 8 плит стали + кабель.", "&o«Корпус дымит, но держит напряжение LV.»"]
+		size: 1.6d
+		description: ["&bСобери корпус LV из Честной Стали.", "&7Окружи одинарный кабель восемью плитами. Сборщик из тех же материалов выдаёт сразу два корпуса.", "&o«Он уже тлеет. Как и ты.»"]
 		dependencies: ["49C5E0626E9485DA"]
 		tasks: [
 		{
@@ -39,75 +39,50 @@
 		]
 		rewards: [
 		{
-			id: "3FA45F5CF3887E4B"
-			type: "xp"
-			xp: 50
+			id: "1DADD78DE07B5D73"
+			type: "item"
+			item: "skufaddon:honest_steel_single_cable"
+			count: 2
 		}
 		]
 	},
 	{
-		id: "3A24387077BC9E58"
-		title: "2.2 · LV ЧПУ Станок"
-		subtitle: "Точная обработка деталей"
-		icon: "skufaddon:lv_cnc_machine"
-		x: -2.5d
-		y: 2.5d
-		shape: "gear"
-		size: 1.5d
-		description: ["&b[Цель]: Собрать ЧПУ станок.", "&7[Крафт]: Корпус + схема + фреза.", "&o«Автоматизирует фрезеровку спиц и резцов.»"]
-		dependencies: ["22C40CF98FAE31A0"]
+		id: "65B6084F47DF0A09"
+		title: "2.2 · Плата Додика I"
+		subtitle: "Первые капли тильта"
+		icon: "skufaddon:dodik_circuit_1"
+		x: 2.0d
+		y: 0.0d
+		shape: "hexagon"
+		size: 1.6d
+		description: ["&bИзготовь первую плату в химическом реакторе.", "&7Начни с центрифуги LV без схемы. За 10 секунд она выжмет 100 мБ Пота из 2 кусков гнилой плоти. На первую плату уйдут 4 куска за два цикла.", "&7Подай 200 мБ Пота в химический реактор, добавь 2 плиты Честной Стали и выставь программу 1.", "&7Первую плату используй для сборки Фильтра Нормиса. Он выжимает 100 мБ Пота из одного куска плоти и даёт Нормис-пыль в придачу."]
+		dependencies: ["49C5E0626E9485DA"]
 		tasks: [
 		{
-			id: "69A6A3F12354CFD5"
-			item: "skufaddon:lv_cnc_machine"
+			id: "7733E796A6679182"
+			item: "skufaddon:dodik_circuit_1"
 			type: "item"
 		}
 		]
 		rewards: [
 		{
-			id: "56F564A808EF763C"
-			type: "xp"
-			xp: 60
-		}
-		]
-	},
-	{
-		id: "2902B7DEDFFF4531"
-		title: "2.3 · ЧПУ Резец & Фреза"
-		subtitle: "Расходник станков"
-		icon: "skufaddon:cnc_cutter"
-		x: -4.5d
-		y: 2.5d
-		shape: "circle"
-		size: 1.0d
-		description: ["&b[Цель]: Выточить фрезу на ЧПУ.", "&7[Крафт]: Пруток стали на ЧПУ станке.", "&o«Лезвие режет заготовки без пощады.»"]
-		dependencies: ["3A24387077BC9E58"]
-		tasks: [
-		{
-			id: "10132C8F5D05366D"
-			item: "skufaddon:cnc_cutter"
+			id: "7089A2A369F8308B"
 			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "26530E784D929B56"
-			type: "xp"
-			xp: 40
+			item: "gtceu:basic_electronic_circuit"
 		}
 		]
 	},
 	{
 		id: "66F8B403BFDBD395"
-		title: "2.4 · LV Фильтр Нормиса"
-		subtitle: "Очистка компонентов"
+		title: "2.3 · Фильтр Нормиса"
+		subtitle: "Производство Пота"
 		icon: "skufaddon:lv_normis_filtration_machine"
-		x: 2.5d
+		x: 0.0d
 		y: 2.5d
 		shape: "gear"
 		size: 1.5d
-		description: ["&b[Цель]: Собрать электро-фильтр.", "&7[Крафт]: Корпус + фильтр сетка.", "&o«Фильтрует тонкую фракцию пылей.»"]
-		dependencies: ["22C40CF98FAE31A0"]
+		description: ["&bСобери Фильтр Нормиса LV.", "&7На верстаке положи плату над корпусом, Нормис-пыль под ним, по бокам по кабелю Честной Стали.", "&7Для сборщика возьми корпус LV, Плату Додика I, 2 Нормис-пыли и 1 кабель Честной Стали."]
+		dependencies: ["22C40CF98FAE31A0", "65B6084F47DF0A09"]
 		tasks: [
 		{
 			id: "69C8FFB84BDD5B74"
@@ -117,23 +92,89 @@
 		]
 		rewards: [
 		{
-			id: "7147EFFBF9B74769"
-			type: "xp"
-			xp: 60
+			id: "7676F514AFDED4D3"
+			type: "item"
+			item: "minecraft:bucket"
+		}
+		]
+	},
+	{
+		id: "663196DB6811AEF5"
+		title: "2.4 · Пот пошёл"
+		subtitle: "Первое полное ведро"
+		icon: "skufaddon:sweat_bucket"
+		x: 0.0d
+		y: 5.0d
+		shape: "circle"
+		size: 1.0d
+		description: ["&bСобери 1 000 мБ Пота.", "&7В Фильтре Нормиса ведро воды даёт 200 мБ Пота. Пяти циклов хватит на ведро Пота.", "&7Можно переработать гнилую плоть. За штуку получишь 100 мБ Пота и Нормис-пыль.", "&o«Артур уверяет, что играл в расслабленном режиме.»"]
+		dependencies: ["66F8B403BFDBD395"]
+		tasks: [
+		{
+			id: "103EB56C6A560B11"
+			amount: 1000L
+			fluid: "skufaddon:sweat"
+			type: "fluid"
+		}
+		]
+	},
+	{
+		id: "3A24387077BC9E58"
+		title: "2.5 · ЧПУ-станок"
+		subtitle: "Ручная работа Артура"
+		icon: "skufaddon:lv_cnc_machine"
+		x: -4.0d
+		y: 2.5d
+		shape: "gear"
+		size: 1.5d
+		description: ["&bСобери ЧПУ-станок LV.", "&7Первый ЧПУ-резец сделай вручную. Положи на верстаке в один ряд напильник слева и пруток Честной Стали справа.", "&7На верстаке положи плату над корпусом, ЧПУ-резец под ним, по бокам по кабелю Честной Стали.", "&7В сборщике соедини корпус LV, Плату Додика I, 2 ЧПУ-резца и 1 кабель Честной Стали. Сам станок на программе 1 даст два резца из одного прутка."]
+		dependencies: ["22C40CF98FAE31A0", "65B6084F47DF0A09"]
+		tasks: [
+		{
+			id: "69A6A3F12354CFD5"
+			item: "skufaddon:lv_cnc_machine"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "719DD35A014A8C3A"
+			type: "item"
+			item: "skufaddon:honest_steel_rod"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "2902B7DEDFFF4531"
+		title: "2.6 · Резак ЧПУ"
+		subtitle: "Два резца и одна плита"
+		icon: "skufaddon:cnc_cutter"
+		x: -4.0d
+		y: 5.0d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bСделай Резак ЧПУ для Правильной Вещи.", "&7Программа 1 на ЧПУ превращает пруток Честной Стали в 2 ЧПУ-резца.", "&7Переключись на программу 2 и добавь к обоим резцам плиту Честной Стали."]
+		dependencies: ["3A24387077BC9E58"]
+		tasks: [
+		{
+			id: "10132C8F5D05366D"
+			item: "skufaddon:cnc_cutter"
+			type: "item"
 		}
 		]
 	},
 	{
 		id: "56AECEC3B7BD357E"
-		title: "2.5 · LV Дистиллятор Пота"
-		subtitle: "Фракционирование"
+		title: "2.7 · Пот-Дистиллятор LV"
+		subtitle: "Побочная ветка"
 		icon: "skufaddon:lv_pot_distillery"
-		x: 2.5d
-		y: 5.0d
+		x: 4.0d
+		y: 2.5d
 		shape: "gear"
 		size: 1.5d
-		description: ["&b[Цель]: Перегонка жижняка.", "&7[Крафт]: Корпус + труба + нагреватель.", "&o«Выделяет материю из жижи.»"]
-		dependencies: ["66F8B403BFDBD395"]
+		description: ["&bСобери Пот-Дистиллятор LV для переработки дыма.", "&7В сборщике соедини корпус LV, раму Скуфита, Плату Додика I и кабель Честной Стали.", "&7Из 1 000 мБ Дыма от Пыхчения получишь 500 мБ угарного газа. Для перегонки Жижняка дальше соберём версию MV."]
+		dependencies: ["22C40CF98FAE31A0", "65B6084F47DF0A09"]
 		tasks: [
 		{
 			id: "5156FFAD98E8A8AE"
@@ -143,23 +184,23 @@
 		]
 		rewards: [
 		{
-			id: "585B84DB18FB823E"
-			type: "xp"
-			xp: 60
+			id: "5A22F19B82F8A431"
+			type: "item"
+			item: "gtceu:lv_electric_pump"
 		}
 		]
 	},
 	{
 		id: "1BD92A9308B238F8"
-		title: "2.6 · Жижняк"
-		subtitle: "Жидкий полупродукт"
+		title: "2.8 · Жижняк"
+		subtitle: "Сырьё для перегонки"
 		icon: "skufaddon:jizhnyak_bucket"
 		x: 0.0d
-		y: 3.5d
+		y: 7.5d
 		shape: "square"
 		size: 1.2d
-		description: ["&b[Цель]: Замиксить Жижняк.", "&7[Крафт]: Нормисная пыль + пот + дым.", "&o«Густая субстанция для химических реакций.»"]
-		dependencies: ["22C40CF98FAE31A0"]
+		description: ["&bНабери 1 000 мБ Жижняка.", "&7Центрифуга на программе 5 даёт 250 мБ Дыма от Пыхчения из одной Нормис-пыли. Проведи четыре цикла.", "&7В миксере смешай 1 Нормис-пыль, 1 000 мБ Пота и 1 000 мБ дыма. Получишь 2 000 мБ Жижняка."]
+		dependencies: ["663196DB6811AEF5"]
 		tasks: [
 		{
 			id: "618CFD335C189619"
@@ -170,62 +211,11 @@
 		]
 		rewards: [
 		{
-			id: "4F71E80802006043"
-			type: "xp"
-			xp: 50
-		}
-		]
-	},
-	{
-		id: "13BECFAA81CE7B01"
-		title: "2.7 · Правильная Материя"
-		subtitle: "Эссенция правильности"
-		icon: "skufaddon:correct_matter_gem"
-		x: 0.0d
-		y: 6.0d
-		shape: "circle"
-		size: 1.2d
-		description: ["&b[Цель]: Выкристаллизовать правильную материю.", "&7[Крафт]: Дистилляция жижняка ➔ Автоклав.", "&o«Чистейший кристаллоид правильности.»"]
-		dependencies: ["1BD92A9308B238F8" "56AECEC3B7BD357E"]
-		tasks: [
-		{
-			id: "468366A76D3D23DC"
-			count: 2L
-			item: { Count: 1, id: "skufaddon:correct_matter_gem" }
+			id: "7B6DDB045A9F460F"
 			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "3B87365417C9DE9B"
-			type: "xp"
-			xp: 80
-		}
-		]
-	},
-	{
-		id: "65B6084F47DF0A09"
-		title: "2.8 · Схема Додика I (LV Capstone)"
-		subtitle: "Капстоун LV-эры"
-		icon: "skufaddon:dodik_circuit_1"
-		x: 0.0d
-		y: 8.5d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&b[Цель]: Собрать микросхему Додика I.", "&7[Крафт]: Химреактор: плиты + пот + схема.", "&o«Первый полноценный процессор. Открывает MV!»"]
-		dependencies: ["13BECFAA81CE7B01" "2902B7DEDFFF4531"]
-		tasks: [
-		{
-			id: "7733E796A6679182"
-			item: "skufaddon:dodik_circuit_1"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "5B392729740A36C7"
-			type: "xp"
-			xp: 100
+			item: "skufaddon:normie_dust_dust"
+			count: 2
+			random_bonus: 2
 		}
 		]
 	}

@@ -2,34 +2,50 @@
 	default_hide_dependency_lines: false
 	default_quest_shape: ""
 	filename: "endgame"
-	group: ""
-	icon: "skufaddon:arturian_mainframe"
+	group: "1861FBCB21E0F648"
+	icon: "skufaddon:absolute_pohuit"
 	id: "43AF5A6C91030254"
 	images: [ ]
 	order_index: 5
-	title: "6 · Абсолютный Похуизм (эндгейм)"
+	title: "&9IV&r - Абсолютный Похуизм"
 	quest_links: [
 		{
-			id: "4ADD5627B91E5350"
-			linked_quest: "7CC16F39DD4A3854"
-			shape: "hexagon"
+			id: "2A5912B4200B0623"
+			linked_quest: "511AB278B933C188"
+			shape: "circle"
+			size: 1.2d
+			x: -3.0d
+			y: -2.5d
+		},
+		{
+			id: "3496D5CF7DF46C53"
+			linked_quest: "54033911D882AEC1"
+			shape: "gear"
 			size: 1.5d
 			x: 0.0d
+			y: -2.5d
+		},
+		{
+			id: "4145BA9F76D0766B"
+			linked_quest: "32DD521CD60EBB86"
+			shape: "square"
+			size: 1.5d
+			x: 3.0d
 			y: -2.5d
 		}
 	]
 	quests: [
 	{
 		id: "2EB8136D7BD9CDB3"
-		title: "6.1 · Главный Фрейм Артура"
-		subtitle: "Вычислитель Похуизма"
+		title: "6.1 · Артурийский Мейнфрейм"
+		subtitle: "Вычислительная ветка IV"
 		icon: "skufaddon:arturian_mainframe"
-		x: 0.0d
+		x: -3.0d
 		y: 0.0d
 		shape: "hexagon"
-		size: 2.0d
-		description: ["&b[Цель]: Собрать Mainframe Артура.", "&7[Крафт]: 8 плит стали + 4 gem + скрипт + вайб.", "&o«Главный мозг эндгейм автоматики.»"]
-		dependencies: ["7CC16F39DD4A3854"]
+		size: 1.8d
+		description: ["&bСобери Артурийский Мейнфрейм.", "&7В сборщике IV на программе 14 соедини 8 плит Честной Стали, 4 кристалла Правильной Материи, Скрипт Мыпошко и 2 000 мБ Стабилизированного Вайба. Рецепт требует 8 192 EU/t.", "&o«Теперь Артур может принимать восемь тысяч неправильных решений за тик.»"]
+		dependencies: ["511AB278B933C188"]
 		tasks: [
 		{
 			id: "0BDD5AF1D1A644E7"
@@ -37,25 +53,18 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "441DEE83D828F2E7"
-			type: "xp"
-			xp: 600
-		}
-		]
 	},
 	{
 		id: "177500648274811D"
-		title: "6.2 · Абсолютный Похуизм"
-		subtitle: "Высшая инертность"
+		title: "6.2 · Абсолютный Похуит"
+		subtitle: "Переход к LuV"
 		icon: "skufaddon:absolute_pohuit"
-		x: -2.5d
-		y: 2.5d
-		shape: "square"
-		size: 1.2d
-		description: ["&b[Цель]: Сплавить Absolute Pohuit.", "&7[Крафт]: Правильная вещь + изотоп + антизумер-ядро.", "&o«Полное равнодушие к законам физики.»"]
-		dependencies: ["2EB8136D7BD9CDB3"]
+		x: 1.5d
+		y: 0.0d
+		shape: "hexagon"
+		size: 2.0d
+		description: ["&bСобери Абсолютный Похуит.", "&7Возьми из EV Антизумерное Ядро и Правильную Разрабскую Схему. Добавь Правильную Вещь, 2 пыли Уральского Изотопа и 1 000 мБ Стабилизированного Вайба.", "&7В сборщике IV выставь программу 12 и обеспечь 8 192 EU/t.", "&o«Артур посмотрел на счёт за электричество. Материал работает.»"]
+		dependencies: ["54033911D882AEC1", "32DD521CD60EBB86"]
 		tasks: [
 		{
 			id: "0399874816AB3712"
@@ -65,113 +74,10 @@
 		]
 		rewards: [
 		{
-			id: "3C8D59EDD3A8876E"
-			type: "xp"
-			xp: 700
-		}
-		]
-	},
-	{
-		id: "3E9A997E1EC5ACAB"
-		title: "6.3 · Микрокапсула Материи"
-		subtitle: "Герметичный контейнер"
-		icon: "skufaddon:correct_matter_microcapsule"
-		x: 2.5d
-		y: 2.5d
-		shape: "circle"
-		size: 1.0d
-		description: ["&b[Цель]: Запечатать капсулу.", "&7[Крафт]: Gem + плотная жижа + благородный газ.", "&o«Хранит стабильную материю.»"]
-		dependencies: ["2EB8136D7BD9CDB3"]
-		tasks: [
-		{
-			id: "13F0B9F60578BC04"
-			item: "skufaddon:correct_matter_microcapsule"
+			id: "721102BB9FBBE08A"
 			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "50480E3D8BFC3635"
-			type: "xp"
-			xp: 500
-		}
-		]
-	},
-	{
-		id: "54033911D882AEC1"
-		title: "6.4 · Антизумерное Ядро"
-		subtitle: "Защитный модуль"
-		icon: "skufaddon:antizoomer_core"
-		x: -2.5d
-		y: 5.0d
-		shape: "gear"
-		size: 1.5d
-		description: ["&b[Цель]: Собрать антизумерное ядро.", "&7[Крафт]: Gem + плиты + изотоп.", "&o«Блокирует клиповое мышление.»"]
-		dependencies: ["177500648274811D"]
-		tasks: [
-		{
-			id: "02CB0803520E5883"
-			item: "skufaddon:antizoomer_core"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "46A33DECF935858A"
-			type: "xp"
-			xp: 600
-		}
-		]
-	},
-	{
-		id: "32DD521CD60EBB86"
-		title: "6.5 · Схема Разработчика"
-		subtitle: "Архитектурный чертёж"
-		icon: "skufaddon:correct_developer_schematic"
-		x: 2.5d
-		y: 5.0d
-		shape: "circle"
-		size: 1.0d
-		description: ["&b[Цель]: Начертить правильную схему.", "&7[Крафт]: Обугленная схема + gem + вайб.", "&o«Идеальный чертёж без багов.»"]
-		dependencies: ["3E9A997E1EC5ACAB"]
-		tasks: [
-		{
-			id: "77EF49F5896F773C"
-			item: "skufaddon:correct_developer_schematic"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "634C68DEF72C516F"
-			type: "xp"
-			xp: 600
-		}
-		]
-	},
-	{
-		id: "241688A1B1CF8C46"
-		title: "6.6 · Сингулярность Нормиса (Endgame Capstone)"
-		subtitle: "Капстоун Абсолютного Похуизма"
-		icon: "skufaddon:normis_singularity"
-		x: 0.0d
-		y: 6.0d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&b[Цель]: Сжать Сингулярность Нормиса.", "&7[Крафт]: 16 нормисной пыли + 4 шлак-игнора.", "&o«Капстоун эндгейма. Открывает LuV!»"]
-		dependencies: ["54033911D882AEC1" "32DD521CD60EBB86"]
-		tasks: [
-		{
-			id: "6C01112BCB742183"
-			item: "skufaddon:normis_singularity"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "485FBB9EDA15DD90"
-			type: "xp"
-			xp: 800
+			item: "gtceu:rhodium_dust"
+			random_bonus: 1
 		}
 		]
 	}

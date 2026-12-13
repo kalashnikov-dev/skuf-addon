@@ -2,12 +2,12 @@
 	default_hide_dependency_lines: false
 	default_quest_shape: ""
 	filename: "uv"
-	group: ""
+	group: "1861FBCB21E0F648"
 	icon: "skufaddon:casing_proval_concrete"
 	id: "64DA654C7EC432FB"
 	images: [ ]
 	order_index: 8
-	title: "9 · Обращение Энтропии (UV)"
+	title: "&3UV&r - Обращение Энтропии"
 	quest_links: [
 		{
 			id: "05A49D6D15028CDC"
@@ -22,13 +22,13 @@
 	{
 		id: "582F7D2A860C101F"
 		title: "9.1 · Провальный Бетон"
-		subtitle: "Вход в UV эру"
+		subtitle: "Стройматериалы для UV"
 		icon: "skufaddon:casing_proval_concrete"
 		x: 0.0d
 		y: 0.0d
 		shape: "hexagon"
 		size: 2.0d
-		description: ["&b[Цель]: Замешать Провальный Бетон.", "&7[Крафт]: Миксер: челябинский сланец + сталь + бетон.", "&o«Сверхпрочный блочный каркас для мегафабрик.»"]
+		description: ["&bПолучи 1 блок Провального Бетона. Подойдёт запас из главы HV.", "&7В миксере HV смешай 4 пыли Челябинского Сланца, 1 пыль Честной Стали и 1 цельный стальной корпус. За цикл при 512 EU/t получишь 2 блока."]
 		dependencies: ["170EA64FF478B040"]
 		tasks: [
 		{
@@ -37,37 +37,23 @@
 			type: "item"
 		}
 		]
-		rewards: [
-		{
-			id: "4CF00313D0DE9A0A"
-			type: "xp"
-			xp: 1000
-		}
-		]
 	},
 	{
 		id: "714F9BF067AAC3B9"
-		title: "9.2 · Каркас Финальной Фабрики (UV Capstone)"
-		subtitle: "Капстоун UV-эры"
+		title: "9.2 · Материал для каркаса"
+		subtitle: "Временная цель UV"
 		icon: "skufaddon:casing_proval_concrete"
 		x: 0.0d
 		y: 4.5d
 		shape: "hexagon"
 		size: 1.8d
-		description: ["&b[Цель]: Построить Каркас Фабрики 15x15x15.", "&7[Крафт]: Провальный бетон + правильная вещь.", "&o«Капстоун UV. Остов величайшего завода!»"]
+		description: ["&bДля зачёта оставь в инвентаре 1 блок Провального Бетона из задания 9.1.", "&7Финальная Фабрика ещё в разработке. Книга проверяет наличие блока. Строить каркас и тратить Правильную Вещь для этого задания не нужно.", "&o«Артур уже сдал объект. На участке пока один блок.»"]
 		dependencies: ["582F7D2A860C101F"]
 		tasks: [
 		{
 			id: "5F2A4C43D6B2F3A8"
 			item: "skufaddon:casing_proval_concrete"
 			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "6AE795A6E7CA445B"
-			type: "xp"
-			xp: 1500
 		}
 		]
 	}
