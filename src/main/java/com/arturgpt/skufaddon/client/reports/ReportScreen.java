@@ -67,14 +67,13 @@ final class ReportScreen extends Screen {
             boolean self = row.id().equals(minecraft.player.getUUID());
             boolean online = onlinePlayers.contains(row.id());
             Component status = label(self ? "you" : online ? "online" : "offline");
-            Button player = button(left + 12, top + 44 + (i - firstPlayer) * 22, panelWidth - 24,
+            button(left + 12, top + 44 + (i - firstPlayer) * 22, panelWidth - 24,
                     label("player", row.name(), status), () -> {
                         target = row;
                         mask = 0;
                         page = Page.REASONS;
                         rebuildWidgets();
                     });
-            player.active = !self;
         }
         if (rows.size() > perPage) {
             button(left + 12, bottom(), 24, Component.literal("<"), () -> {

@@ -43,7 +43,7 @@ public final class ReportLedger extends SavedData {
 
     public boolean submit(UUID sender, UUID target, int reasons, long gameTime) {
         PlayerRow row = players.get(sender);
-        if (row == null || sender.equals(target) || !players.containsKey(target) || !ReportReason.valid(reasons)) {
+        if (row == null || !players.containsKey(target) || !ReportReason.valid(reasons)) {
             return false;
         }
         CompoundTag entry = new CompoundTag();
