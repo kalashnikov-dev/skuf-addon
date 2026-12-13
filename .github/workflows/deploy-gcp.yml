@@ -201,7 +201,10 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq rsync
           SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new"
           ssh $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p /tmp/skuf-quests-chapters && rm -f /tmp/skuf-quests-chapters/*.snbt"
-          # Только chapters/*.snbt — не data.snbt / chapter_groups (книга пака сохраняется)
+          # Keep the group template separate from the chapter files.
+          rsync -az -e "ssh $SSH_OPTS" \
+            quests/merge_chapter_group.py quests/config/ftbquests/quests/chapter_groups.snbt \
+            "$DEPLOY_USER@$DEPLOY_HOST:/tmp/skuf-quests-chapters/group/"
           rsync -az -e "ssh $SSH_OPTS" \
             quests/config/ftbquests/quests/chapters/*.snbt \
             "$DEPLOY_USER@$DEPLOY_HOST:/tmp/skuf-quests-chapters/"

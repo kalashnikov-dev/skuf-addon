@@ -11,9 +11,9 @@ git push → GitHub Actions
            └─ изменился observer → rsync кода → docker compose up --build
 ```
 
-Квесты **аддитивные**: на сервер уезжают только `quests/.../chapters/*.snbt`
-(steam / lv / mv / hv / sauna / endgame).  
-`data.snbt`, `chapter_groups.snbt`, `reward_tables` и главы Community Pack **не затираются**.
+При обновлении квестов на сервере Python 3 добавляет «Путь скуфа» в
+`chapter_groups.snbt` один раз. В группу входят 10 глав SkufAddon.
+Остальные группы, главы Community Pack, `data.snbt` и `reward_tables` сохраняются.
 
 `.env` с ключами Azure **остаётся только на VM**, Actions его не заливает.
 

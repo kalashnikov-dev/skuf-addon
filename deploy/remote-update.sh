@@ -56,8 +56,7 @@ if [[ "$UPDATE_MOD" == "1" ]]; then
 fi
 
 if [[ "$UPDATE_QUESTS" == "1" ]]; then
-  # Аддитивно: только наши chapter *.snbt рядом с главами Community Pack.
-  # НЕ трогаем data.snbt, chapter_groups.snbt, reward_tables и чужие chapters.
+  # Добавляем группу и главы SkufAddon, сохраняя остальные группы и главы пака.
   if [[ ! -d "$QUESTS_SRC" ]]; then
     echo "ERROR: quests source dir not found at $QUESTS_SRC"
     exit 1
@@ -70,6 +69,8 @@ if [[ "$UPDATE_QUESTS" == "1" ]]; then
   fi
   DEST="$MC_DIR/config/ftbquests/quests/chapters"
   mkdir -p "$DEST"
+  python3 "$QUESTS_SRC/group/merge_chapter_group.py" \
+    "$QUESTS_SRC/group/chapter_groups.snbt" "$MC_DIR/config/ftbquests/quests/chapter_groups.snbt"
   cp -f "${files[@]}" "$DEST/"
   echo "Installed ${#files[@]} ArthurTech chapter(s) into $DEST (pack chapters kept)"
   ls -la "$DEST"/steam.snbt "$DEST"/lv.snbt "$DEST"/endgame.snbt 2>/dev/null || true
