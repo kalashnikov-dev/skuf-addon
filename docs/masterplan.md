@@ -1,5 +1,7 @@
 # ArthurTech: Правильные Вещи Урала — Мастер-план разработки v4.5 (Full 10-Era Roadmap & Monifactory Standard)
 
+> **⚠️ Актуальный рабочий план:** [season1-roadmap.md](season1-roadmap.md) (Сезон 1: Steam → IV). Расширение LuV–UHV ниже отложено в Сезон 2.
+
 > **Версия документа:** 4.5 (Полный синтез 10 Эр)  
 > **Ориентир качества:** Monifactory FTB Quests Standard (непрерывный граф зависимостей, глубокие лорные описания, техническая точность, 10 разделов квестов).  
 > **Идеологический фундамент:** ArthurTech_v3, «Философия Артура в GregTech», «GregTech: Правильные Вещи Урала», `scripts/generate_ftbquests.py`.
