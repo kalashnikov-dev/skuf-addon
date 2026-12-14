@@ -8,6 +8,7 @@ classes/
 
 # eclipse
 
+.eclipse/
 *.launch
 
 # idea
@@ -25,9 +26,11 @@ bin/
 .classpath
 .project
 
-# macos
+# os
 
 *.DS_Store
+Thumbs.db
+Desktop.ini
 
 run/
 run-data/
@@ -41,6 +44,9 @@ mds/
 patches/
 
 # Python observer
+.venv/
+.env
+.env.local
 observer-service/.venv/
 observer-service/.env
 observer-service/data/
@@ -48,19 +54,32 @@ observer-service/data-local/
 **/__pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .deepeval/
 
 # IDE / config
 .mcp.json
+mcp.json
+mcp_config.json
 
 # AI tooling — локальные индексы и настройки, у каждого свои
 .agents/
+AGENTS.md
 .claude/
 CLAUDE.md
+.gemini/
+GEMINI.md
+.codex/
 .codegraph/
 .cursor/
 .openclaude/
+.opencode/
 .serena/
+.windsurf/
+.clinerules/
+.kiro/
+.aider*
 .ag-kit-backups/
 .no-mistakes.yaml
 
