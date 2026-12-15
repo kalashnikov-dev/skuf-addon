@@ -17,6 +17,7 @@ import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.ModList;
 
 import com.google.gson.JsonObject;
 
@@ -33,9 +34,12 @@ public final class ObserverEvents {
 
     public static void init() {
         MinecraftForge.EVENT_BUS.register(new ObserverEvents());
+        if (ModList.get().isLoaded("ftbquests")) {
+            FtbQuestsBridge.registerMilestoneListeners();
+        }
         SkufAddon.LOGGER.info(
                 "Observer events registered " +
-                        "(join=ordinary; death/advancement/dimension=important; chat=always-analyze)");
+                        "(join=ordinary; death/report/tilt=critical; advancement/dimension/quests=notable; chat=always-analyze)");
     }
 
     @SubscribeEvent
@@ -46,6 +50,7 @@ public final class ObserverEvents {
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
         ObserverInboundHttp.stop();
+        ObserverHttpClient.clearPendingOnShutdown();
     }
 
     @SubscribeEvent
@@ -155,12 +160,14 @@ public final class ObserverEvents {
 
         SkufAddon.LOGGER.info("[Observer] player died: {} ({})", player.getGameProfile().getName(), cause);
 
-        ObserverHttpClient.sendEventAndAnnounce(
+        ObserverHttpClient.sendWorldEvent(
                 player.getServer(),
                 player,
                 "death",
                 payload,
-                true);
+                ObserverHttpClient.EventPriority.CRITICAL,
+                player.blockPosition(),
+                player.level().dimension().location().toString());
     }
 
     /**

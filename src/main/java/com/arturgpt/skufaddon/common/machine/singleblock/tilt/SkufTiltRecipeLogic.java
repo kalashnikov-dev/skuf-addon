@@ -1,8 +1,10 @@
 package com.arturgpt.skufaddon.common.machine.singleblock.tilt;
 
+import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.api.machine.ISaunaProvider;
 import com.arturgpt.skufaddon.api.machine.ISaunaReceiver;
 import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
+import com.arturgpt.skufaddon.observer.ObserverHttpClient;
 
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
@@ -21,8 +23,13 @@ import com.lowdragmc.lowdraglib.syncdata.annotation.Persisted;
 import com.lowdragmc.lowdraglib.syncdata.field.ManagedFieldHolder;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 
+import com.google.gson.JsonObject;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -290,18 +297,81 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         if (hiddenTilt < explodeAt) {
             hiddenGearDischarged = false;
         }
-        if (hiddenTilt >= cableAt && !hiddenCableDischarged) {
-            HiddenTiltDischarge.burnAttachedCables(getMachine());
-            hiddenCableDischarged = true;
+        boolean canCheckCable = hiddenTilt >= cableAt && !hiddenCableDischarged;
+        boolean canCheckGear = hiddenTilt >= explodeAt && !hiddenGearDischarged;
+        if (!canCheckCable && !canCheckGear) {
+            return;
         }
-        if (hiddenTilt >= explodeAt && !hiddenGearDischarged) {
-            if (!hiddenCableDischarged) {
-                HiddenTiltDischarge.burnAttachedCables(getMachine());
+        // Throttle un-discharged checks to 0.5s so reconnecting cables/gear at high hidden tilt
+        // triggers right away without scanning neighbors every tick when nothing is attached.
+        if (getMachine().getOffsetTimer() % 10 != 0) {
+            return;
+        }
+        int cablesMelted = 0;
+        int gearExploded = 0;
+        if (canCheckCable) {
+            int melted = HiddenTiltDischarge.burnAttachedCables(getMachine());
+            if (melted > 0) {
+                cablesMelted += melted;
                 hiddenCableDischarged = true;
             }
-            HiddenTiltDischarge.explodeAttachedEnergyGear(getMachine());
-            hiddenGearDischarged = true;
         }
+        if (canCheckGear) {
+            if (!hiddenCableDischarged) {
+                int melted = HiddenTiltDischarge.burnAttachedCables(getMachine());
+                if (melted > 0) {
+                    cablesMelted += melted;
+                    hiddenCableDischarged = true;
+                }
+            }
+            int exploded = HiddenTiltDischarge.explodeAttachedEnergyGear(getMachine());
+            if (exploded > 0) {
+                gearExploded += exploded;
+                hiddenGearDischarged = true;
+            }
+        }
+        if (cablesMelted > 0 || gearExploded > 0) {
+            notifyObserverTiltDischarge(cablesMelted, gearExploded);
+        }
+    }
+
+    private void notifyObserverTiltDischarge(int cablesMelted, int gearExploded) {
+        if (!(getMachine().getLevel() instanceof ServerLevel sl)) {
+            return;
+        }
+        BlockPos pos = getMachine().getPos();
+        Player nearest = sl.getNearestPlayer(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 64.0, false);
+        ServerPlayer nearestSp = nearest instanceof ServerPlayer sp ? sp : null;
+        String machineName = getMachine().getBlockState().getBlock().getName().getString();
+        String tier = getMachine() instanceof ITieredMachine tiered ? GTValues.VN[tiered.getTier()] : "";
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("machine", machineName);
+        if (!tier.isEmpty()) {
+            payload.addProperty("tier", tier);
+        }
+        payload.addProperty("cables_melted", cablesMelted);
+        payload.addProperty("gear_exploded", gearExploded);
+        if (nearestSp != null) {
+            payload.addProperty("nearest_player", nearestSp.getGameProfile().getName());
+        }
+
+        SkufAddon.LOGGER.info(
+                "[Observer] hidden tilt discharge: {} ({}) cables={} gear={} near={}",
+                machineName,
+                tier,
+                cablesMelted,
+                gearExploded,
+                nearestSp != null ? nearestSp.getGameProfile().getName() : "none");
+
+        ObserverHttpClient.sendWorldEvent(
+                sl.getServer(),
+                nearestSp,
+                "tilt_discharge",
+                payload,
+                ObserverHttpClient.EventPriority.CRITICAL,
+                pos,
+                sl.dimension().location().toString());
     }
 
     /** Mid-recipe WAITING or IDLE failureReasons. Not while actively crafting. */

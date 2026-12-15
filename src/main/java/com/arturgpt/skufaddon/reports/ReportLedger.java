@@ -41,6 +41,27 @@ public final class ReportLedger extends SavedData {
         return rows;
     }
 
+    public String nameOf(UUID id) {
+        PlayerRow row = players.get(id);
+        return row != null ? row.name() : id.toString();
+    }
+
+    public int sentCount(UUID sender) {
+        PlayerRow row = players.get(sender);
+        return row != null ? row.sent() : 0;
+    }
+
+    public int receivedCount(UUID target) {
+        int count = 0;
+        for (Tag item : reports) {
+            if (item instanceof CompoundTag entry && entry.hasUUID("Target") &&
+                    target.equals(entry.getUUID("Target"))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     public boolean submit(UUID sender, UUID target, int reasons, long gameTime) {
         PlayerRow row = players.get(sender);
         if (row == null || !players.containsKey(target) || !ReportReason.valid(reasons)) {

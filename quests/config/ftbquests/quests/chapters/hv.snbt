@@ -232,9 +232,8 @@
 		tasks: [
 		{
 			id: "321BA0690DB62A9F"
-			amount: 1000L
-			fluid: "skufaddon:coolant_of_denial"
-			type: "fluid"
+			item: "skufaddon:coolant_of_denial_bucket"
+			type: "item"
 		}
 		]
 	}

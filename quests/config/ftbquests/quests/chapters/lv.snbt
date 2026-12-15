@@ -112,9 +112,8 @@
 		tasks: [
 		{
 			id: "103EB56C6A560B11"
-			amount: 1000L
-			fluid: "skufaddon:sweat"
-			type: "fluid"
+			item: "skufaddon:sweat_bucket"
+			type: "item"
 		}
 		]
 	},
@@ -204,9 +203,8 @@
 		tasks: [
 		{
 			id: "618CFD335C189619"
-			amount: 1000L
-			fluid: "skufaddon:jizhnyak"
-			type: "fluid"
+			item: "skufaddon:jizhnyak_bucket"
+			type: "item"
 		}
 		]
 		rewards: [

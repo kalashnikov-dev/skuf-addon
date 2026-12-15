@@ -1,19 +1,24 @@
 package com.arturgpt.skufaddon.reports;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public enum ReportReason {
 
-    SWEAT("sweat", 1),
-    REPLAY("replay", 2),
-    VIBE("vibe", 4),
-    RADIATION("radiation", 8),
-    DENIAL("denial", 16);
+    SWEAT("sweat", 1, "Потел за ММР"),
+    REPLAY("replay", 2, "Пересматривал демку втихаря"),
+    VIBE("vibe", 4, "Испортил вайб в сауне"),
+    RADIATION("radiation", 8, "Списал фид на радиацию"),
+    DENIAL("denial", 16, "Сказал «ваще похуй» и сжёг кабель");
 
     public final String key;
     public final int bit;
+    public final String ruLabel;
 
-    ReportReason(String id, int bit) {
+    ReportReason(String id, int bit, String ruLabel) {
         this.key = "skufaddon.reports.reason." + id;
         this.bit = bit;
+        this.ruLabel = ruLabel;
     }
 
     public static boolean valid(int mask) {
@@ -22,5 +27,15 @@ public enum ReportReason {
             known |= reason.bit;
         }
         return mask != 0 && (mask & ~known) == 0;
+    }
+
+    public static List<String> describeMaskRu(int mask) {
+        List<String> out = new ArrayList<>();
+        for (ReportReason reason : values()) {
+            if ((mask & reason.bit) != 0) {
+                out.add(reason.ruLabel);
+            }
+        }
+        return out;
     }
 }

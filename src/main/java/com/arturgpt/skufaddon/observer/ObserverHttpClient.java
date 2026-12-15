@@ -2,6 +2,7 @@ package com.arturgpt.skufaddon.observer;
 
 import com.arturgpt.skufaddon.SkufAddon;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -9,6 +10,7 @@ import net.minecraft.server.level.ServerPlayer;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -17,7 +19,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -66,42 +72,65 @@ public final class ObserverHttpClient {
         return t;
     });
 
+    /** Планировщик 2.5-секундного окна батчинга игровых событий (кроме чата). */
+    private static final ScheduledExecutorService BATCH_SCHEDULER = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "skuf-observer-batch");
+        t.setDaemon(true);
+        return t;
+    });
+
     private static final long STACCATO_LINE_DELAY_MS = 350L;
     private static final int MAX_STACCATO_LINES = 6;
 
-    /** Когда последний раз писали в чат из ordinary/important (millis). 0 = ещё никогда. */
-    private static volatile long lastAnnounceMillis = 0L;
+    /** Окно склейки каскадных событий (например, 3 взрыва УТ подряд) в один POST /events. */
+    private static final long BATCH_WINDOW_MS = 2500L;
+    private static final int MAX_BATCH_EVENTS = 8;
+
+    private static final long CRITICAL_COOLDOWN_MS = 15_000L;
+    private static final long NOTABLE_COOLDOWN_MS = 60_000L;
+
+    public enum EventPriority {
+        /** Критичные игровые события: F8-рапорт, взрыв/плавка скрытого УТ, смерть (15с кулдаун на категорию). */
+        CRITICAL,
+        /** Значимый прогресс: веха FTB Quests, ачивка, смена измерения (60с кулдаун на категорию). */
+        NOTABLE,
+        /** Обычные события: вход игрока (кулдаун из ObserverConfig.COOLDOWN_SECONDS). */
+        ORDINARY
+    }
+
+    private static final Object BATCH_LOCK = new Object();
+    private static final Map<String, Long> LAST_CATEGORY_MILLIS = new HashMap<>();
+    private static final List<JsonObject> PENDING_EVENTS = new ArrayList<>();
+    private static final Set<String> PENDING_TYPES = new HashSet<>();
+    private static MinecraftServer pendingServer = null;
+    private static JsonArray pendingOnline = new JsonArray();
+    private static boolean flushScheduled = false;
 
     private ObserverHttpClient() {}
 
-    /**
-     * Антиспам для обычных событий (join). На чат не распространяется.
-     *
-     * @param important true = важное (death / advancement / dimension) — всегда в чат,
-     *                  и сбрасываем таймер кулдауна.
-     */
-    public static boolean tryAcquireAnnounceSlot(boolean important) {
-        long now = System.currentTimeMillis();
-        long cooldownMs = ObserverConfig.COOLDOWN_SECONDS.get() * 1000L;
-        synchronized (ObserverHttpClient.class) {
-            if (!important && lastAnnounceMillis != 0L && (now - lastAnnounceMillis) < cooldownMs) {
-                SkufAddon.LOGGER.info(
-                        "[Observer] skipped ordinary event (cooldown {}s still active)",
-                        ObserverConfig.COOLDOWN_SECONDS.get());
-                return false;
-            }
-            if (important) {
-                SkufAddon.LOGGER.info("[Observer] important event — bypassing cooldown");
-            }
-            lastAnnounceMillis = now;
-            return true;
+    /** Очистка очереди при остановке сервера. */
+    public static void clearPendingOnShutdown() {
+        synchronized (BATCH_LOCK) {
+            PENDING_EVENTS.clear();
+            PENDING_TYPES.clear();
+            pendingServer = null;
+            pendingOnline = new JsonArray();
+            flushScheduled = false;
         }
+    }
+
+    private static long cooldownMsFor(EventPriority priority) {
+        return switch (priority) {
+            case CRITICAL -> CRITICAL_COOLDOWN_MS;
+            case NOTABLE -> NOTABLE_COOLDOWN_MS;
+            case ORDINARY -> ObserverConfig.COOLDOWN_SECONDS.get() * 1000L;
+        };
     }
 
     /**
      * Отправить одно событие и (если Python вернул comment) написать его в чат.
      *
-     * @param important если true — игнорирует 5‑минутный лимит
+     * @param important если true — приоритет NOTABLE (60с), иначе ORDINARY (из конфига)
      */
     public static void sendEventAndAnnounce(
                                             MinecraftServer server,
@@ -113,7 +142,7 @@ public final class ObserverHttpClient {
     }
 
     /**
-     * @param alwaysAnalyze true = чат: без кулдауна, сразу в отдельном пуле (не ждёт death/join)
+     * @param alwaysAnalyze true = чат: без кулдауна и батчинга, сразу в отдельном пуле
      */
     public static void sendEventAndAnnounce(
                                             MinecraftServer server,
@@ -122,49 +151,164 @@ public final class ObserverHttpClient {
                                             JsonObject payload,
                                             boolean important,
                                             boolean alwaysAnalyze) {
-        if (!ObserverConfig.ENABLED.get()) {
+        if (!ObserverConfig.ENABLED.get() || server == null || player == null) {
             return;
         }
-        if (!alwaysAnalyze && !tryAcquireAnnounceSlot(important)) {
+        if (!alwaysAnalyze) {
+            EventPriority prio = important ? EventPriority.NOTABLE : EventPriority.ORDINARY;
+            sendWorldEvent(
+                    server,
+                    player,
+                    type,
+                    payload,
+                    prio,
+                    player.blockPosition(),
+                    player.level().dimension().location().toString());
             return;
         }
 
-        String baseUrl = ObserverConfig.BASE_URL.get();
-        String apiKey = ObserverConfig.API_KEY.get();
-        String playerName = player.getGameProfile().getName();
+        JsonArray online = captureOnlinePlayers(server);
+        JsonObject event = buildEventObject(
+                player.getGameProfile().getName(),
+                type,
+                payload,
+                player.level().dimension().location().toString(),
+                player.blockPosition());
+        JsonArray events = new JsonArray();
+        events.add(event);
 
-        // Список ников онлайн — Python потом использует в промпте
+        postEventsAsync(server, CHAT_WORKER, events, online, "chat");
+    }
+
+    /**
+     * Отправить игровое событие с 2.5-секундным батчингом и per-category кулдауном.
+     * Допускает {@code player == null} (например, взрыв машины вдали от игроков).
+     */
+    public static void sendWorldEvent(
+                                      MinecraftServer server,
+                                      @Nullable ServerPlayer player,
+                                      String type,
+                                      JsonObject payload,
+                                      EventPriority priority,
+                                      @Nullable BlockPos pos,
+                                      @Nullable String dimension) {
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            return;
+        }
+        String playerName = player != null ? player.getGameProfile().getName() : "кто-то";
+        String dim = dimension != null ? dimension :
+                (player != null ? player.level().dimension().location().toString() : "minecraft:overworld");
+        BlockPos eventPos = pos != null ? pos : (player != null ? player.blockPosition() : BlockPos.ZERO);
+
+        JsonObject event = buildEventObject(playerName, type, payload, dim, eventPos);
+        JsonArray onlineSnapshot = captureOnlinePlayers(server);
+
+        long now = System.currentTimeMillis();
+        long cooldownMs = cooldownMsFor(priority);
+
+        boolean shouldScheduleFlush = false;
+        synchronized (BATCH_LOCK) {
+            boolean sameTypeInOpenBatch = flushScheduled && PENDING_TYPES.contains(type);
+            if (!sameTypeInOpenBatch) {
+                Long lastTs = LAST_CATEGORY_MILLIS.get(type);
+                if (lastTs != null && (now - lastTs) < cooldownMs) {
+                    SkufAddon.LOGGER.info(
+                            "[Observer] skipped '{}' event (category cooldown {}s active)",
+                            type,
+                            cooldownMs / 1000L);
+                    return;
+                }
+                LAST_CATEGORY_MILLIS.put(type, now);
+            }
+            if (PENDING_EVENTS.size() < MAX_BATCH_EVENTS) {
+                PENDING_EVENTS.add(event);
+                PENDING_TYPES.add(type);
+            }
+            pendingServer = server;
+            pendingOnline = onlineSnapshot;
+            if (!flushScheduled) {
+                flushScheduled = true;
+                shouldScheduleFlush = true;
+            }
+        }
+
+        if (shouldScheduleFlush) {
+            BATCH_SCHEDULER.schedule(ObserverHttpClient::flushPendingEvents, BATCH_WINDOW_MS, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private static void flushPendingEvents() {
+        MinecraftServer server;
+        JsonArray events = new JsonArray();
+        JsonArray online;
+        synchronized (BATCH_LOCK) {
+            flushScheduled = false;
+            if (PENDING_EVENTS.isEmpty() || pendingServer == null) {
+                PENDING_EVENTS.clear();
+                PENDING_TYPES.clear();
+                return;
+            }
+            server = pendingServer;
+            online = pendingOnline;
+            for (JsonObject ev : PENDING_EVENTS) {
+                events.add(ev);
+            }
+            PENDING_EVENTS.clear();
+            PENDING_TYPES.clear();
+        }
+        if (!server.isRunning()) {
+            return;
+        }
+        postEventsAsync(server, WORKER, events, online, "batch(" + events.size() + ")");
+    }
+
+    private static JsonArray captureOnlinePlayers(MinecraftServer server) {
         JsonArray online = new JsonArray();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             online.add(p.getGameProfile().getName());
         }
+        return online;
+    }
 
+    private static JsonObject buildEventObject(
+                                               String playerName,
+                                               String type,
+                                               @Nullable JsonObject payload,
+                                               String dimension,
+                                               BlockPos pos) {
         JsonObject event = new JsonObject();
         event.addProperty("event_id", UUID.randomUUID().toString());
         event.addProperty("timestamp", System.currentTimeMillis() / 1000.0);
         event.addProperty("player", playerName);
         event.addProperty("type", type);
         event.add("payload", payload != null ? payload : new JsonObject());
-        event.addProperty("dimension", player.level().dimension().location().toString());
-        event.add("pos", posArray(player.getBlockX(), player.getBlockY(), player.getBlockZ()));
+        event.addProperty("dimension", dimension);
+        event.add("pos", posArray(pos.getX(), pos.getY(), pos.getZ()));
+        return event;
+    }
 
-        JsonArray events = new JsonArray();
-        events.add(event);
+    private static void postEventsAsync(
+                                        MinecraftServer server,
+                                        ExecutorService executor,
+                                        JsonArray events,
+                                        JsonArray online,
+                                        String tag) {
+        String baseUrl = ObserverConfig.BASE_URL.get();
+        String apiKey = ObserverConfig.API_KEY.get();
 
         JsonObject body = new JsonObject();
         body.add("events", events);
         body.add("online_players", online);
 
-        String json = body.toString();
-        byte[] jsonBytes = json.getBytes(StandardCharsets.UTF_8);
+        byte[] jsonBytes = body.toString().getBytes(StandardCharsets.UTF_8);
 
-        ExecutorService executor = alwaysAnalyze ? CHAT_WORKER : WORKER;
         executor.execute(() -> {
             try {
                 int timeoutSec = ObserverConfig.REQUEST_TIMEOUT_SECONDS.get();
                 SkufAddon.LOGGER.info(
-                        "[Observer] POST {}/events ({} bytes, timeout {}s)",
+                        "[Observer] POST {}/events [{}] ({} bytes, timeout {}s)",
                         trimSlash(baseUrl),
+                        tag,
                         jsonBytes.length,
                         timeoutSec);
 

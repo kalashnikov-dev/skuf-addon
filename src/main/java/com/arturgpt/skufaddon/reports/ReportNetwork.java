@@ -2,6 +2,7 @@ package com.arturgpt.skufaddon.reports;
 
 import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.client.reports.ReportClient;
+import com.arturgpt.skufaddon.observer.ObserverHttpClient;
 import com.arturgpt.skufaddon.reports.ReportLedger.PlayerRow;
 
 import net.minecraft.network.FriendlyByteBuf;
@@ -12,6 +13,9 @@ import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 
 import java.util.List;
 import java.util.UUID;
@@ -77,8 +81,41 @@ public final class ReportNetwork {
         ReportLedger ledger = ReportLedger.get(sender.server);
         boolean accepted = ledger.submit(sender.getUUID(), msg.target(), msg.reasons(),
                 sender.server.overworld().getGameTime());
-        if (accepted) broadcast(ledger);
+        if (accepted) {
+            broadcast(ledger);
+            notifyObserver(sender, ledger, msg.target(), msg.reasons());
+        }
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> sender), new Receipt(msg.target(), accepted));
+    }
+
+    private static void notifyObserver(ServerPlayer sender, ReportLedger ledger, UUID targetId, int reasonMask) {
+        String reporterName = sender.getGameProfile().getName();
+        String targetName = ledger.nameOf(targetId);
+        JsonArray reasons = new JsonArray();
+        for (String label : ReportReason.describeMaskRu(reasonMask)) {
+            reasons.add(label);
+        }
+        JsonObject payload = new JsonObject();
+        payload.addProperty("reporter", reporterName);
+        payload.addProperty("target", targetName);
+        payload.add("reasons", reasons);
+        payload.addProperty("reporter_sent_total", ledger.sentCount(sender.getUUID()));
+        payload.addProperty("target_received_total", ledger.receivedCount(targetId));
+
+        SkufAddon.LOGGER.info(
+                "[Observer] F8 report: {} -> {} (target total={})",
+                reporterName,
+                targetName,
+                ledger.receivedCount(targetId));
+
+        ObserverHttpClient.sendWorldEvent(
+                sender.server,
+                sender,
+                "player_report",
+                payload,
+                ObserverHttpClient.EventPriority.CRITICAL,
+                sender.blockPosition(),
+                sender.level().dimension().location().toString());
     }
 
     private static void broadcast(ReportLedger ledger) {

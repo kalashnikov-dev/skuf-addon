@@ -281,9 +281,8 @@
 		tasks: [
 		{
 			id: "77EDBAC19F3D845C"
-			amount: 1000L
-			fluid: "skufaddon:dense_jizhnyak"
-			type: "fluid"
+			item: "skufaddon:dense_jizhnyak_bucket"
+			type: "item"
 		}
 		]
 	}

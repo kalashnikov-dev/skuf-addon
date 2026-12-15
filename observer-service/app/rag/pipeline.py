@@ -188,19 +188,24 @@ class RagPipeline:
     def remember_events(self, events: list[Any]) -> None:
         if not self.ready or self.session is None:
             return
+        from app.bog_a import format_game_event
+
         self.touch_activity()
         for ev in events:
             etype = getattr(ev, "type", "?")
             player = getattr(ev, "player", None)
             payload = getattr(ev, "payload", {}) or {}
-            if etype == "chat":
-                msg = payload.get("message", "")
-                text = f"{player}: {msg}"
-            else:
-                bits = ", ".join(f"{k}={v}" for k, v in payload.items()) if payload else ""
-                text = f"{player} → {etype}" + (f" ({bits})" if bits else "")
+            text, _ = format_game_event(etype, player, payload if isinstance(payload, dict) else {})
             # В Qdrant (если есть) кладём только «содержательные» события, чтобы не раздувать
-            persist = self.semantic_ready and etype in {"chat", "death", "advancement", "dimension"}
+            persist = self.semantic_ready and etype in {
+                "chat",
+                "death",
+                "advancement",
+                "dimension",
+                "player_report",
+                "tilt_discharge",
+                "quest_milestone",
+            }
             self.session.add(
                 "event",
                 text,

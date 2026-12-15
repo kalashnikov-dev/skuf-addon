@@ -37,26 +37,29 @@ final class HiddenTiltDischarge {
 
     private HiddenTiltDischarge() {}
 
-    static void burnAttachedCables(MetaMachine machine) {
+    static int burnAttachedCables(MetaMachine machine) {
         Level level = machine.getLevel();
         if (level == null || level.isClientSide) {
-            return;
+            return 0;
         }
         int limit = SkufBalanceConfig.HIDDEN_TILT_CABLE_BURN_COUNT != null ?
                 SkufBalanceConfig.HIDDEN_TILT_CABLE_BURN_COUNT.get() : 8;
         List<BlockPos> cables = collectAttachedCables(level, machine.getPos());
         int end = Math.min(limit, cables.size());
+        int melted = 0;
         for (int i = 0; i < end; i++) {
             if (level.getBlockEntity(cables.get(i)) instanceof CableBlockEntity cable) {
                 cable.applyHeat(CableBlockEntity.getMeltTemp());
+                melted++;
             }
         }
+        return melted;
     }
 
-    static void explodeAttachedEnergyGear(MetaMachine source) {
+    static int explodeAttachedEnergyGear(MetaMachine source) {
         Level level = source.getLevel();
         if (level == null || level.isClientSide) {
-            return;
+            return 0;
         }
         List<BlockPos> cables = collectAttachedCables(level, source.getPos());
         Set<BlockPos> cableSet = new HashSet<>(cables);
@@ -71,13 +74,16 @@ final class HiddenTiltDischarge {
         long voltage = source instanceof ITieredMachine tiered ? GTValues.V[tiered.getTier()] : GTValues.V[GTValues.LV];
         float power = GTUtil.getExplosionPower(voltage);
 
+        int exploded = 0;
         for (BlockPos pos : candidates) {
             MetaMachine neighbor = MetaMachine.getMachine(level, pos);
             if (neighbor == null || neighbor == source || !isEnergyInfrastructure(neighbor)) {
                 continue;
             }
             explode(neighbor, level, pos, power);
+            exploded++;
         }
+        return exploded;
     }
 
     private static void explode(MetaMachine machine, Level level, BlockPos pos, float power) {

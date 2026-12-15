@@ -26,7 +26,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from dotenv import load_dotenv
 
@@ -70,6 +70,96 @@ def _fewshot_messages(fewshots: list[dict[str, str]], limit: int) -> list[dict[s
         msgs.append({"role": "user", "content": ex["setup"]})
         msgs.append({"role": "assistant", "content": ex["arthur"]})
     return msgs
+
+
+def _ru_plural(n: int, one: str, few: str, many: str) -> str:
+    n_abs = abs(n) % 100
+    if 11 <= n_abs <= 19:
+        return many
+    rem = n_abs % 10
+    if rem == 1:
+        return one
+    if 2 <= rem <= 4:
+        return few
+    return many
+
+
+def format_game_event(
+    etype: str,
+    player: str | None,
+    payload: dict[str, Any] | None,
+    *,
+    resolve_name: Callable[[str], str] | None = None,
+) -> tuple[str, list[str]]:
+    """Format a Minecraft event into natural Russian text + mentioned player names."""
+    res = resolve_name or (lambda s: s)
+    raw_who = str(player or "кто-то")
+    who = res(raw_who)
+    mentioned: list[str] = []
+    if who and who != "кто-то":
+        mentioned.append(who)
+    data = payload if isinstance(payload, dict) else {}
+
+    if etype == "chat" and "message" in data:
+        msg = sanitize_input(str(data["message"]), max_len=600)
+        return f"{who}: {msg}", mentioned
+
+    if etype == "player_report":
+        reporter = res(str(data.get("reporter") or raw_who))
+        target = res(str(data.get("target") or "кого-то"))
+        for p in (reporter, target):
+            if p and p not in {"кто-то", "кого-то"} and p not in mentioned:
+                mentioned.append(p)
+        reasons_raw = data.get("reasons")
+        if isinstance(reasons_raw, list):
+            reasons_txt = ", ".join(sanitize_input(str(r), max_len=120) for r in reasons_raw if str(r).strip())
+        elif reasons_raw:
+            reasons_txt = sanitize_input(str(reasons_raw), max_len=240)
+        else:
+            reasons_txt = "без причины"
+        counts: list[str] = []
+        if data.get("target_received_total") is not None:
+            counts.append(f"на {target} уже {int(data['target_received_total'])}")
+        if data.get("reporter_sent_total") is not None:
+            counts.append(f"{reporter} подал {int(data['reporter_sent_total'])}")
+        tail = f" ({', '.join(counts)})" if counts else ""
+        return f"{reporter} подал рапорт F8 на {target}: {reasons_txt}{tail}", mentioned
+
+    if etype == "tilt_discharge":
+        machine = sanitize_input(str(data.get("machine") or "машина"), max_len=120)
+        tier = sanitize_input(str(data.get("tier") or ""), max_len=24)
+        machine_label = f"{machine} ({tier})" if tier and f"({tier})" not in machine else machine
+        cables = int(data.get("cables_melted") or 0)
+        gear = int(data.get("gear_exploded") or 0)
+        dmg: list[str] = []
+        if cables > 0:
+            dmg.append(f"расплавила {cables} {_ru_plural(cables, 'кабель', 'кабеля', 'кабелей')}")
+        if gear > 0:
+            dmg.append(f"взорвала {gear} {_ru_plural(gear, 'энергоблок', 'энергоблока', 'энергоблоков')}")
+        dmg_txt = " и ".join(dmg) if dmg else "разрядилась от перегруза"
+        near_raw = str(data.get("nearest_player") or "").strip()
+        near_who = res(near_raw) if near_raw else (who if who != "кто-то" else "")
+        if near_who and near_who != "кто-то" and near_who not in mentioned:
+            mentioned.append(near_who)
+        near_txt = f" (рядом: {near_who})" if near_who and near_who != "кто-то" else ""
+        return f"скрытый тильт: {machine_label} {dmg_txt}{near_txt}", mentioned
+
+    if etype == "quest_milestone":
+        kind = str(data.get("kind") or "quest").strip().lower()
+        chapter_title = sanitize_input(str(data.get("chapter_title") or ""), max_len=120)
+        quest_title = sanitize_input(str(data.get("quest_title") or ""), max_len=120)
+        if kind == "chapter":
+            cnt = data.get("quest_count")
+            cnt_txt = f" ({int(cnt)} кв.)" if cnt else ""
+            ch = chapter_title or "неизвестная глава"
+            return f"{who} закрыл всю главу квестов «{ch}»{cnt_txt}", mentioned
+        qt = quest_title or "ключевой квест"
+        ch_txt = f" (глава «{chapter_title}»)" if chapter_title else ""
+        return f"{who} закрыл ключевой квест «{qt}»{ch_txt}", mentioned
+
+    safe_payload = {k: v for k, v in data.items() if k not in {"guide_context", "guide_snapshot"}}
+    extra = f" ({json.dumps(safe_payload, ensure_ascii=False)})" if safe_payload else ""
+    return f"{who} -> {etype}{extra}", mentioned
 
 
 def choose_temperature(events_text: str, *, has_guide: bool = False, default_banter: float = 1.0) -> float:
@@ -164,25 +254,20 @@ class BogA:
             lines.append("в игре: " + ", ".join(mapped_online))
 
         for ev in events:
-            raw_who = str(ev.get("player") or "кто-то")
-            who = self.corpus.lorebook.resolve_nickname(raw_who)
-            if who and who != "кто-то":
-                players.append(who)
             typ = str(ev.get("type") or "?")
             payload = ev.get("payload") or {}
             if isinstance(payload, dict) and payload.get("guide_context"):
                 guide_parts.append(str(payload["guide_context"]).strip())
-            if typ == "chat" and isinstance(payload, dict) and "message" in payload:
-                msg = sanitize_input(str(payload["message"]), max_len=600)
-                lines.append(f"{who}: {msg}")
-            else:
-                safe_payload = (
-                    {k: v for k, v in payload.items() if k not in {"guide_context", "guide_snapshot"}}
-                    if isinstance(payload, dict)
-                    else {}
-                )
-                extra = f" ({json.dumps(safe_payload, ensure_ascii=False)})" if safe_payload else ""
-                lines.append(f"{who} -> {typ}{extra}")
+            line, mentioned = format_game_event(
+                typ,
+                ev.get("player"),
+                payload if isinstance(payload, dict) else {},
+                resolve_name=self.corpus.lorebook.resolve_nickname,
+            )
+            for p in mentioned:
+                if p not in players:
+                    players.append(p)
+            lines.append(line)
 
         return "\n".join(lines), players, "\n".join(guide_parts).strip()
 

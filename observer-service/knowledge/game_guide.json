@@ -308,8 +308,10 @@
       ],
       "tasks": [
         {
-          "type": "fluid",
-          "count": 1
+          "type": "item",
+          "count": 1,
+          "item": "skufaddon:sweat_bucket",
+          "name_ru": "Ведро Пота"
         }
       ],
       "rewards": []
@@ -421,8 +423,10 @@
       ],
       "tasks": [
         {
-          "type": "fluid",
-          "count": 1
+          "type": "item",
+          "count": 1,
+          "item": "skufaddon:jizhnyak_bucket",
+          "name_ru": "Ведро Жижняка"
         }
       ],
       "rewards": [
@@ -507,8 +511,10 @@
       ],
       "tasks": [
         {
-          "type": "fluid",
-          "count": 1
+          "type": "item",
+          "count": 1,
+          "item": "skufaddon:dense_jizhnyak_bucket",
+          "name_ru": "Ведро Плотного Жижняка"
         }
       ],
       "rewards": []
@@ -987,8 +993,10 @@
       ],
       "tasks": [
         {
-          "type": "fluid",
-          "count": 1
+          "type": "item",
+          "count": 1,
+          "item": "skufaddon:coolant_of_denial_bucket",
+          "name_ru": "Ведро Охладителя Отрицания"
         }
       ],
       "rewards": []
