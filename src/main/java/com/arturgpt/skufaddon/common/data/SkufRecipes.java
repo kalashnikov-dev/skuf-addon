@@ -83,21 +83,21 @@ public class SkufRecipes {
                 .EUt(GTValues.V[GTValues.LV])
                 .save(provider);
 
-        // MV: dodik_circuit_advanced from 2x dodik_circuit_basic + 2x pokhuitPlate + circuit(2)
+        // MV: dodik_circuit_advanced from 2x dodik_circuit_basic + 2x pokhuitPlate
+        // (CHEMICAL_RECIPES supports max 2 item inputs — no circuit needed, unique inputs)
         GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("circuit_2_craft_lyudskaya_board")
                 .inputItems(SkufItems.DODIK_CIRCUIT_BASIC, 2)
                 .inputItems(plate, SkufMaterials.pokhuit, 2)
-                .circuitMeta(2)
                 .outputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
                 .duration(240)
                 .EUt(GTValues.V[GTValues.MV])
                 .save(provider);
 
-        // HV: dodik_circuit_extreme from 2x dodik_circuit_advanced + 2x crystallizedDodikSweatPlate + circuit(3)
+        // HV: dodik_circuit_extreme from 2x dodik_circuit_advanced + 2x crystallizedDodikSweatPlate
+        // (CHEMICAL_RECIPES supports max 2 item inputs — no circuit needed, unique inputs)
         GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("circuit_3_craft_zapizdosh_mainframe")
                 .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED, 2)
                 .inputItems(plate, SkufMaterials.crystallizedDodikSweat, 2)
-                .circuitMeta(3)
                 .outputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
                 .duration(300)
                 .EUt(GTValues.V[GTValues.HV])
@@ -477,10 +477,11 @@ public class SkufRecipes {
                 .EUt(30)
                 .save(provider);
 
+        // Solid-only maceration (MACERATOR_RECIPES has 0 fluid outputs; gas recovery is in
+        // centrifuge_burnt_cable_debris)
         GTRecipeTypes.MACERATOR_RECIPES.recipeBuilder("repair_burnt_cable_debris")
                 .inputItems(SkufItems.BURNT_CABLE_DEBRIS.asStack(3))
                 .outputItems(dust, SkufMaterials.normieDust, 2)
-                .outputFluids(SkufMaterials.ugarGas.getFluid(500))
                 .duration(180)
                 .EUt(48)
                 .save(provider);
@@ -739,11 +740,10 @@ public class SkufRecipes {
                 .EUt(8192)
                 .save(provider);
 
-        // SKU-74: compress_vibe_singularity
+        // SKU-74: compress_vibe_singularity (AUTOCLAVE_RECIPES accepts 1 fluid input — matches quest 8.1)
         GTRecipeTypes.AUTOCLAVE_RECIPES.recipeBuilder("compress_vibe_singularity")
                 .inputItems(gem, SkufMaterials.correctMatter, 2)
                 .inputFluids(SkufMaterials.stabilizedVibe.getFluid(16000))
-                .inputFluids(SkufMaterials.condensedSweat.getFluid(4000))
                 .outputItems(SkufItems.VIBE_SINGULARITY)
                 .duration(800)
                 .EUt(GTValues.V[GTValues.ZPM])
@@ -810,11 +810,11 @@ public class SkufRecipes {
                 .EUt(GTValues.V[GTValues.HV])
                 .save(provider);
 
-        // SKU-18: ugar_gas source from macerating burnt cable debris
-        GTRecipeTypes.MACERATOR_RECIPES.recipeBuilder("macerate_burnt_cable_debris")
+        // SKU-18: ugar_gas source from centrifuging burnt cable debris (centrifuge supports fluid outputs)
+        GTRecipeTypes.CENTRIFUGE_RECIPES.recipeBuilder("centrifuge_burnt_cable_debris")
                 .inputItems(SkufItems.BURNT_CABLE_DEBRIS, 3)
                 .outputItems(dust, SkufMaterials.normieDust, 2)
-                .outputFluids(SkufMaterials.ugarGas.getFluid(250))
+                .outputFluids(SkufMaterials.ugarGas.getFluid(500))
                 .duration(120)
                 .EUt(GTValues.V[GTValues.LV])
                 .save(provider);

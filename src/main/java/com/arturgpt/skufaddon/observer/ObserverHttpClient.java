@@ -83,7 +83,8 @@ public final class ObserverHttpClient {
     private static final int MAX_STACCATO_LINES = 6;
 
     /** Окно склейки каскадных событий (например, 3 взрыва УТ подряд) в один POST /events. */
-    private static final long BATCH_WINDOW_MS = 2500L;
+    private static final long DEFAULT_BATCH_WINDOW_MS = 2500L;
+    private static volatile long batchWindowMs = DEFAULT_BATCH_WINDOW_MS;
     private static final int MAX_BATCH_EVENTS = 8;
 
     private static final long CRITICAL_COOLDOWN_MS = 15_000L;
@@ -107,6 +108,11 @@ public final class ObserverHttpClient {
     private static boolean flushScheduled = false;
 
     private ObserverHttpClient() {}
+
+    /** Package-private хук для GameTests: позволяет сжать окно батчинга под unthrottled GameTestServer. */
+    static void setBatchWindowMsForTest(long ms) {
+        batchWindowMs = ms > 0 ? ms : DEFAULT_BATCH_WINDOW_MS;
+    }
 
     /** Очистка очереди при остановке сервера. */
     public static void clearPendingOnShutdown() {
@@ -233,7 +239,7 @@ public final class ObserverHttpClient {
         }
 
         if (shouldScheduleFlush) {
-            BATCH_SCHEDULER.schedule(ObserverHttpClient::flushPendingEvents, BATCH_WINDOW_MS, TimeUnit.MILLISECONDS);
+            BATCH_SCHEDULER.schedule(ObserverHttpClient::flushPendingEvents, batchWindowMs, TimeUnit.MILLISECONDS);
         }
     }
 

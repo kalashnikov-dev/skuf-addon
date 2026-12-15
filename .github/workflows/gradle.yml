@@ -33,6 +33,9 @@ jobs:
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@v5
 
+    - name: Run Forge GameTests
+      run: ./gradlew runGameTestServer --console=plain
+
     - name: Build with Gradle Wrapper
       # Auto-fix formatting in CI so spotlessCheck cannot fail the build
       run: ./gradlew spotlessApply build

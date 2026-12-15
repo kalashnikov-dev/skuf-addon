@@ -431,6 +431,12 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         return hiddenTilt;
     }
 
+    /** Package-private hook for Forge GameTests to drive real hidden-tilt discharge ticks. */
+    void setHiddenTiltForTest(int value) {
+        this.hiddenTilt = Math.max(0, value);
+        updateTiltTickSubscription();
+    }
+
     private double getTiltMultiplier() {
         return SkufTiltUtils.getTiltMultiplier(tiltLevel);
     }

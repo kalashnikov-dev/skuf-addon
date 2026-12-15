@@ -20,6 +20,10 @@ sourceSets {
     main.resources {
         srcDir 'src/generated/resources'
     }
+    test {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
 }
 
 repositories {
@@ -115,6 +119,12 @@ legacyForge {
             programArguments.addAll('--mod', project.mod_id, '--all', '--output', file('src/generated/resources/').getAbsolutePath(), '--existing', file('src/main/resources/').getAbsolutePath())
             programArguments.addAll('--existing-mod', 'gtceu')
         }
+        gameTestServer {
+            type = 'gameTestServer'
+            sourceSet = sourceSets.test
+            gameDirectory = project.file('run/gametest')
+            systemProperty('forge.enabledGameTestNamespaces', project.mod_id)
+        }
     }
 
     mods {
@@ -124,6 +134,7 @@ legacyForge {
         // but multi mod projects should define one per mod
         "${mod_id}" {
             sourceSet(sourceSets.main)
+            sourceSet(sourceSets.test)
         }
     }
 }
