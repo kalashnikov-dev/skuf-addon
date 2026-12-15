@@ -1,0 +1,495 @@
+package com.arturgpt.skufaddon.devbridge;
+
+import com.arturgpt.skufaddon.SkufAddon;
+
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Checkbox;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.level.storage.LevelSummary;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.ClientChatReceivedEvent;
+import net.minecraftforge.event.GameShuttingDownEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.NativeImage;
+import org.lwjgl.glfw.GLFW;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+/**
+ * Dev-only client bridge (lives exclusively in src/test, never packaged in release JAR).
+ * Enabled ONLY when JVM flag -Dskufaddon.devBridge=true is passed (via ./gradlew runDevClient).
+ */
+@Mod.EventBusSubscriber(modid = SkufAddon.MOD_ID, value = Dist.CLIENT)
+public final class ClientDevBridge {
+
+    private static final int MAX_CHAT_HISTORY = 30;
+    private static final long ACTION_TIMEOUT_MS = 10_000L;
+    private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS");
+
+    private static final Deque<String> RECENT_CHAT = new ArrayDeque<>();
+    private static final ConcurrentLinkedQueue<ScreenshotJob> SCREENSHOT_QUEUE = new ConcurrentLinkedQueue<>();
+
+    private record ScreenshotJob(String label, CompletableFuture<JsonObject> future) {}
+
+    private ClientDevBridge() {}
+
+    @Mod.EventBusSubscriber(modid = SkufAddon.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+    public static final class ModLifecycle {
+
+        @SubscribeEvent
+        public static void onClientSetup(FMLClientSetupEvent event) {
+            if (!Boolean.getBoolean("skufaddon.devBridge")) {
+                return;
+            }
+            int port = Integer.getInteger("skufaddon.devBridgePort", 8089);
+            DevBridgeHttpServer.start(port);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onShutdown(GameShuttingDownEvent event) {
+        DevBridgeHttpServer.stop();
+    }
+
+    @SubscribeEvent
+    public static void onClientChat(ClientChatReceivedEvent event) {
+        if (!DevBridgeHttpServer.isRunning()) {
+            return;
+        }
+        String text = event.getMessage() != null ? event.getMessage().getString() : "";
+        if (text.isBlank()) {
+            return;
+        }
+        synchronized (RECENT_CHAT) {
+            RECENT_CHAT.addLast(text);
+            while (RECENT_CHAT.size() > MAX_CHAT_HISTORY) {
+                RECENT_CHAT.removeFirst();
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRenderTick(TickEvent.RenderTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || SCREENSHOT_QUEUE.isEmpty()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        ScreenshotJob job;
+        while ((job = SCREENSHOT_QUEUE.poll()) != null) {
+            try (NativeImage img = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+                Path dir = mc.gameDirectory.toPath().resolve("screenshots");
+                Files.createDirectories(dir);
+                String safeLabel = sanitizeLabel(job.label());
+                String fileName = "devbridge_" + TS_FMT.format(LocalDateTime.now()) +
+                        (safeLabel.isEmpty() ? "" : "_" + safeLabel) + ".png";
+                Path out = dir.resolve(fileName).toAbsolutePath();
+                img.writeToFile(out);
+
+                JsonObject res = new JsonObject();
+                res.addProperty("path", out.toString());
+                res.addProperty("width", img.getWidth());
+                res.addProperty("height", img.getHeight());
+                job.future().complete(res);
+            } catch (Throwable t) {
+                job.future().completeExceptionally(t);
+            }
+        }
+    }
+
+    static <T> T onClientThread(Supplier<T> task) throws Exception {
+        Minecraft mc = Minecraft.getInstance();
+        CompletableFuture<T> future = new CompletableFuture<>();
+        mc.execute(() -> {
+            try {
+                future.complete(task.get());
+            } catch (Throwable t) {
+                future.completeExceptionally(t);
+            }
+        });
+        return future.get(ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    }
+
+    /** Guardrail: block write ops on non-localhost remote multiplayer servers. */
+    static boolean isWriteAllowed() throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level == null || mc.hasSingleplayerServer()) {
+                return true;
+            }
+            ServerData server = mc.getCurrentServer();
+            if (server == null || server.ip == null) {
+                return true;
+            }
+            String host = server.ip.trim().toLowerCase(Locale.ROOT);
+            return host.equals("localhost") ||
+                    host.startsWith("localhost:") ||
+                    host.equals("127.0.0.1") ||
+                    host.startsWith("127.0.0.1:") ||
+                    host.startsWith("[::1]");
+        });
+    }
+
+    static JsonObject getState() throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            JsonObject out = new JsonObject();
+            out.addProperty("in_world", mc.level != null && mc.player != null);
+            out.addProperty("singleplayer", mc.hasSingleplayerServer());
+            Screen screen = mc.screen;
+            if (screen != null) {
+                out.addProperty("screen", screen.getClass().getSimpleName());
+                out.addProperty("screen_class", screen.getClass().getName());
+            } else {
+                out.add("screen", com.google.gson.JsonNull.INSTANCE);
+            }
+
+            LocalPlayer player = mc.player;
+            if (player != null && mc.level != null) {
+                JsonObject p = new JsonObject();
+                p.addProperty("name", player.getGameProfile().getName());
+                p.addProperty("x", Math.round(player.getX() * 100.0) / 100.0);
+                p.addProperty("y", Math.round(player.getY() * 100.0) / 100.0);
+                p.addProperty("z", Math.round(player.getZ() * 100.0) / 100.0);
+                p.addProperty("yaw", Math.round(player.getYRot() * 10.0) / 10.0);
+                p.addProperty("pitch", Math.round(player.getXRot() * 10.0) / 10.0);
+                p.addProperty("dimension", mc.level.dimension().location().toString());
+                p.addProperty("health", player.getHealth());
+                out.add("player", p);
+            }
+
+            JsonArray saves = new JsonArray();
+            try {
+                List<LevelSummary> levels = mc.getLevelSource().loadLevelSummaries(
+                        mc.getLevelSource().findLevelCandidates()).getNow(List.of());
+                for (LevelSummary lvl : levels) {
+                    saves.add(lvl.getLevelId());
+                }
+            } catch (Throwable ignored) {}
+            out.add("saves", saves);
+
+            JsonArray chat = new JsonArray();
+            synchronized (RECENT_CHAT) {
+                for (String line : RECENT_CHAT) {
+                    chat.add(line);
+                }
+            }
+            out.add("recent_chat", chat);
+            return out;
+        });
+    }
+
+    static JsonObject getScreen() throws Exception {
+        return onClientThread(() -> describeScreen(Minecraft.getInstance().screen));
+    }
+
+    private static JsonObject describeScreen(Screen screen) {
+        JsonObject out = new JsonObject();
+        if (screen == null) {
+            out.add("screen", com.google.gson.JsonNull.INSTANCE);
+            out.add("elements", new JsonArray());
+            return out;
+        }
+        out.addProperty("screen", screen.getClass().getSimpleName());
+        out.addProperty("class", screen.getClass().getName());
+        out.addProperty("title", screen.getTitle() != null ? screen.getTitle().getString() : "");
+        out.addProperty("width", screen.width);
+        out.addProperty("height", screen.height);
+
+        JsonArray elements = new JsonArray();
+        List<AbstractWidget> widgets = collectWidgets(screen);
+        for (int i = 0; i < widgets.size(); i++) {
+            AbstractWidget w = widgets.get(i);
+            JsonObject el = new JsonObject();
+            el.addProperty("id", i);
+            String kind = w instanceof Checkbox ? "checkbox" :
+                    w instanceof EditBox ? "textField" :
+                            w instanceof AbstractButton ? "button" : "other";
+            el.addProperty("kind", kind);
+            el.addProperty("type", w.getClass().getSimpleName());
+            el.addProperty("text", w.getMessage() != null ? w.getMessage().getString() : "");
+            el.addProperty("enabled", w.active);
+            el.addProperty("visible", w.visible);
+            if (w instanceof Checkbox cb) {
+                el.addProperty("selected", cb.selected());
+            }
+            if (w instanceof EditBox eb) {
+                el.addProperty("value", eb.getValue());
+            }
+            el.addProperty("x", w.getX());
+            el.addProperty("y", w.getY());
+            el.addProperty("w", w.getWidth());
+            el.addProperty("h", w.getHeight());
+            elements.add(el);
+        }
+        out.add("elements", elements);
+        return out;
+    }
+
+    private static List<AbstractWidget> collectWidgets(Screen screen) {
+        List<AbstractWidget> out = new ArrayList<>();
+        for (GuiEventListener child : screen.children()) {
+            if (child instanceof AbstractWidget widget) {
+                out.add(widget);
+            }
+        }
+        return out;
+    }
+
+    static JsonObject click(Integer elementId, Double x, Double y, int button) throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            Screen screen = mc.screen;
+            if (screen == null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "No screen is currently open");
+                return err;
+            }
+            double clickX;
+            double clickY;
+            if (elementId != null) {
+                List<AbstractWidget> widgets = collectWidgets(screen);
+                if (elementId < 0 || elementId >= widgets.size()) {
+                    JsonObject err = new JsonObject();
+                    err.addProperty("ok", false);
+                    err.addProperty("error", "Widget id out of range: " + elementId);
+                    return err;
+                }
+                AbstractWidget w = widgets.get(elementId);
+                clickX = w.getX() + w.getWidth() / 2.0;
+                clickY = w.getY() + w.getHeight() / 2.0;
+            } else if (x != null && y != null) {
+                clickX = x;
+                clickY = y;
+            } else {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Provide either 'id' or ('x', 'y')");
+                return err;
+            }
+
+            boolean handled = screen.mouseClicked(clickX, clickY, button);
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("handled", handled);
+            res.addProperty("x", clickX);
+            res.addProperty("y", clickY);
+            res.add("after", describeScreen(mc.screen));
+            return res;
+        });
+    }
+
+    static JsonObject pressKey(String keyName) throws Exception {
+        int glfw = resolveGlfwKey(keyName);
+        if (glfw == GLFW.GLFW_KEY_UNKNOWN) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "Unknown key: " + keyName);
+            return err;
+        }
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            boolean handled = false;
+            if (mc.screen != null) {
+                if (glfw == GLFW.GLFW_KEY_ESCAPE && mc.screen.shouldCloseOnEsc()) {
+                    mc.screen.onClose();
+                    handled = true;
+                } else {
+                    handled = mc.screen.keyPressed(glfw, 0, 0);
+                }
+            } else {
+                if (glfw == GLFW.GLFW_KEY_ESCAPE) {
+                    mc.pauseGame(false);
+                    handled = true;
+                } else {
+                    InputConstants.Key inputKey = InputConstants.Type.KEYSYM.getOrCreate(glfw);
+                    KeyMapping.click(inputKey);
+                    handled = true;
+                }
+            }
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("key", keyName);
+            res.addProperty("glfw", glfw);
+            res.addProperty("handled", handled);
+            return res;
+        });
+    }
+
+    static JsonObject setText(int elementId, String text) throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            Screen screen = mc.screen;
+            if (screen == null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "No screen is currently open");
+                return err;
+            }
+            List<AbstractWidget> widgets = collectWidgets(screen);
+            if (elementId < 0 || elementId >= widgets.size()) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Widget id out of range: " + elementId);
+                return err;
+            }
+            AbstractWidget w = widgets.get(elementId);
+            if (!(w instanceof EditBox eb)) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Widget " + elementId + " is not an EditBox");
+                return err;
+            }
+            eb.setValue(text != null ? text : "");
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("value", eb.getValue());
+            return res;
+        });
+    }
+
+    static JsonObject sendChat(String message) throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            LocalPlayer player = mc.player;
+            if (player == null || player.connection == null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Player is not in a world");
+                return err;
+            }
+            String trimmed = message == null ? "" : message.trim();
+            if (trimmed.isEmpty()) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Empty message");
+                return err;
+            }
+            if (trimmed.startsWith("/")) {
+                player.connection.sendCommand(trimmed.substring(1));
+            } else {
+                player.connection.sendChat(trimmed);
+            }
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("sent", trimmed);
+            return res;
+        });
+    }
+
+    static JsonObject joinWorld(String requestedWorld) throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Already in a world");
+                return err;
+            }
+            String worldId = requestedWorld != null ? requestedWorld.trim() : "";
+            if (worldId.isEmpty()) {
+                try {
+                    List<LevelSummary> levels = mc.getLevelSource()
+                            .loadLevelSummaries(mc.getLevelSource().findLevelCandidates())
+                            .get(3, TimeUnit.SECONDS);
+                    if (levels.isEmpty()) {
+                        JsonObject err = new JsonObject();
+                        err.addProperty("ok", false);
+                        err.addProperty("error", "No singleplayer saves found in run/saves");
+                        return err;
+                    }
+                    worldId = levels.get(0).getLevelId();
+                } catch (Exception e) {
+                    JsonObject err = new JsonObject();
+                    err.addProperty("ok", false);
+                    err.addProperty("error", "Failed to list saves: " + e);
+                    return err;
+                }
+            }
+            mc.createWorldOpenFlows().loadLevel(mc.screen, worldId);
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("loading_world", worldId);
+            return res;
+        });
+    }
+
+    static JsonObject takeScreenshot(String label) throws Exception {
+        CompletableFuture<JsonObject> future = new CompletableFuture<>();
+        SCREENSHOT_QUEUE.add(new ScreenshotJob(label != null ? label : "", future));
+        return future.get(ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private static String sanitizeLabel(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return raw.replaceAll("[^a-zA-Z0-9_-]", "").substring(0,
+                Math.min(raw.replaceAll("[^a-zA-Z0-9_-]", "").length(), 32));
+    }
+
+    private static int resolveGlfwKey(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return GLFW.GLFW_KEY_UNKNOWN;
+        }
+        String k = raw.trim().toLowerCase(Locale.ROOT);
+        try {
+            return Integer.parseInt(k);
+        } catch (NumberFormatException ignored) {}
+        return switch (k) {
+            case "esc", "escape" -> GLFW.GLFW_KEY_ESCAPE;
+            case "enter", "return" -> GLFW.GLFW_KEY_ENTER;
+            case "tab" -> GLFW.GLFW_KEY_TAB;
+            case "space" -> GLFW.GLFW_KEY_SPACE;
+            case "grave", "tilde", "`", "~" -> GLFW.GLFW_KEY_GRAVE_ACCENT;
+            case "f1" -> GLFW.GLFW_KEY_F1;
+            case "f2" -> GLFW.GLFW_KEY_F2;
+            case "f3" -> GLFW.GLFW_KEY_F3;
+            case "f4" -> GLFW.GLFW_KEY_F4;
+            case "f5" -> GLFW.GLFW_KEY_F5;
+            case "f6" -> GLFW.GLFW_KEY_F6;
+            case "f7" -> GLFW.GLFW_KEY_F7;
+            case "f8" -> GLFW.GLFW_KEY_F8;
+            case "f9" -> GLFW.GLFW_KEY_F9;
+            case "f10" -> GLFW.GLFW_KEY_F10;
+            case "f11" -> GLFW.GLFW_KEY_F11;
+            case "f12" -> GLFW.GLFW_KEY_F12;
+            default -> {
+                if (k.length() == 1 && k.charAt(0) >= 'a' && k.charAt(0) <= 'z') {
+                    yield GLFW.GLFW_KEY_A + (k.charAt(0) - 'a');
+                }
+                if (k.length() == 1 && k.charAt(0) >= '0' && k.charAt(0) <= '9') {
+                    yield GLFW.GLFW_KEY_0 + (k.charAt(0) - '0');
+                }
+                yield GLFW.GLFW_KEY_UNKNOWN;
+            }
+        };
+    }
+}
