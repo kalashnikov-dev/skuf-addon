@@ -150,9 +150,13 @@ dependencies {
     modRuntimeOnly("curse.maven:jade-324717:5390389")
     modCompileOnly("curse.maven:xaeros-minimap-263420:6515024")
 
-    // FTB Quests + deps (runtime only — for testing the quest book in runClient).
+    // FTB Quests + deps (compileOnly for soft optional server progress bridge + runtimeOnly for runClient).
     // curse.maven does NOT resolve transitive deps, so every link is listed explicitly.
     // Architectury -> FTB Library -> FTB Teams -> FTB Quests; Item Filters for tag tasks.
+    modCompileOnly("curse.maven:architectury-api-419699:5137938")   // 9.2.14 (1.20.1 Forge)
+    modCompileOnly("curse.maven:ftb-library-forge-404465:7296748")  // 2001.2.12
+    modCompileOnly("curse.maven:ftb-teams-forge-404468:7499810")    // 2001.3.2
+    modCompileOnly("curse.maven:ftb-quests-forge-289412:7260736")   // 2001.4.17
     modRuntimeOnly("curse.maven:architectury-api-419699:5137938")   // 9.2.14 (1.20.1 Forge)
     modRuntimeOnly("curse.maven:ftb-library-forge-404465:7296748")  // 2001.2.12
     modRuntimeOnly("curse.maven:ftb-teams-forge-404468:7499810")    // 2001.3.2

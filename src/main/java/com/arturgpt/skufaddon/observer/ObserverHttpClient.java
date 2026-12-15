@@ -16,10 +16,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Тонкий HTTP-клиент: мод → Python sidecar.
@@ -55,6 +58,16 @@ public final class ObserverHttpClient {
         t.setDaemon(true);
         return t;
     });
+
+    /** Планировщик построчной стаккато-доставки реплик Бога А в игровой чат. */
+    private static final ScheduledExecutorService STACCATO_SCHEDULER = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "skuf-observer-staccato");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final long STACCATO_LINE_DELAY_MS = 350L;
+    private static final int MAX_STACCATO_LINES = 6;
 
     /** Когда последний раз писали в чат из ordinary/important (millis). 0 = ещё никогда. */
     private static volatile long lastAnnounceMillis = 0L;
@@ -197,7 +210,41 @@ public final class ObserverHttpClient {
         }
         // Модель иногда сама начинает с «Бог А» / «[Бог А]» / «<Бог А>» — убираем дубль
         String text = stripLeadingPrefix(comment.trim(), prefix);
-        broadcastExternal(server, text, prefix);
+        List<String> lines = splitStaccatoLines(text);
+        if (lines.isEmpty()) {
+            return;
+        }
+        final String finalPrefix = prefix;
+        broadcastExternal(server, lines.get(0), finalPrefix);
+        for (int i = 1; i < lines.size(); i++) {
+            final String line = lines.get(i);
+            final long delayMs = STACCATO_LINE_DELAY_MS * i;
+            STACCATO_SCHEDULER.schedule(
+                    () -> {
+                        if (server.isRunning()) {
+                            server.execute(() -> broadcastExternal(server, line, finalPrefix));
+                        }
+                    },
+                    delayMs,
+                    TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private static List<String> splitStaccatoLines(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null || text.isBlank()) {
+            return out;
+        }
+        for (String rawLine : text.split("\\R")) {
+            String trimmed = rawLine.trim();
+            if (!trimmed.isEmpty()) {
+                out.add(trimmed);
+                if (out.size() >= MAX_STACCATO_LINES) {
+                    break;
+                }
+            }
+        }
+        return out;
     }
 
     /** Публичный broadcast для inbound HTTP / внешних агентов. Вызывать на Server thread. */

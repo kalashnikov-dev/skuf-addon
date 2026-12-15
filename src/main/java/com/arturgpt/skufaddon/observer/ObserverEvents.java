@@ -103,12 +103,29 @@ public final class ObserverEvents {
         }
 
         ServerPlayer player = event.getPlayer();
-        JsonObject payload = new JsonObject();
-        payload.addProperty("message", raw);
-
         SkufAddon.LOGGER.info(
                 "[Observer] chat: {} -> '{}'", player.getGameProfile().getName(), raw);
 
+        if (ObserverGuideContext.isGuideQuery(raw) && player.getServer() != null) {
+            // ServerChatEvent может выполняться в async chat-потоке, где Level.getBlockEntity() возвращает null.
+            // Собираем снимок строго на Server main thread, чтобы читать сундуки, машины и FTB Quests.
+            player.getServer().execute(() -> {
+                JsonObject payload = new JsonObject();
+                payload.addProperty("message", raw);
+                payload.add("guide_snapshot", ObserverGuideContext.captureSnapshot(player, raw));
+                ObserverHttpClient.sendEventAndAnnounce(
+                        player.getServer(),
+                        player,
+                        "chat",
+                        payload,
+                        false,
+                        true);
+            });
+            return;
+        }
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("message", raw);
         ObserverHttpClient.sendEventAndAnnounce(
                 player.getServer(),
                 player,

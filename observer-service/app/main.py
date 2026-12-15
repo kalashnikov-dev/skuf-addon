@@ -32,6 +32,7 @@ load_dotenv(_SERVICE_ROOT / ".env")
 from app.azure_client import azure_configured  # noqa: E402
 from app.bog_a import BogA  # noqa: E402
 from app.foundry import strip_quotes  # noqa: E402
+from app.guide import get_game_guide, is_guide_query  # noqa: E402
 from app.logbuf import get_log_lines, install_log_buffer  # noqa: E402
 from app.rag import (  # noqa: E402
     IdleDreamDaemon,
@@ -348,13 +349,17 @@ async def talk_to_boga(
     except Exception:
         logger.exception("build_context failed in talk_to_boga")
 
+    effective_guide = (guide_context or "").strip()
+    if not effective_guide and is_guide_query(message):
+        effective_guide = get_game_guide().build_guide_context(message)
+
     try:
         obs = await asyncio.to_thread(
             bog_arthur.observe_detailed,
             [synthetic],
             online_players or [],
             memory_block or None,
-            guide_context=guide_context,
+            guide_context=effective_guide,
         )
     except Exception as exc:
         logger.exception("BogA.observe_detailed failed in talk_to_boga")
@@ -525,9 +530,13 @@ async def receive_events(body: EventsRequest):
     pipe = get_pipeline()
 
     chat_entries: list[tuple[str, str]] = []
+    guide_snapshot: dict | None = None
     for e in body.events:
         if e.type == "chat":
-            msg = (e.payload or {}).get("message", "")
+            payload_d = e.payload or {}
+            msg = payload_d.get("message", "")
+            if isinstance(payload_d.get("guide_snapshot"), dict):
+                guide_snapshot = payload_d["guide_snapshot"]
             if msg:
                 chat_entries.append((e.player, msg))
                 remembered = parse_memory_command(msg)
@@ -536,6 +545,13 @@ async def receive_events(body: EventsRequest):
                     _safe_print(f"[observer] remember_fact('{remembered[:60]}') added={added}", flush=True)
 
     query_text = " ".join(m for _, m in chat_entries) or " ".join(f"{e.player} {e.type}" for e in body.events)
+    guide_context = ""
+    if guide_snapshot is not None or any(is_guide_query(m) for _, m in chat_entries):
+        try:
+            guide_context = get_game_guide().build_guide_context(query_text, guide_snapshot)
+        except Exception:
+            logger.exception("build_guide_context failed — continuing without guide context")
+
     memory_block = ""
     try:
         memory_block = pipe.build_context(query_text).block
@@ -548,6 +564,7 @@ async def receive_events(body: EventsRequest):
             events_dicts,
             body.online_players,
             memory_block or None,
+            guide_context=guide_context,
         )
     except Exception as exc:
         logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)
