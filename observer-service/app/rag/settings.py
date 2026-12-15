@@ -41,6 +41,12 @@ class RagSettings:
     reindex_on_startup: bool
     knowledge_dir: Path
     memory_dir: Path
+    corpus_dir: Path | None = None
+    reticl_k: int = 0
+    reticl_use_vectors: bool = False
+    dream_enabled: bool = False
+    dream_idle_minutes: float = 60.0
+    dream_min_interval_hours: float = 6.0
 
 
 @lru_cache(maxsize=1)
@@ -54,6 +60,7 @@ def get_rag_settings() -> RagSettings:
         _strip(os.getenv("MEMORY_DIR"))
         or str(service_root / "data")
     )
+    corpus_raw = _strip(os.getenv("CORPUS_DIR"))
     return RagSettings(
         enabled=_bool("RAG_ENABLED", False),
         qdrant_url=_strip(os.getenv("QDRANT_URL")) or "http://127.0.0.1:6333",
@@ -71,6 +78,12 @@ def get_rag_settings() -> RagSettings:
         reindex_on_startup=_bool("RAG_REINDEX_ON_STARTUP", False),
         knowledge_dir=knowledge,
         memory_dir=memory,
+        corpus_dir=Path(corpus_raw).expanduser() if corpus_raw else None,
+        reticl_k=int(_strip(os.getenv("RETICL_K")) or "0"),
+        reticl_use_vectors=_bool("RETICL_USE_VECTORS", False),
+        dream_enabled=_bool("DREAM_ENABLED", False),
+        dream_idle_minutes=float(_strip(os.getenv("DREAM_IDLE_MINUTES")) or "60"),
+        dream_min_interval_hours=float(_strip(os.getenv("DREAM_MIN_INTERVAL_HOURS")) or "6"),
     )
 
 

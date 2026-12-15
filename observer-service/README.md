@@ -8,19 +8,25 @@ Python/FastAPI-сервис ИИ-наблюдателя («Бог А») рядо
 - Docker / Docker Compose — для деплоя на VM (см. [deploy/docker-compose.yml](../deploy/docker-compose.yml) и [deploy/AUTO_DEPLOY.md](../deploy/AUTO_DEPLOY.md))
 - Опционально: Qdrant (`QDRANT_URL`) для семантического поиска поверх файловой памяти
 
-## Настройка провайдера (`.env`)
+## Настройка провайдера и корпуса (`.env`)
 
-Скопируй [`.env.example`](.env.example) в `.env` (файл `.env` в `.gitignore`, не коммить). Выбор LLM-провайдера идёт по приоритету:
+Скопируй [`.env.example`](.env.example) в `.env` (файл `.env` в `.gitignore`, не коммить).
 
-1. **Любой OpenAI-совместимый API** (высший приоритет): задай `OPENAI_BASE_URL`, `OPENAI_MODEL` (и `OPENAI_API_KEY`).
-2. **Azure AI Foundry / Azure OpenAI**: задай `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT` (`https://<resource>.services.ai.azure.com/api/projects/<project>/openai/v1`) и `AZURE_OPENAI_DEPLOYMENT` (по умолчанию `gpt-5-mini`).
-3. **Gemini** (через OpenAI-совместимый эндпоинт Google AI Studio): задай `GEMINI_API_KEY` (опционально `DEFAULT_MODEL`).
+1. **Внешний корпус персоны (`CORPUS_DIR` + `RETICL_K`):**
+   - `CORPUS_DIR` указывает на внешний каталог `arthur_corpus/` (`knowledge/SOUL.md`, `author_note.txt`, `fewshots.json`, `entities.json`, `config/player_nicknames.json`). Если не задан — используется встроенный фоллбэк `app/persona/`.
+   - `RETICL_K=0` (по умолчанию) — лёгкий приватный режим (~80 МБ RAM, без `reticl_index.sqlite` и FastEmbed). `RETICL_K=3` включает поиск похожих реплик (чистый stdlib FTS5 BM25 + time-decay; для векторного гибрида доустанови `pip install -r requirements-reticl.txt` и задай `RETICL_USE_VECTORS=true`).
+2. **Config-driven LLM Router (`app/router.py`):**
+   - `LLM_ROUTES=openrouter:meta/muse-ember-1.1:free,openrouter:nvidia/nemotron-3.5-super-vl:free,gemini:gemini-3.1-flash-lite` — упорядоченная цепочка `provider:model` с in-memory Circuit Breaker (3 сбоя → cooldown 60 с) и реактивным откатом при HTTP 403.
+   - `DREAM_ROUTES` — отдельный маршрут для фонового Dreaming / CORE-экстракции.
+   - Встроенные провайдеры: `openrouter`, `gemini`, `openai` (`OPENAI_BASE_URL`), `azure`, `groq`, `together`, `deepseek`, `ollama`. Новые OpenAI-совместимые провайдеры подключаются через `LLM_PROVIDERS_JSON` без правок кода.
 
 Ключевые параметры в [`.env.example`](.env.example):
-- `MEMORY_DIR=./data` — каталог файловой памяти (`facts.json`, `history.json`, атомарная запись через `.tmp` + `os.replace`). Работает всегда, даже без Qdrant.
-- `AUTO_FACT_EXTRACTION=true` — фоновое извлечение фактов из чата (явная команда «запомни …» работает всегда).
-- `RAG_ENABLED=false`, `QDRANT_URL`, `AZURE_EMBEDDING_DEPLOYMENT` — опциональный семантический слой поверх `knowledge/*.md` и прошлых реплик.
-- `DEBUG_ENDPOINTS=true`, `MCP_ENABLED`, `DEBUG_API_KEY` — доступ к debug REST и FastMCP (`/mcp`).
+- `EVENTS_API_KEY` — shared secret (`Authorization: Bearer ...` / `X-Api-Key`) для `POST /events` (совпадает с `ObserverConfig.API_KEY` в Java-моде, обязательно для отдельной VM).
+- `MEMORY_DIR=./data` — каталог памяти (`facts.json` T1/T2, `history.json`, `trajectories.jsonl`, `ratings.jsonl`, `dream_history/`). Работает всегда, даже без Qdrant.
+- `AUTO_FACT_EXTRACTION=true` — фоновое CORE-извлечение фактов с фильтром «реальность vs стёб» в `T2` (`Defer`); явная команда «запомни …» пишется сразу в `T1` (с защитой T0 от инъекций).
+- `DREAM_ENABLED=false`, `DREAM_IDLE_MINUTES=60` — фоновая idle-консолидация (`T2 → T1` при ≥2 подтверждениях, мягкое `invalid_at`, дифф для отката через MCP-тул `dream`).
+- `RAG_ENABLED=false`, `QDRANT_URL` — опциональный семантический слой поверх `knowledge/*.md`.
+- `DEBUG_ENDPOINTS=true`, `MCP_ENABLED`, `DEBUG_API_KEY`, `DEBUG_REQUIRE_KEY` — доступ к debug REST и FastMCP (`/mcp`).
 - `SEND_CHAT_BACKEND=rcon|mod|none` — отправка сообщений в игровой чат через RCON (`RCON_*`) или входящий HTTP мода (`MOD_CHAT_URL`, порт `8081`).
 
 ## Запуск локально
@@ -83,7 +89,7 @@ docker compose up -d --build
 
 Debug / MCP (требуют `DEBUG_ENDPOINTS=true` / `MCP_ENABLED=true`, опционально `Authorization: Bearer <DEBUG_API_KEY>` или `X-Debug-Key`):
 - `POST /chat`, `GET /logs`, `GET /logs/stream`, `POST /send_chat`
-- `/mcp` (FastMCP): инструменты `health`, `read_memory`, `read_chat`, `say_to_boga`, `send_chat`, `read_logs` (см. [app/mcp_server.py](app/mcp_server.py)).
+- `/mcp` (FastMCP): инструменты `health`, `read_memory`, `read_chat`, `say_to_boga`, `send_chat`, `read_logs`, `dream`, `rate_reply` (см. [app/mcp_server.py](app/mcp_server.py)).
 
 ## Тесты
 

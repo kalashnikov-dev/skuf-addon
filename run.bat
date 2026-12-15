@@ -58,20 +58,32 @@ echo   [1] Play    (runClient)  - launch the game with the mod   ^(default^)
 echo   [2] Build   (build)      - make build\libs\skufaddon-0.1.0.jar
 echo   [3] Server  (runServer)  - dedicated server, no graphics
 echo   [4] Datagen (runData)    - regenerate item models / lang
+echo   Tip: add 'v' ^(e.g. 1v^) for detailed line-by-line download/step logs.
 echo.
 set "CHOICE="
-set /p "CHOICE=Enter 1-4 and press Enter (default 1): "
+set /p "CHOICE=Enter 1-4 (or 1v-4v) and press Enter (default 1): "
 if "%CHOICE%"=="" set "CHOICE=1"
 
+set "VERBOSE=0"
+if /i "!CHOICE:~-1!"=="v" (
+  set "VERBOSE=1"
+  set "CHOICE=!CHOICE:~0,-1!"
+)
+if "!CHOICE!"=="" set "CHOICE=1"
+
 set "TASK=runClient"
-if "%CHOICE%"=="2" set "TASK=build"
-if "%CHOICE%"=="3" set "TASK=runServer"
-if "%CHOICE%"=="4" set "TASK=runData"
+if "!CHOICE!"=="2" set "TASK=build"
+if "!CHOICE!"=="3" set "TASK=runServer"
+if "!CHOICE!"=="4" set "TASK=runData"
+
+set "GFLAGS=--console=rich"
+if "!VERBOSE!"=="1" set "GFLAGS=--console=rich --info"
 
 echo.
-echo ^>^> gradlew %TASK%   (first run downloads Forge/MC/GTCEu, be patient)
+echo ^>^> gradlew !TASK! !GFLAGS!
+echo    ^(watching live progress - :createMinecraftArtifacts downloads/remaps MC + Forge on first run^)
 echo.
-call gradlew.bat %TASK% --no-daemon --console=plain
+call gradlew.bat !TASK! !GFLAGS!
 set "RC=%errorlevel%"
 echo.
 echo Done. exit code %RC%

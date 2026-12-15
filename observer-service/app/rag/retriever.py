@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from app.rag.embeddings import embed_query
 from app.rag.settings import RagSettings, get_rag_settings
@@ -34,6 +34,10 @@ class RetrievalResult:
                 score = hit.get("score", 0.0)
                 parts.append(f"{i}. [{role}] score={score:.2f}\n{hit.get('text', '').strip()}")
         return "\n\n".join(parts).strip()
+
+
+class RetrieverProtocol(Protocol):
+    def retrieve(self, query: str) -> RetrievalResult: ...
 
 
 class Retriever:

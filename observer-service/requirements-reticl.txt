@@ -1,0 +1,6 @@
+# Опциональные зависимости для векторного гибрида RetICL (RETICL_K>0 и RETICL_USE_VECTORS=true).
+# Без этого файла работают:
+#   - RETICL_K=0 (приватный лёгкий режим ~80 МБ RAM, без переписок);
+#   - RETICL_K>0 с RETICL_USE_VECTORS=false (чистый stdlib SQLite FTS5 BM25 + time-decay).
+sqlite-vec>=0.1.6
+fastembed>=0.7.0

@@ -6,10 +6,14 @@ services:
       - "127.0.0.1:8080:8080"
     env_file:
       - ../observer-service/.env
+    environment:
+      - CORPUS_DIR=/app/corpus
     # host.docker.internal → хост VM (RCON 25575, inbound мода 8081)
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      # факты/история не должны сгорать при --build
+      # факты/история/траектории/dream_history не должны сгорать при --build
       - ../observer-service/data:/app/data
+      # внешний приватный корпус (по умолчанию фоллбэк на встроенный app/persona, read-only)
+      - ${HOST_CORPUS_DIR:-../observer-service/app/persona}:/app/corpus:ro
     restart: unless-stopped

@@ -1,9 +1,11 @@
 """
-Точка входа ИИ-наблюдателя.
+Точка входа ИИ-наблюдателя («Бог А», Phase 2).
 
-Важно: вызов Foundry долгий. Если делать его в обычном sync-хендлере «в лоб»,
-на Windows иногда весь uvicorn перестаёт отвечать (даже /health).
-Поэтому /events — async, а Azure зовём в отдельном потоке (asyncio.to_thread).
+- Config-driven мульти-провайдерный роутер (LLM_ROUTES / DREAM_ROUTES + Circuit Breaker).
+- Внешний корпус CORPUS_DIR (SOUL.md + биграммный Lorebook + переключатель RETICL_K).
+- Zero-latency безопасность: Spotlighting, канарейка, защита T0, EVENTS_API_KEY + DEBUG_API_KEY.
+- Память T1/T2 + CORE-экстрактор «реальность vs стёб» + ночной IdleDreamDaemon с откатом.
+- Сбор траекторий (trajectories.jsonl) и оценок (ratings.jsonl).
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -27,27 +30,28 @@ _SERVICE_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(_SERVICE_ROOT / ".env")
 
 from app.azure_client import azure_configured  # noqa: E402
-from app.bog_a import DEFAULT_MODEL, BogA  # noqa: E402
+from app.bog_a import BogA  # noqa: E402
 from app.foundry import strip_quotes  # noqa: E402
 from app.logbuf import get_log_lines, install_log_buffer  # noqa: E402
-from app.rag import auto_extraction_enabled, extract_facts, get_pipeline, rag_status  # noqa: E402
-
-import sys
+from app.rag import (  # noqa: E402
+    IdleDreamDaemon,
+    auto_extraction_enabled,
+    extract_core_candidates,
+    get_pipeline,
+    rag_status,
+)
+from app.rag.settings import get_rag_settings  # noqa: E402
+from app.router import LLMRouter  # noqa: E402
+from app.trajectories import TrajectoryLogger  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("observer")
 install_log_buffer("observer", maxlen=500)
 
-
-def _safe_print(*args, **kwargs) -> None:
-    try:
-        print(*args, **kwargs)
-    except UnicodeEncodeError:
-        msg = " ".join(str(a) for a in args)
-        enc = sys.stdout.encoding or "utf-8"
-        print(msg.encode(enc, errors="replace").decode(enc), **kwargs)
-
-bog_arthur = None
+bog_arthur: BogA | None = None
+dream_router: LLMRouter | None = None
+trajectory_logger: TrajectoryLogger | None = None
+_dream_daemon: IdleDreamDaemon | None = None
 
 # «запомни X», «запомни: X», «запомни, что X» — ci. Группа 1 = что запоминать.
 _REMEMBER_RE = re.compile(r"^\s*запомни\b[\s,:\-—]*(?:что\b[\s,]*)?(.*)$", re.IGNORECASE | re.DOTALL)
@@ -81,27 +85,45 @@ def debug_endpoints_enabled() -> bool:
 
 
 def mcp_enabled() -> bool:
-    # MCP по умолчанию вместе с debug; можно включить отдельно.
     if _env_flag("MCP_ENABLED", "false"):
         return True
     return debug_endpoints_enabled()
+
+
+def _extract_bearer_or_header(authorization: str | None, header_val: str | None) -> str | None:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    if header_val:
+        return header_val.strip()
+    return None
+
+
+def require_events_auth(
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
+) -> None:
+    """Optional shared secret on POST /events (matches ObserverHttpClient.java Bearer header)."""
+    expected = strip_quotes(os.getenv("EVENTS_API_KEY") or "")
+    if not expected:
+        return
+    token = _extract_bearer_or_header(authorization, x_api_key)
+    if token != expected:
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 def require_debug(
     authorization: str | None = Header(default=None),
     x_debug_key: str | None = Header(default=None, alias="X-Debug-Key"),
 ) -> None:
-    """DEBUG_ENDPOINTS + опциональный shared secret (Bearer или X-Debug-Key)."""
+    """DEBUG_ENDPOINTS + shared secret (mandatory when DEBUG_REQUIRE_KEY=true)."""
     if not debug_endpoints_enabled():
         raise HTTPException(status_code=404, detail="Not found")
-    expected = (os.getenv("DEBUG_API_KEY") or "").strip()
+    expected = strip_quotes(os.getenv("DEBUG_API_KEY") or "")
     if not expected:
+        if _env_flag("DEBUG_REQUIRE_KEY", "false"):
+            raise HTTPException(status_code=503, detail="DEBUG_API_KEY is required but not configured")
         return
-    token = None
-    if authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    elif x_debug_key:
-        token = x_debug_key.strip()
+    token = _extract_bearer_or_header(authorization, x_debug_key)
     if token != expected:
         raise HTTPException(status_code=401, detail="Unauthorized")
 
@@ -129,10 +151,12 @@ class ChatRequest(BaseModel):
     message: str
     persist: bool = False
     player: str = "Claude"
+    guide_context: str = ""
 
 
 class ChatResponse(BaseModel):
     reply: str | None
+    reply_id: str | None = None
 
 
 class SendChatRequest(BaseModel):
@@ -145,84 +169,90 @@ def _generic_openai_configured() -> bool:
     return bool(base_url and model)
 
 
+def get_trajectory_logger() -> TrajectoryLogger:
+    global trajectory_logger
+    if trajectory_logger is None:
+        trajectory_logger = TrajectoryLogger(get_rag_settings().memory_dir)
+    return trajectory_logger
+
+
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
-    """Startup: инициализируем Бог А и память."""
-    global bog_arthur
+    """Startup: инициализируем роутер, корпус, Бог А, память T1/T2 и IdleDreamDaemon."""
+    global bog_arthur, dream_router, trajectory_logger, _dream_daemon
 
-    if _generic_openai_configured():
-        base_url = strip_quotes(os.getenv("OPENAI_BASE_URL") or "").rstrip("/")
-        api_key = strip_quotes(os.getenv("OPENAI_API_KEY") or "") or "sk-noauth"
-        model_name = strip_quotes(os.getenv("OPENAI_MODEL") or "")
-        timeout = float(os.getenv("OPENAI_HTTP_TIMEOUT", "45"))
+    main_router = LLMRouter.from_env(routes_env="LLM_ROUTES", fallback_default=True)
+    d_router = LLMRouter.from_env(routes_env="DREAM_ROUTES", fallback_default=False)
+    dream_router = d_router if d_router.ready else main_router
 
-        from openai import OpenAI
-
-        bog_arthur = BogA(
-            model=DEFAULT_MODEL,
-            api_key=api_key,
-            cag_lines=150,
+    if main_router.ready:
+        bog_arthur = BogA(router=main_router)
+        logger.info(
+            "BogA ready: primary=%s routes=%s soul=%s reticl_k=%s",
+            bog_arthur.model_id,
+            [r.key for r in main_router.routes],
+            bog_arthur.corpus.soul_source,
+            bog_arthur.corpus.reticl_k,
         )
-        bog_arthur.client = OpenAI(
-            base_url=base_url,
-            api_key=api_key,
-            timeout=timeout,
-            max_retries=0,
+        _safe_print(
+            f"[observer] BogA ready: primary={bog_arthur.model_id} "
+            f"routes={len(main_router.routes)} reticl_k={bog_arthur.corpus.reticl_k}",
+            flush=True,
         )
-        bog_arthur.set_model(model_name)
-        logger.info("BogA: Generic OpenAI base_url=%s model=%s", base_url, model_name)
-        print(f"[observer] BogA: Generic OpenAI base_url={base_url} model={model_name}", flush=True)
-
-    elif azure_configured():
-        endpoint = strip_quotes(os.getenv("AZURE_OPENAI_ENDPOINT") or "").rstrip("/")
-        api_key = strip_quotes(os.getenv("AZURE_OPENAI_API_KEY") or "")
-        deployment = strip_quotes(os.getenv("AZURE_OPENAI_DEPLOYMENT") or "")
-
-        from openai import OpenAI
-
-        bog_arthur = BogA(
-            model=DEFAULT_MODEL,
-            api_key=api_key,
-            cag_lines=150,
-        )
-        bog_arthur.client = OpenAI(
-            base_url=endpoint,
-            api_key=api_key,
-            timeout=float(os.getenv("AZURE_HTTP_TIMEOUT", "45")),
-            max_retries=0,
-        )
-        bog_arthur.set_model(deployment)
-        logger.info("BogA: Azure/Foundry deployment=%s", deployment)
-        print(f"[observer] BogA: Azure/Foundry deployment={deployment}", flush=True)
-
-    elif os.getenv("GEMINI_API_KEY"):
-        bog_arthur = BogA()
-        logger.info("BogA: Configured to use Gemini")
-        print("[observer] BogA: Configured to use Gemini", flush=True)
-
     else:
-        logger.warning("BogA: NOT configured (no generic OpenAI, Azure or Gemini) — stub mode")
-        print("[observer] BogA: NOT configured — stub mode", flush=True)
+        bog_arthur = None
+        logger.warning("BogA: NOT configured (no routes in LLM_ROUTES / OpenRouter / Gemini / Azure / OpenAI) — stub mode")
+        _safe_print("[observer] BogA: NOT configured — stub mode", flush=True)
+
+    settings = get_rag_settings()
+    trajectory_logger = TrajectoryLogger(settings.memory_dir)
 
     try:
-        get_pipeline().startup()
+        pipe = get_pipeline()
+        pipe.startup(dream_router=dream_router if dream_router.ready else None)
         st = rag_status()
-        logger.info("Memory: ready=%s facts=%s semantic=%s", st["memory_ready"], st["fact_count"], st["semantic_ready"])
-        print(
-            f"[observer] Memory ready={st['memory_ready']} facts={st['fact_count']} semantic={st['semantic_ready']}",
+        logger.info(
+            "Memory ready=%s t1=%s t2=%s semantic=%s dream=%s",
+            st["memory_ready"],
+            st["t1_count"],
+            st["t2_count"],
+            st["semantic_ready"],
+            st["dream_enabled"],
+        )
+        _safe_print(
+            f"[observer] Memory ready={st['memory_ready']} T1={st['t1_count']} T2={st['t2_count']} "
+            f"semantic={st['semantic_ready']} dream={st['dream_enabled']}",
             flush=True,
         )
     except Exception as exc:
         logger.exception("Memory startup failed: %s", type(exc).__name__)
-        print(f"[observer] Memory startup failed: {exc}", flush=True)
+        _safe_print(f"[observer] Memory startup failed: {exc}", flush=True)
+
+    if settings.dream_enabled:
+        _dream_daemon = IdleDreamDaemon(
+            engine_fn=lambda: get_pipeline().dream_engine,
+            last_activity_fn=lambda: get_pipeline().last_activity_ts,
+            idle_minutes=settings.dream_idle_minutes,
+            min_interval_hours=settings.dream_min_interval_hours,
+        )
+        _dream_daemon.start()
+
+    if debug_endpoints_enabled() and not strip_quotes(os.getenv("DEBUG_API_KEY") or ""):
+        logger.warning("SECURITY: DEBUG_ENDPOINTS=true without DEBUG_API_KEY — restrict access to localhost!")
 
     logger.info(
-        "Debug endpoints=%s MCP=%s send_chat=%s",
+        "Debug endpoints=%s MCP=%s events_auth=%s send_chat=%s",
         debug_endpoints_enabled(),
         mcp_enabled(),
+        bool(strip_quotes(os.getenv("EVENTS_API_KEY") or "")),
         (os.getenv("SEND_CHAT_BACKEND") or "rcon"),
     )
-    yield
+    try:
+        yield
+    finally:
+        if _dream_daemon is not None:
+            await _dream_daemon.stop()
+            _dream_daemon = None
 
 
 def _build_app() -> FastAPI:
@@ -262,14 +292,14 @@ def _build_app() -> FastAPI:
             logger.info("FastMCP dual-mode (SSE + HTTP) enabled — will mount at /mcp")
         except Exception as exc:
             logger.exception("FastMCP init failed: %s", type(exc).__name__)
-            print(f"[observer] FastMCP init failed: {exc}", flush=True)
+            _safe_print(f"[observer] FastMCP init failed: {exc}", flush=True)
             mcp_app = None
             lifespan = app_lifespan
 
-    application = FastAPI(title="Skuf Observer", version="0.6.0", lifespan=lifespan)
+    application = FastAPI(title="Skuf Observer", version="0.7.0", lifespan=lifespan)
     if mcp_app is not None:
         application.mount("/mcp", mcp_app)
-        print("[observer] FastMCP mounted at /mcp (dual SSE/HTTP)", flush=True)
+        _safe_print("[observer] FastMCP mounted at /mcp (dual SSE/HTTP)", flush=True)
     return application
 
 
@@ -291,14 +321,15 @@ async def talk_to_boga(
     persist: bool = False,
     player: str = "Claude",
     online_players: list[str] | None = None,
+    guide_context: str = "",
 ) -> dict:
     """Прямой разговор с Бог А (используется /chat и MCP say_to_boga)."""
     message = (message or "").strip()
     if not message:
-        return {"reply": None, "error": "empty message"}
+        return {"reply": None, "reply_id": None, "error": "empty message"}
 
     if bog_arthur is None:
-        return {"reply": "[заглушка] Бог А не сконфигурирован", "error": "boga_not_ready"}
+        return {"reply": "[заглушка] Бог А не сконфигурирован", "reply_id": None, "error": "boga_not_ready"}
 
     synthetic = {
         "event_id": str(uuid.uuid4()),
@@ -318,17 +349,32 @@ async def talk_to_boga(
         logger.exception("build_context failed in talk_to_boga")
 
     try:
-        comment = await asyncio.to_thread(
-            bog_arthur.observe, [synthetic], online_players or [], memory_block or None
+        obs = await asyncio.to_thread(
+            bog_arthur.observe_detailed,
+            [synthetic],
+            online_players or [],
+            memory_block or None,
+            guide_context=guide_context,
         )
     except Exception as exc:
-        logger.exception("BogA.observe failed in talk_to_boga")
-        return {"reply": None, "error": f"{type(exc).__name__}: {exc}"}
+        logger.exception("BogA.observe_detailed failed in talk_to_boga")
+        return {"reply": None, "reply_id": None, "error": f"{type(exc).__name__}: {exc}"}
 
-    reply = _normalize_comment(comment)
+    reply = _normalize_comment(obs.reply)
+    reply_id = get_trajectory_logger().log_turn(
+        events_text=obs.events_text or message,
+        reply=reply,
+        model_used=obs.model_used,
+        stage=obs.stage,
+        latency_ms=obs.latency_ms,
+        players=[player or "Claude"],
+        lorebook_entities=obs.lorebook_entities,
+        reticl_hits=obs.reticl_hits,
+        temperature=obs.temperature,
+    )
+
     if persist and reply:
         try:
-            # remember_events ждёт объекты с attrs или dict — передаём GameEvent-like через dict path
             class _Ev:
                 def __init__(self, d: dict):
                     self.player = d["player"]
@@ -340,19 +386,36 @@ async def talk_to_boga(
         except Exception:
             logger.exception("persist failed in talk_to_boga")
 
-    return {"reply": reply}
+    return {"reply": reply, "reply_id": reply_id, "model_used": obs.model_used, "stage": obs.stage}
 
 
 @app.get("/health")
 async def health():
+    corpus_info = None
+    router_info = None
+    if bog_arthur is not None:
+        corpus_info = {
+            "corpus_dir": str(bog_arthur.corpus.corpus_dir) if bog_arthur.corpus.corpus_dir else None,
+            "soul_source": bog_arthur.corpus.soul_source,
+            "fewshots": len(bog_arthur.corpus.fewshots),
+            "lore_entities": len(bog_arthur.corpus.lorebook.entities),
+            "reticl_k": bog_arthur.corpus.reticl_k,
+            "reticl_ready": bool(bog_arthur.corpus.reticl and bog_arthur.corpus.reticl.ready),
+            "reticl_vectors": bool(bog_arthur.corpus.reticl and bog_arthur.corpus.reticl.vectors_enabled),
+        }
+        router_info = bog_arthur.router.health_snapshot()
     return {
         "status": "ok",
         "generic_openai_configured": _generic_openai_configured(),
         "azure_configured": azure_configured(),
-        "gemini_configured": bool(os.getenv("GEMINI_API_KEY")),
+        "openrouter_configured": bool(strip_quotes(os.getenv("OPENROUTER_API_KEY") or "")),
+        "gemini_configured": bool(strip_quotes(os.getenv("GEMINI_API_KEY") or "")),
         "boga_ready": bog_arthur is not None,
         "model_id": getattr(bog_arthur, "model_id", None) if bog_arthur else None,
+        "router": router_info,
+        "corpus": corpus_info,
         "memory": rag_status(),
+        "events_auth_enabled": bool(strip_quotes(os.getenv("EVENTS_API_KEY") or "")),
         "debug_endpoints": debug_endpoints_enabled(),
         "mcp_enabled": mcp_enabled(),
     }
@@ -360,10 +423,17 @@ async def health():
 
 @app.get("/memory")
 async def memory_dump(limit: int = 20):
-    """Дебаг: что Бог А запомнил (факты) и последние реплики/события."""
+    """Дебаг: что Бог А запомнил (T1/T2 факты) и последние реплики/события."""
     pipe = get_pipeline()
     facts = [
-        {"text": f.text, "origin": f.origin, "player": f.source_player}
+        {
+            "text": f.text,
+            "origin": f.origin,
+            "player": f.source_player,
+            "tier": f.tier,
+            "tag": f.tag,
+            "confirmations": f.confirmations,
+        }
         for f in (pipe.facts.all() if pipe.facts else [])
     ]
     recent = [
@@ -375,10 +445,15 @@ async def memory_dump(limit: int = 20):
 
 @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_debug)])
 async def chat_with_boga(body: ChatRequest):
-    result = await talk_to_boga(body.message, persist=body.persist, player=body.player)
+    result = await talk_to_boga(
+        body.message,
+        persist=body.persist,
+        player=body.player,
+        guide_context=body.guide_context,
+    )
     if result.get("error") == "boga_not_ready":
         raise HTTPException(status_code=503, detail="BogA not configured")
-    return ChatResponse(reply=result.get("reply"))
+    return ChatResponse(reply=result.get("reply"), reply_id=result.get("reply_id"))
 
 
 @app.get("/logs", dependencies=[Depends(require_debug)])
@@ -402,7 +477,6 @@ async def logs_stream(request: Request):
                     yield f"data: {line}\n\n"
                 last_len = len(lines)
             elif len(lines) < last_len:
-                # буфер ротировался
                 last_len = 0
             await asyncio.sleep(1.0)
 
@@ -417,7 +491,7 @@ async def send_chat_http(body: SendChatRequest):
     return await send_to_game_chat(body.text)
 
 
-@app.post("/events", response_model=EventsResponse)
+@app.post("/events", response_model=EventsResponse, dependencies=[Depends(require_events_auth)])
 async def receive_events(body: EventsRequest):
     kinds = ", ".join(f"{e.player}:{e.type}" for e in body.events) or "(empty)"
     _safe_print(f"[observer] /events received: {kinds}", flush=True)
@@ -435,34 +509,33 @@ async def receive_events(body: EventsRequest):
         _safe_print(f"[observer] stub: {stub}", flush=True)
         return EventsResponse(comment=stub)
 
-    events_dicts = []
-    for e in body.events:
-        events_dicts.append(
-            {
-                "event_id": e.event_id,
-                "timestamp": e.timestamp,
-                "player": e.player,
-                "type": e.type,
-                "payload": e.payload,
-                "dimension": e.dimension,
-                "pos": e.pos,
-            }
-        )
+    events_dicts = [
+        {
+            "event_id": e.event_id,
+            "timestamp": e.timestamp,
+            "player": e.player,
+            "type": e.type,
+            "payload": e.payload,
+            "dimension": e.dimension,
+            "pos": e.pos,
+        }
+        for e in body.events
+    ]
 
     pipe = get_pipeline()
 
-    chat_texts: list[str] = []
+    chat_entries: list[tuple[str, str]] = []
     for e in body.events:
         if e.type == "chat":
             msg = (e.payload or {}).get("message", "")
             if msg:
-                chat_texts.append(msg)
+                chat_entries.append((e.player, msg))
                 remembered = parse_memory_command(msg)
                 if remembered:
-                    added = pipe.remember_fact(remembered, player=e.player, origin="explicit")
+                    added = pipe.remember_fact(remembered, player=e.player, origin="explicit", tier="T1")
                     _safe_print(f"[observer] remember_fact('{remembered[:60]}') added={added}", flush=True)
 
-    query_text = " ".join(chat_texts) or " ".join(f"{e.player} {e.type}" for e in body.events)
+    query_text = " ".join(m for _, m in chat_entries) or " ".join(f"{e.player} {e.type}" for e in body.events)
     memory_block = ""
     try:
         memory_block = pipe.build_context(query_text).block
@@ -470,11 +543,14 @@ async def receive_events(body: EventsRequest):
         logger.exception("build_context failed — continuing without memory block")
 
     try:
-        comment = await asyncio.to_thread(
-            bog_arthur.observe, events_dicts, body.online_players, memory_block or None
+        obs = await asyncio.to_thread(
+            bog_arthur.observe_detailed,
+            events_dicts,
+            body.online_players,
+            memory_block or None,
         )
     except Exception as exc:
-        logger.exception("BogA.observe failed: %s", type(exc).__name__)
+        logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)
         _safe_print(f"[observer] BogA.observe error: {exc}", flush=True)
         return EventsResponse(comment=None)
 
@@ -483,20 +559,31 @@ async def receive_events(body: EventsRequest):
     except Exception:
         logger.exception("remember_events failed")
 
-    if chat_texts and auto_extraction_enabled() and bog_arthur is not None:
-        client = getattr(bog_arthur, "client", None)
-        model = getattr(bog_arthur, "model_id", None)
-        for text in chat_texts:
-            asyncio.create_task(_auto_extract(client, model, text))
+    if chat_entries and auto_extraction_enabled() and bog_arthur is not None:
+        ext_router = dream_router if (dream_router and dream_router.ready) else bog_arthur.router
+        for pl, text in chat_entries:
+            asyncio.create_task(_auto_extract_core(ext_router, pl, text))
 
-    reply = _normalize_comment(comment)
+    reply = _normalize_comment(obs.reply)
+    get_trajectory_logger().log_turn(
+        events_text=obs.events_text or query_text,
+        reply=reply,
+        model_used=obs.model_used,
+        stage=obs.stage,
+        latency_ms=obs.latency_ms,
+        players=[e.player for e in body.events],
+        lorebook_entities=obs.lorebook_entities,
+        reticl_hits=obs.reticl_hits,
+        temperature=obs.temperature,
+    )
+
     if reply:
         try:
             pipe.remember_observer_reply(reply)
         except Exception:
             logger.exception("remember_observer_reply failed")
 
-        _safe_print(f"[observer] comment ok: {reply[:120]}", flush=True)
+        _safe_print(f"[observer] comment ok ({obs.model_used}, {obs.latency_ms}ms): {reply[:120]}", flush=True)
         return EventsResponse(comment=reply)
 
     _safe_print("[observer] BogA returned no comment; staying silent", flush=True)
@@ -504,13 +591,31 @@ async def receive_events(body: EventsRequest):
     return EventsResponse(comment=None)
 
 
-async def _auto_extract(client, model, text: str) -> None:
-    """Фоновое извлечение фактов из одного chat-сообщения (best-effort)."""
+async def _auto_extract_core(router: LLMRouter, player: str, text: str) -> None:
+    """Фоновое CORE-извлечение фактов в T2 (Defer) с защитой от стёба."""
     try:
-        facts = await asyncio.to_thread(extract_facts, client, model, text)
+        candidates = await asyncio.to_thread(extract_core_candidates, router, text, player=player)
         pipe = get_pipeline()
-        for fact in facts:
-            if pipe.remember_fact(fact, origin="auto"):
-                _safe_print(f"[observer] auto-fact: {fact[:60]}", flush=True)
+        for cand in candidates:
+            if pipe.remember_fact(
+                cand.text,
+                origin="auto",
+                subject=cand.subject,
+                player=player,
+                tier="T2",
+                tag=cand.tag,
+            ):
+                _safe_print(f"[observer] CORE defer->T2 [{cand.tag}]: {cand.text[:60]}", flush=True)
     except Exception:
-        logger.exception("auto extract task failed")
+        logger.exception("auto CORE extract task failed")
+
+
+def run_dream_action(*, dry_run: bool = False, rollback_id: str | None = None) -> dict:
+    """Shared helper for MCP tool `dream`."""
+    pipe = get_pipeline()
+    if pipe.dream_engine is None:
+        return {"ok": False, "error": "dream_engine_not_ready"}
+    if rollback_id:
+        return pipe.dream_engine.rollback(rollback_id)
+    report = pipe.dream_engine.run(dry_run=dry_run)
+    return {"ok": True, **asdict(report), "history": pipe.dream_engine.list_history(limit=10)}

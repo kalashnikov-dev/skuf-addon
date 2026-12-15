@@ -12,13 +12,15 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+from app.rag.dream import DreamEngine
 from app.rag.facts import FactStore
 from app.rag.ingest import ingest_knowledge
-from app.rag.retriever import Retriever
+from app.rag.retriever import Retriever, RetrieverProtocol
 from app.rag.session import SessionMemory
 from app.rag.settings import embeddings_configured, get_rag_settings
 from app.rag.store import QdrantStore
@@ -41,17 +43,24 @@ class RagPipeline:
         self.store: QdrantStore | None = None
         self.facts: FactStore | None = None
         self.session: SessionMemory | None = None
-        self.retriever: Retriever | None = None
+        self.retriever: RetrieverProtocol | None = None
+        self.dream_engine: DreamEngine | None = None
+        self.last_activity_ts: float = 0.0
         self.ready = False            # файловый слой поднят
         self.semantic_ready = False   # Qdrant-слой поднят
         self.last_error: str | None = None
 
-    def startup(self) -> None:
+    def startup(self, *, dream_router: Any = None) -> None:
         # --- Файловый слой: всегда ---
         try:
             mem_dir = self.settings.memory_dir
             self.facts = FactStore(mem_dir / "facts.json")
             self.session = SessionMemory(persist_path=mem_dir / "history.json")
+            self.dream_engine = DreamEngine(
+                self.facts,
+                mem_dir / "dream_history",
+                router=dream_router,
+            )
             self.ready = True
             logger.info(
                 "Memory (file layer) ready: facts=%s dir=%s",
@@ -81,6 +90,11 @@ class RagPipeline:
             # Пересоздаём файловые слои с привязкой к store (вектор-дублирование)
             self.store = store
             self.facts = FactStore(self.settings.memory_dir / "facts.json", store=store, settings=self.settings)
+            self.dream_engine = DreamEngine(
+                self.facts,
+                self.settings.memory_dir / "dream_history",
+                router=dream_router,
+            )
             self.session = SessionMemory(
                 store=store,
                 settings=self.settings,
@@ -146,6 +160,9 @@ class RagPipeline:
             fact_count=fact_count,
         )
 
+    def touch_activity(self) -> None:
+        self.last_activity_ts = time.time()
+
     def remember_fact(
         self,
         text: str,
@@ -153,14 +170,25 @@ class RagPipeline:
         origin: str = "explicit",
         subject: str | None = None,
         player: str | None = None,
+        tier: str | None = None,
+        tag: str = "Факт",
     ) -> bool:
         if not self.ready or self.facts is None:
             return False
-        return self.facts.remember(text, origin=origin, subject=subject, player=player)
+        self.touch_activity()
+        return self.facts.remember(
+            text,
+            origin=origin,
+            subject=subject,
+            player=player,
+            tier=tier,
+            tag=tag,
+        )
 
     def remember_events(self, events: list[Any]) -> None:
         if not self.ready or self.session is None:
             return
+        self.touch_activity()
         for ev in events:
             etype = getattr(ev, "type", "?")
             player = getattr(ev, "player", None)
@@ -206,6 +234,10 @@ def rag_status() -> dict:
     return {
         "memory_ready": pipe.ready,
         "fact_count": pipe.facts.count() if pipe.facts else 0,
+        "t1_count": pipe.facts.count(tier="T1") if pipe.facts else 0,
+        "t2_count": pipe.facts.count(tier="T2") if pipe.facts else 0,
+        "dream_enabled": settings.dream_enabled,
+        "dream_history_count": len(pipe.dream_engine.list_history()) if pipe.dream_engine else 0,
         "rag_enabled": settings.enabled,
         "semantic_ready": pipe.semantic_ready,
         "embeddings_configured": embeddings_configured(),
