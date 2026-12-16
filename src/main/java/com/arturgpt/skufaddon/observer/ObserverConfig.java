@@ -27,8 +27,11 @@ public final class ObserverConfig {
     /** Префикс в чате, например «Бог А» → сообщение вида «&lt;Бог А&gt; …». */
     public static final ForgeConfigSpec.ConfigValue<String> CHAT_PREFIX;
 
-    /** Воспроизведение голоса Бога А (24 kHz OpenAL PCM) при ответах /events. */
+    /** Воспроизведение голоса Бога А (SVC StaticAudioChannel + 24 kHz OpenAL fallback). */
     public static final ForgeConfigSpec.BooleanValue VOICE_ENABLED;
+
+    /** Захват микрофона игроков из Simple Voice Chat (PTT/VAS + шёпот Shift+V -> ЛС). */
+    public static final ForgeConfigSpec.BooleanValue SVC_VOICE_INPUT_ENABLED;
 
     /** Авто-подглядывание Бога А за экраном игроков (opt-out: /boga peek off). */
     public static final ForgeConfigSpec.BooleanValue AUTO_PEEK_ENABLED;
@@ -77,8 +80,12 @@ public final class ObserverConfig {
                 .define("chatPrefix", "Бог А");
 
         VOICE_ENABLED = builder
-                .comment("Enable Bog A OpenAL voice playback (24 kHz mono PCM streamed from observer-service).")
+                .comment("Enable Bog A voice playback (Simple Voice Chat StaticAudioChannel + OpenAL fallback).")
                 .define("voiceEnabled", true);
+
+        SVC_VOICE_INPUT_ENABLED = builder
+                .comment("Enable capturing Simple Voice Chat mic audio for two-way voice with Bog A.")
+                .define("svcVoiceInputEnabled", true);
 
         AUTO_PEEK_ENABLED = builder
                 .comment(

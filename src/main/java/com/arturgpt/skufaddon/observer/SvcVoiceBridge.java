@@ -1,0 +1,61 @@
+package com.arturgpt.skufaddon.observer;
+
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.fml.ModList;
+
+import java.util.Collections;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Soft-optional facade for Simple Voice Chat (ZERO {@code de.maxhenkel.voicechat.*} imports).
+ * Falls back cleanly to our OpenAL channel whenever the {@code voicechat} mod is absent.
+ */
+public final class SvcVoiceBridge {
+
+    private static final String SVC_MOD_ID = "voicechat";
+
+    private SvcVoiceBridge() {}
+
+    public static boolean isSvcLoaded() {
+        return ModList.get().isLoaded(SVC_MOD_ID);
+    }
+
+    public static boolean isSvcActive() {
+        if (!isSvcLoaded()) {
+            return false;
+        }
+        return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.isActive();
+    }
+
+    /** Plays PCM audio through SVC StaticAudioChannel to all SVC-connected players; returns delivered UUIDs. */
+    public static Set<UUID> playToAll(MinecraftServer server, byte[] pcmBytes, int sampleRate) {
+        if (!isSvcLoaded()) {
+            return Collections.emptySet();
+        }
+        return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.playToAll(server, pcmBytes, sampleRate);
+    }
+
+    /** Plays PCM audio through SVC StaticAudioChannel to one player; returns true if delivered via SVC. */
+    public static boolean playToPlayer(ServerPlayer player, byte[] pcmBytes, int sampleRate) {
+        if (!isSvcLoaded()) {
+            return false;
+        }
+        return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.playToPlayer(player, pcmBytes, sampleRate);
+    }
+
+    public static void onPlayerLogout(UUID playerUuid) {
+        if (!isSvcLoaded() || playerUuid == null) {
+            return;
+        }
+        com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.onPlayerLogout(playerUuid);
+    }
+
+    public static void shutdown() {
+        if (!isSvcLoaded()) {
+            return;
+        }
+        com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.shutdown();
+    }
+}

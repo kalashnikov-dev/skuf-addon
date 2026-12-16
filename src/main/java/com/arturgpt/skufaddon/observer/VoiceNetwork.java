@@ -14,6 +14,8 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -77,19 +79,24 @@ public final class VoiceNetwork {
         runtimeVoiceOverride = enabled;
     }
 
-    /** Нарезает PCM и рассылает всем подключённым игрокам. Вызывать на Server thread или safe main thread. */
+    /** Нарезает PCM и рассылает всем подключённым игрокам (SVC приоритетно, иначе OpenAL fallback). */
     public static int broadcastPcm(MinecraftServer server, byte[] pcmBytes, int sampleRate) {
         if (!isVoiceEnabled() || server == null || server.getPlayerList().getPlayers().isEmpty()) {
             return 0;
         }
-        return sendPcmChunks(PacketDistributor.ALL.noArg(), pcmBytes, sampleRate);
+        return broadcastHybrid(server, pcmBytes, sampleRate);
     }
 
-    /** Адресная отправка PCM одному игроку (для ЛС / индивидуального ответа). */
+    /** Адресная отправка PCM одному игроку (SVC StaticAudioChannel приоритетно, иначе OpenAL fallback). */
     public static int sendPcmToPlayer(ServerPlayer player, byte[] pcmBytes, int sampleRate) {
         if (!isVoiceEnabled() || player == null || player.hasDisconnected()) {
             return 0;
         }
+        if (SvcVoiceBridge.playToPlayer(player, pcmBytes, sampleRate)) {
+            return NEXT_CLIP_ID.getAndIncrement();
+        }
+        long durMs = VoicePcmCodec.estimateDurationMs(pcmBytes != null ? pcmBytes.length : 0, sampleRate);
+        VoiceMicManager.muteEchoFor(player.getUUID(), durMs);
         return sendPcmChunks(PacketDistributor.PLAYER.with(() -> player), pcmBytes, sampleRate);
     }
 
@@ -98,7 +105,27 @@ public final class VoiceNetwork {
         if (server == null || server.getPlayerList().getPlayers().isEmpty()) {
             return 0;
         }
-        return sendPcmChunks(PacketDistributor.ALL.noArg(), pcmBytes, sampleRate);
+        return broadcastHybrid(server, pcmBytes, sampleRate);
+    }
+
+    private static int broadcastHybrid(MinecraftServer server, byte[] pcmBytes, int sampleRate) {
+        Set<UUID> viaSvc = SvcVoiceBridge.playToAll(server, pcmBytes, sampleRate);
+        List<ServerPlayer> allPlayers = server.getPlayerList().getPlayers();
+        if (viaSvc.size() >= allPlayers.size() && !viaSvc.isEmpty()) {
+            return NEXT_CLIP_ID.getAndIncrement();
+        }
+        int clipId = viaSvc.isEmpty() ? 0 : NEXT_CLIP_ID.getAndIncrement();
+        long durMs = VoicePcmCodec.estimateDurationMs(pcmBytes != null ? pcmBytes.length : 0, sampleRate);
+        for (ServerPlayer p : allPlayers) {
+            if (!viaSvc.contains(p.getUUID())) {
+                VoiceMicManager.muteEchoFor(p.getUUID(), durMs);
+                int sent = sendPcmChunks(PacketDistributor.PLAYER.with(() -> p), pcmBytes, sampleRate);
+                if (sent > 0) {
+                    clipId = sent;
+                }
+            }
+        }
+        return clipId;
     }
 
     private static int sendPcmChunks(PacketDistributor.PacketTarget target, byte[] pcmBytes, int sampleRate) {

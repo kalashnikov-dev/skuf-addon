@@ -1,0 +1,256 @@
+package com.arturgpt.skufaddon.observer.svc;
+
+import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.observer.ObserverConfig;
+import com.arturgpt.skufaddon.observer.ObserverHttpClient;
+import com.arturgpt.skufaddon.observer.VoiceMicManager;
+import com.arturgpt.skufaddon.observer.VoicePcmCodec;
+import com.arturgpt.skufaddon.observer.VoiceUtteranceBuffer;
+
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+
+import de.maxhenkel.voicechat.api.VoicechatConnection;
+import de.maxhenkel.voicechat.api.VoicechatServerApi;
+import de.maxhenkel.voicechat.api.audiochannel.AudioPlayer;
+import de.maxhenkel.voicechat.api.audiochannel.StaticAudioChannel;
+import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
+import de.maxhenkel.voicechat.api.opus.OpusDecoder;
+
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+import javax.annotation.Nullable;
+
+/**
+ * Simple Voice Chat implementation isolated from base mod classes:
+ * - Decodes MicrophonePacketEvent Opus packets per player into VoiceUtteranceBuffer -> /voice/input
+ * - Plays Bog A PCM replies via StaticAudioChannel + "skuf_boga" volume category + echo suppression
+ */
+public final class SvcVoiceBridgeImpl {
+
+    private static final class PlayerMicState {
+
+        final OpusDecoder decoder;
+        final VoiceUtteranceBuffer buffer;
+        volatile ServerPlayer lastPlayer;
+
+        PlayerMicState(OpusDecoder decoder, ServerPlayer player) {
+            this.decoder = decoder;
+            this.buffer = new VoiceUtteranceBuffer();
+            this.lastPlayer = player;
+        }
+    }
+
+    private static final Map<UUID, PlayerMicState> MIC_STATES = new ConcurrentHashMap<>();
+    private static final ScheduledExecutorService SWEEP_EXEC = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "skuf-svc-mic-sweep");
+        t.setDaemon(true);
+        return t;
+    });
+    @Nullable
+    private static volatile ScheduledFuture<?> sweepTask;
+
+    private SvcVoiceBridgeImpl() {}
+
+    public static boolean isActive() {
+        return SkufVoicechatPlugin.getServerApi() != null;
+    }
+
+    static synchronized void startSweepLoop() {
+        stopSweepLoop();
+        sweepTask = SWEEP_EXEC.scheduleAtFixedRate(SvcVoiceBridgeImpl::sweepSilentBuffers, 250L, 250L,
+                TimeUnit.MILLISECONDS);
+    }
+
+    private static synchronized void stopSweepLoop() {
+        ScheduledFuture<?> task = sweepTask;
+        sweepTask = null;
+        if (task != null) {
+            task.cancel(false);
+        }
+    }
+
+    public static void onMicrophonePacket(MicrophonePacketEvent event) {
+        if (!ObserverConfig.ENABLED.get() || !ObserverConfig.SVC_VOICE_INPUT_ENABLED.get()) {
+            return;
+        }
+        VoicechatConnection conn = event.getSenderConnection();
+        if (conn == null || conn.getPlayer() == null) {
+            return;
+        }
+        Object rawPlayer = conn.getPlayer().getPlayer();
+        if (!(rawPlayer instanceof ServerPlayer player) || player.hasDisconnected()) {
+            return;
+        }
+        UUID uuid = player.getUUID();
+        VoiceMicManager.MicMode mode = VoiceMicManager.getMode(uuid);
+        if (mode == VoiceMicManager.MicMode.OFF) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        if (VoiceMicManager.isEchoMuted(uuid, nowMs)) {
+            return;
+        }
+
+        VoicechatServerApi api = event.getVoicechat();
+        PlayerMicState state = MIC_STATES.computeIfAbsent(uuid, id -> {
+            OpusDecoder dec = api.createDecoder();
+            return new PlayerMicState(dec, player);
+        });
+        state.lastPlayer = player;
+
+        byte[] opus = event.getPacket().getOpusEncodedData();
+        if (opus == null || opus.length == 0) {
+            try {
+                state.decoder.resetState();
+            } catch (Exception ignored) {}
+            VoiceUtteranceBuffer.Utterance utt = state.buffer.flushIfReady();
+            if (utt != null) {
+                dispatchUtterance(player, utt, mode);
+            }
+            return;
+        }
+
+        short[] pcm48k = state.decoder.decode(opus);
+        if (pcm48k == null || pcm48k.length == 0) {
+            return;
+        }
+        boolean whispering = event.getPacket().isWhispering();
+        VoiceUtteranceBuffer.Utterance utt = state.buffer.append48k(pcm48k, whispering, nowMs);
+        if (utt != null) {
+            dispatchUtterance(player, utt, mode);
+        }
+    }
+
+    private static void sweepSilentBuffers() {
+        long nowMs = System.currentTimeMillis();
+        for (Map.Entry<UUID, PlayerMicState> entry : MIC_STATES.entrySet()) {
+            PlayerMicState state = entry.getValue();
+            VoiceUtteranceBuffer.Utterance utt = state.buffer.flushIfSilent(nowMs);
+            if (utt != null) {
+                ServerPlayer player = state.lastPlayer;
+                if (player != null && !player.hasDisconnected()) {
+                    VoiceMicManager.MicMode mode = VoiceMicManager.getMode(entry.getKey());
+                    if (mode != VoiceMicManager.MicMode.OFF) {
+                        dispatchUtterance(player, utt, mode);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void dispatchUtterance(
+                                          ServerPlayer player,
+                                          VoiceUtteranceBuffer.Utterance utt,
+                                          VoiceMicManager.MicMode mode) {
+        MinecraftServer server = player.getServer();
+        if (server == null || !server.isRunning()) {
+            return;
+        }
+        ObserverHttpClient.sendVoiceInputAsync(server, player, utt.wavBytes(), utt.whispering(), mode);
+    }
+
+    public static Set<UUID> playToAll(MinecraftServer server, byte[] pcmBytes, int sampleRate) {
+        VoicechatServerApi api = SkufVoicechatPlugin.getServerApi();
+        if (api == null || server == null || pcmBytes == null || pcmBytes.length < 2) {
+            return Collections.emptySet();
+        }
+        short[] pcm48k = VoicePcmCodec.toSvc48kPadded(pcmBytes, sampleRate);
+        if (pcm48k.length == 0) {
+            return Collections.emptySet();
+        }
+
+        StaticAudioChannel channel = api.createStaticAudioChannel(UUID.randomUUID());
+        if (channel == null) {
+            return Collections.emptySet();
+        }
+        channel.setCategory(SkufVoicechatPlugin.CATEGORY_ID);
+
+        Set<UUID> delivered = new HashSet<>();
+        long durationMs = VoicePcmCodec.estimateDurationMs(pcmBytes.length, sampleRate);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            VoicechatConnection conn = api.getConnectionOf(player.getUUID());
+            if (conn != null && conn.isInstalled() && conn.isConnected()) {
+                channel.addTarget(conn);
+                UUID id = player.getUUID();
+                delivered.add(id);
+                VoiceMicManager.muteEchoFor(id, durationMs);
+            }
+        }
+        if (delivered.isEmpty()) {
+            return Collections.emptySet();
+        }
+
+        AudioPlayer player = api.createAudioPlayer(channel, api.createEncoder(), pcm48k);
+        player.startPlaying();
+        SkufAddon.LOGGER.info(
+                "[SVC] StaticAudioChannel broadcast: {} targets, {}ms ({} samples @ 48kHz)",
+                delivered.size(),
+                durationMs,
+                pcm48k.length);
+        return delivered;
+    }
+
+    public static boolean playToPlayer(ServerPlayer target, byte[] pcmBytes, int sampleRate) {
+        VoicechatServerApi api = SkufVoicechatPlugin.getServerApi();
+        if (api == null || target == null || target.hasDisconnected() || pcmBytes == null || pcmBytes.length < 2) {
+            return false;
+        }
+        VoicechatConnection conn = api.getConnectionOf(target.getUUID());
+        if (conn == null || !conn.isInstalled() || !conn.isConnected()) {
+            return false;
+        }
+        short[] pcm48k = VoicePcmCodec.toSvc48kPadded(pcmBytes, sampleRate);
+        if (pcm48k.length == 0) {
+            return false;
+        }
+        StaticAudioChannel channel = api.createStaticAudioChannel(UUID.randomUUID());
+        if (channel == null) {
+            return false;
+        }
+        channel.setCategory(SkufVoicechatPlugin.CATEGORY_ID);
+        channel.addTarget(conn);
+
+        long durationMs = VoicePcmCodec.estimateDurationMs(pcmBytes.length, sampleRate);
+        VoiceMicManager.muteEchoFor(target.getUUID(), durationMs);
+
+        AudioPlayer player = api.createAudioPlayer(channel, api.createEncoder(), pcm48k);
+        player.startPlaying();
+        SkufAddon.LOGGER.info(
+                "[SVC] StaticAudioChannel DM -> {}: {}ms ({} samples @ 48kHz)",
+                target.getGameProfile().getName(),
+                durationMs,
+                pcm48k.length);
+        return true;
+    }
+
+    public static void onPlayerLogout(UUID playerUuid) {
+        PlayerMicState state = MIC_STATES.remove(playerUuid);
+        if (state != null) {
+            state.buffer.reset();
+            try {
+                state.decoder.close();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static void shutdown() {
+        stopSweepLoop();
+        for (PlayerMicState state : MIC_STATES.values()) {
+            state.buffer.reset();
+            try {
+                state.decoder.close();
+            } catch (Exception ignored) {}
+        }
+        MIC_STATES.clear();
+    }
+}

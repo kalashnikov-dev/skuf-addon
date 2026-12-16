@@ -113,6 +113,7 @@ public final class ObserverEvents {
         ObserverInboundHttp.stop();
         ObserverHttpClient.clearPendingOnShutdown();
         ServerVisionAssembler.clearAll();
+        SvcVoiceBridge.shutdown();
         PLAYER_ACTIVITY.clear();
     }
 
@@ -244,7 +245,10 @@ public final class ObserverEvents {
             return;
         }
 
-        ServerVisionAssembler.onPlayerLogout(event.getEntity().getUUID());
+        UUID uuid = event.getEntity().getUUID();
+        ServerVisionAssembler.onPlayerLogout(uuid);
+        SvcVoiceBridge.onPlayerLogout(uuid);
+        VoiceMicManager.clearPlayer(uuid);
         String name = event.getEntity().getGameProfile().getName();
         SkufAddon.LOGGER.info("[Observer] player left: {}", name);
     }

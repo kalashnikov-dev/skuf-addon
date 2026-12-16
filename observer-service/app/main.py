@@ -52,6 +52,7 @@ from app.rag.settings import get_rag_settings  # noqa: E402
 from app.router import LLMRouter  # noqa: E402
 from app.trajectories import TrajectoryLogger  # noqa: E402
 from app.voice_live import LiveVoiceService  # noqa: E402
+from app.voice_stt import VoiceSttService, should_trigger_voice_turn  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("observer")
@@ -68,6 +69,8 @@ proactive_arbiter: ProactiveArbiter | None = None
 dossier_store: PlayerDossierStore | None = None
 event_ledger: RecentEventLedger | None = None
 live_voice: LiveVoiceService | None = None
+voice_stt: VoiceSttService | None = None
+_last_voice_reply_ts: dict[str, float] = {}
 _turn_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 _voice_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 
@@ -234,6 +237,31 @@ class VoiceTestRequest(BaseModel):
     mood: str = "ugar"
 
 
+class VoiceInputRequest(BaseModel):
+    player: str
+    wav_b64: str
+    whispering: bool = False
+    mic_mode: str = "wake"
+    online_players: list[str] = Field(default_factory=list)
+    dimension: str | None = None
+    pos: list[int] | None = None
+
+
+class VoiceInputResponse(BaseModel):
+    transcript: str = ""
+    triggered: bool = False
+    reason: str = ""
+    stt_model: str | None = None
+    stt_latency_ms: int = 0
+    comment: str | None = None
+    audio_pcm_b64: str | None = None
+    audio_sample_rate: int = 24000
+    voice_name: str | None = None
+    voice_model: str | None = None
+    private: bool = False
+    recipient: str | None = None
+
+
 def _generic_openai_configured() -> bool:
     base_url = strip_quotes(os.getenv("OPENAI_BASE_URL") or "")
     model = strip_quotes(os.getenv("OPENAI_MODEL") or "")
@@ -294,15 +322,30 @@ def get_live_voice() -> LiveVoiceService:
     return live_voice
 
 
+def get_voice_stt() -> VoiceSttService:
+    global voice_stt
+    if voice_stt is None:
+        voice_stt = VoiceSttService.from_env()
+    return voice_stt
+
+
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
     """Startup: инициализируем роутер, корпус, Бог А, память T1/T2 и IdleDreamDaemon."""
     global bog_arthur, dream_router, extract_router, trajectory_logger, _dream_daemon
-    global anti_repeat, mood_engine, proactive_arbiter, dossier_store, event_ledger, live_voice
+    global anti_repeat, mood_engine, proactive_arbiter, dossier_store, event_ledger, live_voice, voice_stt
 
     event_ledger = RecentEventLedger()
     proactive_arbiter = None
     live_voice = LiveVoiceService.from_env()
+    voice_stt = VoiceSttService.from_env()
+    _last_voice_reply_ts.clear()
+    if not live_voice.configured() or not voice_stt.configured():
+        warn_msg = (
+            f"Voice TTS/STT not configured (google-genai missing in {sys.executable} or GEMINI_API_KEY unset)"
+        )
+        logger.warning(warn_msg)
+        _safe_print(f"[observer] WARN: {warn_msg}", flush=True)
 
     main_router = LLMRouter.from_env(routes_env="LLM_ROUTES", fallback_default=True)
     e_router = LLMRouter.from_env(routes_env="EXTRACT_ROUTES", fallback_default=False)
@@ -555,6 +598,7 @@ async def health():
         "debug_endpoints": debug_endpoints_enabled(),
         "mcp_enabled": mcp_enabled(),
         "voice": get_live_voice().snapshot(),
+        "voice_stt": get_voice_stt().snapshot(),
     }
 
 
@@ -984,7 +1028,7 @@ async def receive_events(body: EventsRequest):
             voice_lock = get_voice_lock()
             voice_acquired = False
             try:
-                await asyncio.wait_for(voice_lock.acquire(), timeout=10.0)
+                await asyncio.wait_for(voice_lock.acquire(), timeout=18.0)
                 voice_acquired = True
             except asyncio.TimeoutError:
                 logger.warning("Timed out waiting for voice_lock — continuing")
@@ -1000,6 +1044,12 @@ async def receive_events(body: EventsRequest):
                     audio_sr = vres.sample_rate
                     voice_name = vres.voice
                     voice_model = vres.model
+                    _safe_print(
+                        f"[observer] voice ok ({vres.model}/{vres.voice}, {vres.duration_s}s, {vres.latency_ms}ms)",
+                        flush=True,
+                    )
+                else:
+                    _safe_print(f"[observer] voice failed ({vres.error}, {vres.latency_ms}ms)", flush=True)
             except Exception:
                 logger.exception("LiveVoice synthesize failed — continuing with text-only reply")
             finally:
@@ -1055,6 +1105,7 @@ async def boga_status():
         "dossiers": get_dossier_store().summary(limit=6),
         "recent_ledger": get_event_ledger().snapshot(),
         "voice": get_live_voice().snapshot(),
+        "voice_stt": get_voice_stt().snapshot(),
     }
 
 
@@ -1118,6 +1169,121 @@ async def test_boga_voice(body: VoiceTestRequest):
         "duration_s": vres.duration_s,
         "latency_ms": vres.latency_ms,
     }
+
+
+_MAX_VOICE_WAV_BYTES = 450_000
+
+
+def _decode_valid_wav(raw_b64: str) -> bytes | None:
+    cleaned = (raw_b64 or "").strip()
+    if not cleaned or len(cleaned) > 620_000:
+        return None
+    try:
+        decoded = base64.b64decode(cleaned, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if len(decoded) <= 44 or len(decoded) > _MAX_VOICE_WAV_BYTES:
+        return None
+    if not (decoded.startswith(b"RIFF") and decoded[8:12] == b"WAVE"):
+        return None
+    return decoded
+
+
+@app.post("/voice/input", response_model=VoiceInputResponse, dependencies=[Depends(require_events_auth)])
+async def receive_voice_input(body: VoiceInputRequest):
+    """Receive 16 kHz mono WAV speech from Simple Voice Chat, transcribe via Gemini STT, and route into Bog A."""
+    wav_bytes = _decode_valid_wav(body.wav_b64)
+    if wav_bytes is None:
+        logger.warning("/voice/input rejected: invalid_wav (player=%s)", body.player)
+        _safe_print(f"[observer] /voice/input {body.player}: rejected (invalid_wav)", flush=True)
+        return VoiceInputResponse(triggered=False, reason="invalid_wav")
+
+    stt_res = await asyncio.to_thread(get_voice_stt().transcribe, wav_bytes)
+    if not stt_res.text:
+        stt_err = stt_res.error or "empty_transcript"
+        logger.warning("/voice/input %s: STT empty/error (%s)", body.player, stt_err)
+        _safe_print(f"[observer] /voice/input {body.player}: STT empty/error ({stt_err})", flush=True)
+        return VoiceInputResponse(
+            transcript="",
+            triggered=False,
+            reason=stt_err,
+            stt_model=stt_res.model or None,
+            stt_latency_ms=stt_res.latency_ms,
+        )
+
+    player_key = (body.player or "").strip().lower()
+    try:
+        follow_up_sec = float(strip_quotes(os.getenv("VOICE_FOLLOWUP_SECONDS") or "") or "15.0")
+    except ValueError:
+        follow_up_sec = 15.0
+
+    last_ts = _last_voice_reply_ts.get(player_key, 0.0)
+    triggered, reason = should_trigger_voice_turn(
+        stt_res.text,
+        mic_mode=body.mic_mode,
+        last_reply_ts=last_ts,
+        follow_up_sec=follow_up_sec,
+    )
+    if not triggered:
+        logger.info("Voice STT ignored (%s) for %s: %r", reason, body.player, stt_res.text[:80])
+        _safe_print(
+            f"[observer] /voice/input {body.player}: ignored ({reason}) transcript={stt_res.text[:80]!r}",
+            flush=True,
+        )
+        return VoiceInputResponse(
+            transcript=stt_res.text,
+            triggered=False,
+            reason=reason,
+            stt_model=stt_res.model or None,
+            stt_latency_ms=stt_res.latency_ms,
+        )
+
+    _safe_print(
+        f"[observer] /voice/input {body.player} (whisper={body.whispering}): "
+        f"triggered ({reason}, {stt_res.model} {stt_res.latency_ms}ms) -> {stt_res.text[:100]!r}",
+        flush=True,
+    )
+
+    payload: dict[str, Any] = {
+        "message": stt_res.text,
+        "voice_input": True,
+        "private": bool(body.whispering),
+    }
+    if body.whispering:
+        payload["recipient"] = body.player
+
+    ev_req = EventsRequest(
+        online_players=body.online_players or [body.player],
+        events=[
+            GameEvent(
+                event_id=f"voice-{uuid.uuid4().hex[:12]}",
+                timestamp=time.time(),
+                player=body.player,
+                type="chat",
+                payload=payload,
+                dimension=body.dimension,
+                pos=body.pos,
+            )
+        ],
+    )
+    ev_resp = await receive_events(ev_req)
+    if ev_resp.comment and player_key:
+        _last_voice_reply_ts[player_key] = time.time()
+
+    return VoiceInputResponse(
+        transcript=stt_res.text,
+        triggered=True,
+        reason=reason,
+        stt_model=stt_res.model or None,
+        stt_latency_ms=stt_res.latency_ms,
+        comment=ev_resp.comment,
+        audio_pcm_b64=ev_resp.audio_pcm_b64,
+        audio_sample_rate=ev_resp.audio_sample_rate,
+        voice_name=ev_resp.voice_name,
+        voice_model=ev_resp.voice_model,
+        private=ev_resp.private,
+        recipient=ev_resp.recipient,
+    )
 
 
 async def _auto_extract_core(router: LLMRouter, player: str, text: str, *, scope: str = GLOBAL_SCOPE) -> None:

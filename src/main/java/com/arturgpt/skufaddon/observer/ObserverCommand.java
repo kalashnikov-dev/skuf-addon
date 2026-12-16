@@ -17,6 +17,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
  * - /boga mood <ugar|pot|no_sweat|pohui> (OP)
  * - /boga dream (OP)
  * - /boga voice <status|on|off|test [текст]>
+ * - /boga mic <status|wake|always|off>
  * - /boga peek <status|on|off|now>
  * - /boga dm <сообщение> (личка с Богом А)
  */
@@ -75,6 +76,15 @@ public final class ObserverCommand {
                                                 .executes(ctx -> triggerVoiceTest(
                                                         ctx.getSource(),
                                                         StringArgumentType.getString(ctx, "text"))))))
+                        .then(Commands.literal("mic")
+                                .then(Commands.literal("status")
+                                        .executes(ctx -> reportMicStatus(ctx.getSource())))
+                                .then(Commands.literal("wake")
+                                        .executes(ctx -> setMicMode(ctx.getSource(), VoiceMicManager.MicMode.WAKE)))
+                                .then(Commands.literal("always")
+                                        .executes(ctx -> setMicMode(ctx.getSource(), VoiceMicManager.MicMode.ALWAYS)))
+                                .then(Commands.literal("off")
+                                        .executes(ctx -> setMicMode(ctx.getSource(), VoiceMicManager.MicMode.OFF))))
                         .then(Commands.literal("peek")
                                 .then(Commands.literal("status")
                                         .executes(ctx -> reportPeekStatus(ctx.getSource())))
@@ -137,7 +147,45 @@ public final class ObserverCommand {
 
     private static int reportVoiceStatus(CommandSourceStack src) {
         boolean on = VoiceNetwork.isVoiceEnabled();
-        src.sendSuccess(() -> Component.literal("[Бог А] Голос в игре: " + (on ? "ВКЛ" : "ВЫКЛ")), false);
+        String backend = SvcVoiceBridge.isSvcActive() ? "Simple Voice Chat (StaticAudioChannel + микрофон)" :
+                (SvcVoiceBridge.isSvcLoaded() ? "SVC загружен (ожидает сервер)" : "OpenAL fallback");
+        String micInfo = "";
+        if (src.getEntity() instanceof ServerPlayer player) {
+            micInfo = " | Микрофон: " + VoiceMicManager.getMode(player.getUUID()).code();
+        }
+        final String finalMicInfo = micInfo;
+        src.sendSuccess(
+                () -> Component
+                        .literal("[Бог А] Голос: " + (on ? "ВКЛ" : "ВЫКЛ") + " [" + backend + "]" + finalMicInfo),
+                false);
+        return 1;
+    }
+
+    private static int reportMicStatus(CommandSourceStack src) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendSuccess(
+                    () -> Component.literal("[Бог А] Серверный захват SVC: " +
+                            (ObserverConfig.SVC_VOICE_INPUT_ENABLED.get() ? "ВКЛ" : "ВЫКЛ")),
+                    false);
+            return 1;
+        }
+        String mode = VoiceMicManager.getMode(player.getUUID()).code();
+        src.sendSuccess(
+                () -> Component.literal("[Бог А] Микрофон (" + (SvcVoiceBridge.isSvcLoaded() ? "SVC" : "нет SVC") +
+                        "): режим=" + mode),
+                false);
+        return 1;
+    }
+
+    private static int setMicMode(CommandSourceStack src, VoiceMicManager.MicMode mode) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendFailure(Component.literal("[Бог А] Команда /boga mic доступна только игроку."));
+            return 0;
+        }
+        VoiceMicManager.setMode(player.getUUID(), mode);
+        src.sendSuccess(
+                () -> Component.literal("[Бог А] Режим микрофона: " + mode.code()),
+                false);
         return 1;
     }
 

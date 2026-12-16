@@ -240,6 +240,145 @@ public final class ObserverHttpClient {
     }
 
     /**
+     * Отправить речевой фрагмент (16 kHz WAV из Simple Voice Chat) в Python /voice/input (STT + wake-word + Bog A).
+     */
+    public static void sendVoiceInputAsync(
+                                           MinecraftServer server,
+                                           ServerPlayer player,
+                                           byte[] wavBytes,
+                                           boolean whispering,
+                                           VoiceMicManager.MicMode micMode) {
+        if (!ObserverConfig.ENABLED.get() || server == null || player == null ||
+                wavBytes == null || wavBytes.length <= 44) {
+            return;
+        }
+        sendVoiceInputPayload(
+                server,
+                player.getGameProfile().getName(),
+                player.getUUID(),
+                wavBytes,
+                whispering,
+                micMode,
+                player.level().dimension().location().toString(),
+                player.blockPosition());
+    }
+
+    static void sendVoiceInputPayload(
+                                      MinecraftServer server,
+                                      String playerName,
+                                      UUID playerUuid,
+                                      byte[] wavBytes,
+                                      boolean whispering,
+                                      VoiceMicManager.MicMode micMode,
+                                      String dimension,
+                                      BlockPos pos) {
+        if (!ObserverConfig.ENABLED.get() || server == null || wavBytes == null || wavBytes.length <= 44) {
+            return;
+        }
+        String baseUrl = ObserverConfig.BASE_URL.get();
+        String apiKey = ObserverConfig.API_KEY.get();
+        int timeoutSec = ObserverConfig.REQUEST_TIMEOUT_SECONDS.get();
+
+        JsonObject body = new JsonObject();
+        body.addProperty("player", playerName);
+        body.addProperty("wav_b64", Base64.getEncoder().encodeToString(wavBytes));
+        body.addProperty("whispering", whispering);
+        body.addProperty("mic_mode", (micMode != null ? micMode : VoiceMicManager.MicMode.WAKE).code());
+        body.add("online_players", captureOnlinePlayers(server));
+        body.addProperty("dimension", dimension != null ? dimension : "minecraft:overworld");
+        body.add("pos", posArray(pos.getX(), pos.getY(), pos.getZ()));
+
+        byte[] jsonBytes = body.toString().getBytes(StandardCharsets.UTF_8);
+
+        CHAT_WORKER.execute(() -> {
+            try {
+                SkufAddon.LOGGER.info(
+                        "[Observer] POST {}/voice/input [player={}, whisper={}, {} bytes]",
+                        trimSlash(baseUrl),
+                        playerName,
+                        whispering,
+                        jsonBytes.length);
+                HttpRequest.Builder req = HttpRequest.newBuilder()
+                        .uri(URI.create(trimSlash(baseUrl) + "/voice/input"))
+                        .timeout(Duration.ofSeconds(timeoutSec))
+                        .header("Content-Type", "application/json; charset=utf-8")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(jsonBytes));
+                if (apiKey != null && !apiKey.isBlank()) {
+                    req.header("Authorization", "Bearer " + apiKey);
+                }
+
+                HttpResponse<String> response = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    SkufAddon.LOGGER.warn(
+                            "[Observer] /voice/input returned HTTP {}: {}",
+                            response.statusCode(),
+                            response.body());
+                    return;
+                }
+                announceVoiceInputResponse(server, response.body(), playerName, playerUuid);
+            } catch (Exception e) {
+                SkufAddon.LOGGER.warn("[Observer] /voice/input failed: {}", e.toString());
+            }
+        });
+    }
+
+    private static void announceVoiceInputResponse(
+                                                   MinecraftServer server,
+                                                   String responseBody,
+                                                   String playerName,
+                                                   UUID playerUuid) {
+        JsonObject parsed = JsonParser.parseString(responseBody).getAsJsonObject();
+        boolean triggered = parsed.has("triggered") && !parsed.get("triggered").isJsonNull() &&
+                parsed.get("triggered").getAsBoolean();
+        if (!triggered) {
+            return;
+        }
+        String transcript = extractNullableString(parsed, "transcript");
+        String comment = extractNullableString(parsed, "comment");
+        boolean isPrivate = parsed.has("private") && !parsed.get("private").isJsonNull() &&
+                parsed.get("private").getAsBoolean();
+        String audioB64 = extractNullableString(parsed, "audio_pcm_b64");
+        int sampleRate = parsed.has("audio_sample_rate") && !parsed.get("audio_sample_rate").isJsonNull() ?
+                parsed.get("audio_sample_rate").getAsInt() : 24_000;
+        byte[] pcmBytes = decodeBase64Safely(audioB64);
+
+        server.execute(() -> {
+            if (isPrivate) {
+                ServerPlayer target = server.getPlayerList().getPlayer(playerUuid);
+                if (target == null || target.hasDisconnected()) {
+                    return; // Шёпот оффлайн-игрока не сливаем в общий чат
+                }
+                if (transcript != null && !transcript.isBlank()) {
+                    target.sendSystemMessage(
+                            Component.literal("[Голос ЛС → Бог А] ").withStyle(ChatFormatting.LIGHT_PURPLE)
+                                    .append(Component.literal(transcript.trim()).withStyle(ChatFormatting.GRAY)));
+                }
+                if (comment != null && !comment.isBlank()) {
+                    sendPrivate(server, playerUuid, comment);
+                }
+                if (pcmBytes != null) {
+                    VoiceNetwork.sendPcmToPlayer(target, pcmBytes, sampleRate);
+                }
+                return;
+            }
+
+            if (transcript != null && !transcript.isBlank()) {
+                Component line = Component.literal("[Голос] " + playerName + ": " + transcript.trim())
+                        .withStyle(ChatFormatting.GRAY);
+                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    p.sendSystemMessage(line);
+                }
+            }
+            if (comment != null && !comment.isBlank()) {
+                broadcast(server, comment);
+            }
+            if (pcmBytes != null) {
+                VoiceNetwork.broadcastPcm(server, pcmBytes, sampleRate);
+            }
+        });
+    }
+
+    /**
      * Отправить кадр экрана (Vision) + серверный снимок looking_at без буферизации.
      */
     public static void sendVisionEvent(

@@ -3,8 +3,8 @@
 Primary chain:
 1. gemini-4-live
 2. gemini-3.8-live
-3. gemini-2.5-flash-native-audio-preview-12-2025
-4. gemini-3.1-flash-live-preview
+3. gemini-3.1-flash-live-preview
+4. gemini-2.5-flash-native-audio-preview-12-2025
 
 Mood -> voice timbre mapping:
 - ugar -> Orus (playful laughing/mocking vibe)
@@ -37,8 +37,8 @@ logger = logging.getLogger("observer.voice_live")
 DEFAULT_VOICE_MODELS: tuple[str, ...] = (
     "gemini-4-live",
     "gemini-3.8-live",
-    "gemini-2.5-flash-native-audio-preview-12-2025",
     "gemini-3.1-flash-live-preview",
+    "gemini-2.5-flash-native-audio-preview-12-2025",
 )
 VOICE_BY_MOOD: dict[str, str] = {
     "ugar": "Orus",
@@ -107,8 +107,8 @@ class LiveVoiceService:
         api_key: str = "",
         enabled: bool = True,
         models: tuple[str, ...] = DEFAULT_VOICE_MODELS,
-        timeout_sec: float = 8.0,
-        total_budget_sec: float = 14.0,
+        timeout_sec: float = 12.0,
+        total_budget_sec: float = 25.0,
         cooldown_sec: float = 60.0,
         client_factory: Callable[[str], Any] | None = None,
     ) -> None:
@@ -148,13 +148,13 @@ class LiveVoiceService:
 
         models = _parse_models(os.getenv("VOICE_LIVE_MODELS"))
         try:
-            timeout_sec = float(strip_quotes(os.getenv("VOICE_TIMEOUT_SECONDS") or "") or "8.0")
+            timeout_sec = float(strip_quotes(os.getenv("VOICE_TIMEOUT_SECONDS") or "") or "12.0")
         except ValueError:
-            timeout_sec = 8.0
+            timeout_sec = 12.0
         try:
-            total_budget_sec = float(strip_quotes(os.getenv("VOICE_TOTAL_BUDGET_SECONDS") or "") or "14.0")
+            total_budget_sec = float(strip_quotes(os.getenv("VOICE_TOTAL_BUDGET_SECONDS") or "") or "25.0")
         except ValueError:
-            total_budget_sec = 14.0
+            total_budget_sec = 25.0
         try:
             cooldown_sec = float(strip_quotes(os.getenv("VOICE_COOLDOWN_SECONDS") or "") or "60.0")
         except ValueError:
