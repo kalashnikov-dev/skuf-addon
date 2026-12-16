@@ -177,6 +177,15 @@ def test_router_parse_custom_provider_and_circuit_breaker(monkeypatch: pytest.Mo
     assert r_env.primary_route == RouteSpec("mycloud", "arthur-v1")
     assert r_env.providers["mycloud"].base_url == "https://api.mycloud.test/v1"
 
+    # Keyless built-in Kilo provider works without KILO_API_KEY
+    monkeypatch.delenv("KILO_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_ROUTES", "kilo:upstage/solar-mini-4-5-free")
+    r_kilo = LLMRouter.from_env()
+    assert r_kilo.ready is True
+    assert r_kilo.primary_route == RouteSpec("kilo", "upstage/solar-mini-4-5-free")
+    assert r_kilo.providers["kilo"].requires_api_key is False
+    assert r_kilo.providers["kilo"].anonymous_key == "anonymous"
+
     # Circuit breaker + silent empty HTTP 200 failover
     calls: list[str] = []
 
@@ -215,6 +224,32 @@ def test_router_parse_custom_provider_and_circuit_breaker(monkeypatch: pytest.Mo
     calls.clear()
     assert router.complete([{"role": "user", "content": "hi"}]).content == "норм\nработает"
     assert calls == ["p2:m2"]
+
+    # Reasoning budget exhaustion (content='' with finish_reason='length') auto-retries with expanded max_tokens
+    seen_budgets: list[int] = []
+
+    class ReasoningExhaustCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            seen_budgets.append(int(kwargs["max_tokens"]))
+            if len(seen_budgets) == 1:
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=""), finish_reason="length")],
+                    model=kwargs["model"],
+                )
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="ваще пох\nарсен сдох"), finish_reason="stop")],
+                model=kwargs["model"],
+            )
+
+    r_retry = LLMRouter(
+        [RouteSpec("kilo", "nvidia/nemotron-3.5-super-vl:free")],
+        client_factory=lambda cfg, key: SimpleNamespace(
+            chat=SimpleNamespace(completions=ReasoningExhaustCompletions())
+        ),
+    )
+    res_retry = r_retry.complete([{"role": "user", "content": "hi"}])
+    assert res_retry.content == "ваще пох\nарсен сдох"
+    assert len(seen_budgets) == 2 and seen_budgets[1] > seen_budgets[0]
 
 
 def test_boga_reactive_403_degradation_and_adaptive_temp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

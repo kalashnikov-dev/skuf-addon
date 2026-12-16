@@ -1,8 +1,8 @@
 """Config-driven multi-provider LLM Router with Circuit Breaker and extensible provider registry.
 
 Zero hardcoded model chains in application logic:
-- Set LLM_ROUTES="openrouter:meta/muse-ember-1.1:free,openrouter:nvidia/nemotron-3.5-super-vl:free,gemini:gemini-3.1-flash-lite"
-- Set DREAM_ROUTES="openrouter:meta/muse-ember-1.1:free,gemini:gemini-3.8-flash"
+- Set LLM_ROUTES="kilo:nvidia/nemotron-3.5-super-vl:free,openrouter:nvidia/nemotron-3.5-super-vl:free,gemini:gemini-3.1-flash-lite"
+- Set DREAM_ROUTES="kilo:upstage/solar-mini-4-5-free,gemini:gemini-3.8-flash"
 - Add any future OpenAI-compatible provider without code changes via LLM_PROVIDERS_JSON, e.g.:
   {"groq": {"base_url": "https://api.groq.com/openai/v1", "api_key_env": "GROQ_API_KEY"}}
 """
@@ -27,6 +27,8 @@ class ProviderConfig:
     name: str
     base_url: str
     api_key_env: str
+    requires_api_key: bool = True
+    anonymous_key: str = "sk-noauth"
     supports_reasoning_body: bool = False
     default_reasoning_effort: str = ""
     default_max_tokens: int = 800
@@ -55,14 +57,25 @@ class RouteResult:
 
 # Built-in OpenAI-compatible provider registry (extensible at runtime via LLM_PROVIDERS_JSON)
 DEFAULT_PROVIDERS: dict[str, ProviderConfig] = {
+    "kilo": ProviderConfig(
+        name="kilo",
+        base_url="https://ai-gateway.kilo.ai/api/v1",
+        api_key_env="KILO_API_KEY",
+        requires_api_key=False,
+        anonymous_key="anonymous",
+        supports_reasoning_body=True,
+        default_reasoning_effort="low",
+        default_max_tokens=2500,
+        timeout_sec=40.0,
+    ),
     "openrouter": ProviderConfig(
         name="openrouter",
         base_url="https://openrouter.ai/api/v1",
         api_key_env="OPENROUTER_API_KEY",
         supports_reasoning_body=True,
         default_reasoning_effort="low",
-        default_max_tokens=1500,
-        timeout_sec=35.0,
+        default_max_tokens=2500,
+        timeout_sec=40.0,
     ),
     "gemini": ProviderConfig(
         name="gemini",
@@ -97,14 +110,17 @@ DEFAULT_PROVIDERS: dict[str, ProviderConfig] = {
         name="ollama",
         base_url="http://127.0.0.1:11434/v1",
         api_key_env="OLLAMA_API_KEY",
+        requires_api_key=False,
         default_max_tokens=500,
         timeout_sec=45.0,
     ),
 }
 
 DEFAULT_OPENROUTER_ROUTES = [
-    RouteSpec("openrouter", "meta/muse-ember-1.1:free"),
     RouteSpec("openrouter", "nvidia/nemotron-3.5-super-vl:free"),
+]
+DEFAULT_KILO_ROUTES = [
+    RouteSpec("kilo", "nvidia/nemotron-3.5-super-vl:free"),
 ]
 DEFAULT_GEMINI_ROUTES = [
     RouteSpec("gemini", "gemini-3.1-flash-lite"),
@@ -241,7 +257,7 @@ class LLMRouter:
     def _default_client_factory(cfg: ProviderConfig, api_key: str) -> OpenAI:
         kwargs: dict[str, Any] = {
             "base_url": cfg.base_url,
-            "api_key": api_key or "sk-noauth",
+            "api_key": api_key or cfg.anonymous_key,
             "timeout": cfg.timeout_sec,
             "max_retries": 0,
         }
@@ -266,6 +282,7 @@ class LLMRouter:
                 name="openai",
                 base_url=oa_base,
                 api_key_env="OPENAI_API_KEY",
+                requires_api_key=False,
                 default_max_tokens=800,
                 timeout_sec=float(_strip(os.getenv("OPENAI_HTTP_TIMEOUT")) or "45"),
             )
@@ -289,8 +306,8 @@ class LLMRouter:
             api_key_env="OPENROUTER_API_KEY",
             supports_reasoning_body=True,
             default_reasoning_effort=or_effort,
-            default_max_tokens=int(_strip(os.getenv("OPENROUTER_MAX_TOKENS")) or "1500"),
-            timeout_sec=float(_strip(os.getenv("OPENROUTER_HTTP_TIMEOUT")) or "35"),
+            default_max_tokens=int(_strip(os.getenv("OPENROUTER_MAX_TOKENS")) or "2500"),
+            timeout_sec=float(_strip(os.getenv("OPENROUTER_HTTP_TIMEOUT")) or "40"),
         )
 
         # Dynamic custom providers via JSON: {"myprov": {"base_url": "...", "api_key_env": "..."}}
@@ -305,6 +322,8 @@ class LLMRouter:
                                 name=pname.lower(),
                                 base_url=str(pcfg["base_url"]).rstrip("/"),
                                 api_key_env=str(pcfg.get("api_key_env") or f"{pname.upper()}_API_KEY"),
+                                requires_api_key=bool(pcfg.get("requires_api_key", True)),
+                                anonymous_key=str(pcfg.get("anonymous_key") or "sk-noauth"),
                                 supports_reasoning_body=bool(pcfg.get("supports_reasoning_body", False)),
                                 default_reasoning_effort=str(pcfg.get("default_reasoning_effort") or ""),
                                 default_max_tokens=int(pcfg.get("default_max_tokens") or 800),
@@ -346,7 +365,7 @@ class LLMRouter:
         cfg = providers.get(provider)
         if cfg is None:
             return False
-        if provider in {"ollama", "openai"}:
+        if not cfg.requires_api_key:
             return bool(cfg.base_url)
         return bool(_strip(os.getenv(cfg.api_key_env)))
 
@@ -357,7 +376,7 @@ class LLMRouter:
         with self._lock:
             if provider not in self._clients:
                 api_key = _strip(os.getenv(cfg.api_key_env))
-                if not api_key and provider not in {"ollama", "openai"}:
+                if not api_key and cfg.requires_api_key:
                     raise RuntimeError(f"Missing env key {cfg.api_key_env} for provider '{provider}'")
                 self._clients[provider] = self._client_factory(cfg, api_key)
             return cfg, self._clients[provider]
@@ -425,9 +444,34 @@ class LLMRouter:
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         choices = getattr(resp, "choices", None)
-        content = (choices[0].message.content or "").strip() if choices else ""
+        first = choices[0] if choices else None
+        content = (getattr(getattr(first, "message", None), "content", None) or "").strip() if first else ""
+        finish_reason = str(getattr(first, "finish_reason", "") or "").lower() if first else ""
+
+        # Reasoning models (e.g. nemotron-3.5-super-vl) can either exhaust max_tokens inside hidden
+        # thinking (finish_reason='length') or occasionally emit EOS right after thinking
+        # (finish_reason='stop', content=''). Retry once before failing over to next route.
+        if not content and finish_reason in {"length", "stop", ""}:
+            if finish_reason == "length":
+                retry_key = "max_completion_tokens" if "max_completion_tokens" in kwargs else "max_tokens"
+                cur_budget = int(kwargs.get(retry_key) or eff_max)
+                bumped = min(max(cur_budget * 2, 3200), 4096)
+                if bumped > cur_budget:
+                    kwargs[retry_key] = bumped
+            logger.info(
+                "Route %s returned empty content (finish_reason=%s) -> retrying once",
+                route.key,
+                finish_reason or "?",
+            )
+            resp = client.chat.completions.create(**kwargs)
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            choices = getattr(resp, "choices", None)
+            first = choices[0] if choices else None
+            content = (getattr(getattr(first, "message", None), "content", None) or "").strip() if first else ""
+            finish_reason = str(getattr(first, "finish_reason", "") or "").lower() if first else ""
+
         if not content:
-            raise EmptyCompletionError(f"Empty completion from {route.key}")
+            raise EmptyCompletionError(f"Empty completion from {route.key} (finish_reason={finish_reason or '?'})")
 
         actual_model = getattr(resp, "model", None) or route.model_id
         return RouteResult(
