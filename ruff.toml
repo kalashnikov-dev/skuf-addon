@@ -1,0 +1,10 @@
+target-version = "py311"
+line-length = 120
+
+[lint]
+select = ["E", "F", "B", "W"]
+ignore = ["E501", "W293"]
+
+[lint.per-file-ignores]
+"scripts/generate_*.py" = ["E401", "E701", "E741", "F541", "B007"]
+"observer-service/observe_local.py" = ["E402"]

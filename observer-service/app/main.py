@@ -749,7 +749,7 @@ async def submit_feedback(body: FeedbackRequest):
         )
         return {"ok": True, **rec}
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/boga/status", dependencies=[Depends(require_events_auth)])
@@ -788,7 +788,7 @@ async def set_boga_mood(body: MoodSetRequest):
         shift = get_mood_engine().set_mood(body.mood)
         return {"ok": True, "shift": shift, "mood": get_mood_engine().snapshot()}
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 async def _auto_extract_core(router: LLMRouter, player: str, text: str) -> None:

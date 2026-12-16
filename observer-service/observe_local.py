@@ -28,7 +28,6 @@ import os
 import sys
 import time
 import builtins
-import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -93,8 +92,6 @@ def _parse_args() -> argparse.Namespace:
 # Важно: устанавливаем MEMORY_DIR ДО импорта app.main
 args = _parse_args()
 os.environ["MEMORY_DIR"] = args.memory_dir
-
-import builtins
 
 
 def safe_print(*args, **kwargs) -> None:

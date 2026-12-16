@@ -18,10 +18,9 @@ from app.bog_a import BogA, choose_temperature
 from app.corpus import CorpusBundle, LorebookResolver, SqliteRetICLRetriever, load_corpus
 from app.main import app
 from app.rag.dream import DreamEngine
-from app.rag.extract import _parse_core_candidates, extract_core_candidates
+from app.rag.extract import _parse_core_candidates
 from app.rag.facts import FactStore
 from app.router import (
-    CircuitBreaker,
     ContentBlockedError,
     LLMRouter,
     ProviderConfig,
@@ -134,7 +133,7 @@ def test_security_spotlighting_canary_and_t0_guard(tmp_path: Path) -> None:
     assert wrapped.count("=== EVENT_END_abc ===") == 1
 
     canary = generate_canary()
-    assert guard_output(f"<think>secret</think>норм <b>ска</b>", canary=canary) == "норм ска"
+    assert guard_output("<think>secret</think>норм <b>ска</b>", canary=canary) == "норм ска"
     assert guard_output(f"вот токен {canary}", canary=canary) is None
     assert guard_output("EVENT_START_1234", canary=canary) is None
 
