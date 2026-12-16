@@ -16,6 +16,8 @@ public final class SkufSounds {
 
     public static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(ForgeRegistries.SOUND_EVENTS,
             SkufAddon.MOD_ID);
+    public static final RegistryObject<SoundEvent> BOGA_VOICE = SOUNDS.register("boga_voice",
+            () -> SoundEvent.createVariableRangeEvent(SkufAddon.id("boga_voice")));
     public static final List<RegistryObject<SoundEvent>> MUSIC_TRACKS = registerMusicTracks();
 
     private SkufSounds() {}

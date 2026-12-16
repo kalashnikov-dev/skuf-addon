@@ -364,15 +364,7 @@ public final class ObserverHttpClient {
                     return;
                 }
 
-                String comment = parseComment(response.body());
-                if (comment == null || comment.isBlank()) {
-                    SkufAddon.LOGGER.info("[Observer] Python returned no comment (null)");
-                    return;
-                }
-
-                // Чат можно трогать только на Server thread
-                final String text = comment;
-                server.execute(() -> broadcast(server, text));
+                announceEventsResponse(server, response.body(), true);
             } catch (Exception e) {
                 // Fail-open: игра живёт, даже если Python выключен
                 SkufAddon.LOGGER.warn("[Observer] Failed to reach Python sidecar: {}", e.toString());
@@ -500,12 +492,7 @@ public final class ObserverHttpClient {
                             response.body());
                     return;
                 }
-                String comment = parseComment(response.body());
-                if (comment == null || comment.isBlank()) {
-                    return;
-                }
-                final String text = comment;
-                server.execute(() -> broadcast(server, text));
+                announceEventsResponse(server, response.body(), false);
             } catch (Exception e) {
                 SkufAddon.LOGGER.warn("[Observer] external chat failed: {}", e.toString());
             }
@@ -661,6 +648,85 @@ public final class ObserverHttpClient {
         });
     }
 
+    /**
+     * Переключить голос Бога А (/boga voice on|off).
+     */
+    public static void setVoiceEnabledAsync(MinecraftServer server, boolean enabled, Consumer<String> onResult) {
+        VoiceNetwork.setRuntimeVoiceEnabled(enabled);
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            onResult.accept("[Бог А] Локально голос " + (enabled ? "включён" : "выключен") + " (Observer выключен).");
+            return;
+        }
+        JsonObject body = new JsonObject();
+        body.addProperty("enabled", enabled);
+        callJsonEndpointAsync(server, "POST", "/boga/voice", body, resp -> {
+            if (resp == null || !resp.has("ok") || !resp.get("ok").getAsBoolean()) {
+                onResult.accept("[Бог А] Клиентский голос " + (enabled ? "включён" : "выключен") +
+                        " (observer-service не ответил).");
+                return;
+            }
+            boolean active = resp.has("voice") && resp.get("voice").isJsonObject() &&
+                    resp.getAsJsonObject("voice").has("active") &&
+                    resp.getAsJsonObject("voice").get("active").getAsBoolean();
+            onResult.accept("[Бог А] Голос: " + (enabled ? (active ? "ВКЛ" : "ВКЛ (нет ключа Gemini)") : "ВЫКЛ"));
+        });
+    }
+
+    /**
+     * Тест живой озвучки Бога А (/boga voice test [текст]).
+     */
+    public static void triggerVoiceTestAsync(
+                                             MinecraftServer server,
+                                             @Nullable String text,
+                                             Consumer<String> onResult) {
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            onResult.accept("[Бог А] Observer выключен в конфиге.");
+            return;
+        }
+        JsonObject body = new JsonObject();
+        if (text != null && !text.isBlank()) {
+            body.addProperty("text", text.trim());
+        }
+        callJsonEndpointAsync(server, "POST", "/boga/voice/test", body, resp -> {
+            if (resp == null) {
+                onResult.accept("[Бог А] observer-service недоступен.");
+                return;
+            }
+            if (!resp.has("ok") || !resp.get("ok").getAsBoolean()) {
+                String err = extractNullableString(resp, "error");
+                if (err == null) {
+                    err = extractNullableString(resp, "detail");
+                }
+                onResult.accept("[Бог А] Тест голоса не прошёл: " + (err != null ? err : resp.toString()));
+                return;
+            }
+            String comment = extractNullableString(resp, "comment");
+            int sampleRate = resp.has("audio_sample_rate") && !resp.get("audio_sample_rate").isJsonNull() ?
+                    resp.get("audio_sample_rate").getAsInt() : 24_000;
+            byte[] pcm = decodeBase64Safely(extractNullableString(resp, "audio_pcm_b64"));
+            if (pcm == null) {
+                onResult.accept("[Бог А] Тест голоса вернул пустой PCM.");
+                return;
+            }
+            if (comment != null && !comment.isBlank()) {
+                broadcast(server, comment);
+            }
+            int clipId = VoiceNetwork.broadcastPcmForce(server, pcm, sampleRate);
+            String model = extractNullableString(resp, "voice_model");
+            String voice = extractNullableString(resp, "voice_name");
+            double dur = resp.has("duration_s") && !resp.get("duration_s").isJsonNull() ?
+                    resp.get("duration_s").getAsDouble() : 0.0;
+            onResult.accept(String.format(
+                    java.util.Locale.ROOT,
+                    "[Бог А] Войс-тест clip=%d (%s/%s, %.2fs, %d байт).",
+                    clipId,
+                    model != null ? model : "?",
+                    voice != null ? voice : "?",
+                    dur,
+                    pcm.length));
+        });
+    }
+
     private static void callJsonEndpointAsync(
                                               MinecraftServer server,
                                               String method,
@@ -721,12 +787,48 @@ public final class ObserverHttpClient {
         return t;
     }
 
-    private static String parseComment(String body) {
-        JsonObject obj = JsonParser.parseString(body).getAsJsonObject();
-        if (!obj.has("comment") || obj.get("comment").isJsonNull()) {
+    private static void announceEventsResponse(MinecraftServer server, String responseBody, boolean logEmpty) {
+        JsonObject parsedBody = JsonParser.parseString(responseBody).getAsJsonObject();
+        String comment = extractNullableString(parsedBody, "comment");
+        if (comment == null || comment.isBlank()) {
+            if (logEmpty) {
+                SkufAddon.LOGGER.info("[Observer] Python returned no comment (null)");
+            }
+            return;
+        }
+        String audioB64 = extractNullableString(parsedBody, "audio_pcm_b64");
+        int sampleRate = parsedBody.has("audio_sample_rate") && !parsedBody.get("audio_sample_rate").isJsonNull() ?
+                parsedBody.get("audio_sample_rate").getAsInt() : 24_000;
+        byte[] pcmBytes = decodeBase64Safely(audioB64);
+        final String text = comment;
+        server.execute(() -> {
+            broadcast(server, text);
+            if (pcmBytes != null) {
+                VoiceNetwork.broadcastPcm(server, pcmBytes, sampleRate);
+            }
+        });
+    }
+
+    @Nullable
+    private static String extractNullableString(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
             return null;
         }
-        return obj.get("comment").getAsString();
+        return obj.get(key).getAsString();
+    }
+
+    @Nullable
+    private static byte[] decodeBase64Safely(@Nullable String b64) {
+        if (b64 == null || b64.isBlank()) {
+            return null;
+        }
+        try {
+            byte[] decoded = Base64.getDecoder().decode(b64.trim());
+            return decoded.length >= 2 ? decoded : null;
+        } catch (IllegalArgumentException e) {
+            SkufAddon.LOGGER.warn("[Observer] Invalid audio_pcm_b64: {}", e.getMessage());
+            return null;
+        }
     }
 
     private static JsonArray posArray(int x, int y, int z) {

@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from app.security import is_t0_injection
+from app.security import check_memory_write_safety
 
 logger = logging.getLogger("observer.rag.facts")
 
@@ -171,8 +171,9 @@ class FactStore:
         text = (text or "").strip()
         if not text:
             return False
-        if is_t0_injection(text):
-            logger.warning("Blocked T0 injection attempt in FactStore.remember: %s", text[:80])
+        safe, reason = check_memory_write_safety(text)
+        if not safe:
+            logger.warning("Blocked %s attempt in FactStore.remember: %s", reason, text[:80])
             return False
         key = _normalize(text)
         if not key:
@@ -286,7 +287,7 @@ class FactStore:
     ) -> tuple[bool, bool]:
         """Слить >=2 активных T2-факта в один каноничный (с опциональным промоутом в T1)."""
         canon_clean = (canonical or "").strip()
-        if not canon_clean or is_t0_injection(canon_clean):
+        if not canon_clean or not check_memory_write_safety(canon_clean)[0]:
             return False, False
         canon_key = _normalize(canon_clean)
         if not canon_key:

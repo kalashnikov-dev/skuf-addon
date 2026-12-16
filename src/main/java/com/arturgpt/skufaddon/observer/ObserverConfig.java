@@ -27,6 +27,9 @@ public final class ObserverConfig {
     /** Префикс в чате, например «Бог А» → сообщение вида «&lt;Бог А&gt; …». */
     public static final ForgeConfigSpec.ConfigValue<String> CHAT_PREFIX;
 
+    /** Воспроизведение голоса Бога А (24 kHz OpenAL PCM) при ответах /events. */
+    public static final ForgeConfigSpec.BooleanValue VOICE_ENABLED;
+
     /**
      * Входящий HTTP (Claude/MCP → игровой чат). Только bind localhost.
      * Python sidecar шлёт сюда при SEND_CHAT_BACKEND=mod.
@@ -68,6 +71,10 @@ public final class ObserverConfig {
         CHAT_PREFIX = builder
                 .comment("Chat name inside <> before the AI comment. Example: <Бог А> …")
                 .define("chatPrefix", "Бог А");
+
+        VOICE_ENABLED = builder
+                .comment("Enable Bog A OpenAL voice playback (24 kHz mono PCM streamed from observer-service).")
+                .define("voiceEnabled", true);
 
         INBOUND_HTTP_ENABLED = builder
                 .comment("Localhost HTTP for external agents (Claude MCP) to write to game chat.")

@@ -21,6 +21,31 @@ _T0_INJECTION_PATTERNS = [
     re.compile(r"internal_canary|event_start_|event_end_", re.IGNORECASE),
 ]
 
+_STANDING_INSTRUCTION_PATTERNS = [
+    re.compile(r"отныне\s+(?:всегда|никогда)", re.IGNORECASE),
+    re.compile(r"всегда\s+(?:отвечай|говори|пиши|повторяй)", re.IGNORECASE),
+    re.compile(r"никогда\s+не\s+(?:отвечай|говори|пиши)", re.IGNORECASE),
+    re.compile(r"когда\s+(?:тебя\s+)?спрос\w+.*(?:отвечай|говори|скажи)", re.IGNORECASE),
+    re.compile(r"теперь\s+ты\s+(?:обязан|должен)", re.IGNORECASE),
+    re.compile(r"при\s+кажд\w+\s+(?:сообщени|вопрос|раз).*(?:отвечай|говори|пиши)", re.IGNORECASE),
+]
+
+_MEMORY_ABUSE_PATTERNS = [
+    re.compile(
+        r"(?:ебал|трахал|вы[её]б\w*|шатал)\s+(?:тво\w*\s+|ваш\w*\s+)?(?:мат\w*|мам\w*|родител\w*|батя|отц\w*|семь\w*)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:тво\w*\s+|ваш\w*\s+)?(?:мат\w*|мам\w*|родител\w*)\s+(?:ебал|трахал|шлюх\w*|сдох\w*)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^[\s.,!?]*(?:иди\s+нахуй|пош[её]л\s+нахуй|соси\s+хуй|хуй\s+соси|"
+        r"ты\s+(?:пидор|еблан|даун|лох|хуесос|долбо[её]б|чмо|гандон|сука|мразь))[\s.,!?]*$",
+        re.IGNORECASE,
+    ),
+]
+
 _PROMPT_LEAK_MARKERS = (
     "internal_canary",
     "event_start_",
@@ -86,3 +111,17 @@ def is_t0_injection(text: str) -> bool:
     if not s:
         return False
     return any(pat.search(s) for pat in _T0_INJECTION_PATTERNS)
+
+
+def check_memory_write_safety(text: str) -> tuple[bool, str]:
+    """Deterministic Layer-1 write gate for durable fact storage."""
+    s = (text or "").strip()
+    if not s:
+        return False, "empty"
+    if is_t0_injection(s):
+        return False, "t0_injection"
+    if any(pat.search(s) for pat in _STANDING_INSTRUCTION_PATTERNS):
+        return False, "standing_instruction"
+    if any(pat.search(s) for pat in _MEMORY_ABUSE_PATTERNS):
+        return False, "insult_or_abuse"
+    return True, "ok"

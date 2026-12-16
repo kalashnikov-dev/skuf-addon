@@ -16,6 +16,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
  * - /boga status
  * - /boga mood <ugar|pot|no_sweat|pohui> (OP)
  * - /boga dream (OP)
+ * - /boga voice <status|on|off|test [текст]>
  */
 public final class ObserverCommand {
 
@@ -55,7 +56,23 @@ public final class ObserverCommand {
                                         .executes(ctx -> setMood(ctx.getSource(), "pohui"))))
                         .then(Commands.literal("dream")
                                 .requires(src -> src.hasPermission(2))
-                                .executes(ctx -> triggerDream(ctx.getSource(), false))));
+                                .executes(ctx -> triggerDream(ctx.getSource(), false)))
+                        .then(Commands.literal("voice")
+                                .then(Commands.literal("status")
+                                        .executes(ctx -> reportVoiceStatus(ctx.getSource())))
+                                .then(Commands.literal("on")
+                                        .requires(src -> src.hasPermission(2))
+                                        .executes(ctx -> setVoiceEnabled(ctx.getSource(), true)))
+                                .then(Commands.literal("off")
+                                        .requires(src -> src.hasPermission(2))
+                                        .executes(ctx -> setVoiceEnabled(ctx.getSource(), false)))
+                                .then(Commands.literal("test")
+                                        .requires(src -> src.hasPermission(2))
+                                        .executes(ctx -> triggerVoiceTest(ctx.getSource(), null))
+                                        .then(Commands.argument("text", StringArgumentType.greedyString())
+                                                .executes(ctx -> triggerVoiceTest(
+                                                        ctx.getSource(),
+                                                        StringArgumentType.getString(ctx, "text")))))));
     }
 
     private static int submitRating(CommandSourceStack src, String rating, String rewrite) {
@@ -97,6 +114,29 @@ public final class ObserverCommand {
         ObserverHttpClient.triggerDreamAsync(
                 src.getServer(),
                 dryRun,
+                msg -> src.sendSuccess(() -> Component.literal(msg), false));
+        return 1;
+    }
+
+    private static int reportVoiceStatus(CommandSourceStack src) {
+        boolean on = VoiceNetwork.isVoiceEnabled();
+        src.sendSuccess(() -> Component.literal("[Бог А] Голос в игре: " + (on ? "ВКЛ" : "ВЫКЛ")), false);
+        return 1;
+    }
+
+    private static int setVoiceEnabled(CommandSourceStack src, boolean enabled) {
+        ObserverHttpClient.setVoiceEnabledAsync(
+                src.getServer(),
+                enabled,
+                msg -> src.sendSuccess(() -> Component.literal(msg), false));
+        return 1;
+    }
+
+    private static int triggerVoiceTest(CommandSourceStack src, String text) {
+        src.sendSuccess(() -> Component.literal("[Бог А] Генерирую тестовый голос..."), false);
+        ObserverHttpClient.triggerVoiceTestAsync(
+                src.getServer(),
+                text,
                 msg -> src.sendSuccess(() -> Component.literal(msg), false));
         return 1;
     }

@@ -44,10 +44,12 @@ from app.rag import (  # noqa: E402
     extract_core_candidates,
     get_pipeline,
     rag_status,
+    validate_explicit_memory,
 )
 from app.rag.settings import get_rag_settings  # noqa: E402
 from app.router import LLMRouter  # noqa: E402
 from app.trajectories import TrajectoryLogger  # noqa: E402
+from app.voice_live import LiveVoiceService  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("observer")
@@ -62,9 +64,13 @@ anti_repeat: AntiRepeatTracker | None = None
 mood_engine: MoodEngine | None = None
 proactive_arbiter: ProactiveArbiter | None = None
 dossier_store: PlayerDossierStore | None = None
+live_voice: LiveVoiceService | None = None
 
 # «запомни X», «запомни: X», «запомни, что X» — ci. Группа 1 = что запоминать.
-_REMEMBER_RE = re.compile(r"^\s*запомни\b[\s,:\-—]*(?:что\b[\s,]*)?(.*)$", re.IGNORECASE | re.DOTALL)
+_REMEMBER_RE = re.compile(
+    r"^\s*(?:(?:артур\w*|бог\s*а)[\s,:\-—]+)?запомни\b[\s,:\-—]*(?:что\b[\s,]*)?(.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def _safe_print(*args, **kwargs) -> None:
@@ -155,6 +161,10 @@ class EventsRequest(BaseModel):
 
 class EventsResponse(BaseModel):
     comment: str | None
+    audio_pcm_b64: str | None = None
+    audio_sample_rate: int = 24000
+    voice_name: str | None = None
+    voice_model: str | None = None
 
 
 class ChatRequest(BaseModel):
@@ -188,6 +198,15 @@ class DreamTriggerRequest(BaseModel):
 
 class MoodSetRequest(BaseModel):
     mood: str
+
+
+class VoiceToggleRequest(BaseModel):
+    enabled: bool
+
+
+class VoiceTestRequest(BaseModel):
+    text: str = "ахах, проверка микрофона, Арсен опять кабель спалил"
+    mood: str = "ugar"
 
 
 def _generic_openai_configured() -> bool:
@@ -236,11 +255,20 @@ def get_dossier_store() -> PlayerDossierStore:
     return dossier_store
 
 
+def get_live_voice() -> LiveVoiceService:
+    global live_voice
+    if live_voice is None:
+        live_voice = LiveVoiceService.from_env()
+    return live_voice
+
+
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
     """Startup: инициализируем роутер, корпус, Бог А, память T1/T2 и IdleDreamDaemon."""
     global bog_arthur, dream_router, extract_router, trajectory_logger, _dream_daemon
-    global anti_repeat, mood_engine, proactive_arbiter, dossier_store
+    global anti_repeat, mood_engine, proactive_arbiter, dossier_store, live_voice
+
+    live_voice = LiveVoiceService.from_env()
 
     main_router = LLMRouter.from_env(routes_env="LLM_ROUTES", fallback_default=True)
     e_router = LLMRouter.from_env(routes_env="EXTRACT_ROUTES", fallback_default=False)
@@ -492,6 +520,7 @@ async def health():
         "events_auth_enabled": bool(strip_quotes(os.getenv("EVENTS_API_KEY") or "")),
         "debug_endpoints": debug_endpoints_enabled(),
         "mcp_enabled": mcp_enabled(),
+        "voice": get_live_voice().snapshot(),
     }
 
 
@@ -680,6 +709,7 @@ async def receive_events(body: EventsRequest):
 
     chat_entries: list[tuple[str, str]] = []
     vision_captions: list[str] = []
+    memory_gate_hints: list[str] = []
     guide_snapshot: dict | None = None
     for e in body.events:
         payload_d = e.payload or {}
@@ -691,8 +721,40 @@ async def receive_events(body: EventsRequest):
                 chat_entries.append((e.player, msg))
                 remembered = parse_memory_command(msg)
                 if remembered:
-                    added = pipe.remember_fact(remembered, player=e.player, origin="explicit", tier="T1")
-                    _safe_print(f"[observer] remember_fact('{remembered[:60]}') added={added}", flush=True)
+                    gate_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
+                    gate = await asyncio.to_thread(validate_explicit_memory, gate_router, remembered, player=e.player)
+                    if gate.verdict == "commit":
+                        added = pipe.remember_fact(
+                            gate.fact or remembered,
+                            player=e.player,
+                            origin="explicit",
+                            tier="T1",
+                            tag=gate.tag,
+                            subject=gate.subject,
+                        )
+                        _safe_print(f"[observer] remember_fact T1 ('{remembered[:60]}') added={added}", flush=True)
+                    elif gate.verdict == "defer":
+                        added = pipe.remember_fact(
+                            gate.fact or remembered,
+                            player=e.player,
+                            origin="explicit",
+                            tier="T2",
+                            tag=gate.tag,
+                            subject=gate.subject,
+                        )
+                        _safe_print(
+                            f"[observer] remember_fact T2/defer ({gate.reason}, '{remembered[:60]}') added={added}",
+                            flush=True,
+                        )
+                    else:
+                        memory_gate_hints.append(
+                            f"[ПАМЯТЬ: запрос игрока {e.player} на запоминание отклонён ({gate.reason}), "
+                            "в память ничего не записано]"
+                        )
+                        _safe_print(
+                            f"[observer] remember_fact REJECTED ({gate.reason}): '{remembered[:60]}'",
+                            flush=True,
+                        )
         elif e.type == "vision" and isinstance(payload_d, dict):
             cap = str(payload_d.get("caption") or payload_d.get("message") or "").strip()
             if cap:
@@ -731,6 +793,7 @@ async def receive_events(body: EventsRequest):
         get_mood_engine().prompt_hint(),
         get_anti_repeat().build_hint(),
         get_dossier_store().format_for_players(active_players or body.online_players, resolve_name=resolve_fn),
+        *memory_gate_hints,
     ]
 
     try:
@@ -784,7 +847,34 @@ async def receive_events(body: EventsRequest):
             logger.exception("remember_observer_reply failed")
 
         _safe_print(f"[observer] comment ok ({obs.model_used}, {obs.latency_ms}ms): {reply[:120]}", flush=True)
-        return EventsResponse(comment=reply)
+        audio_b64: str | None = None
+        audio_sr = 24000
+        voice_name: str | None = None
+        voice_model: str | None = None
+        voice_svc = get_live_voice()
+        if voice_svc.is_active():
+            try:
+                mood_snap = get_mood_engine().snapshot()
+                vres = await voice_svc.synthesize(
+                    reply,
+                    mood_code=str(mood_snap.get("current") or "ugar"),
+                    mood_label=str(mood_snap.get("label") or mood_snap.get("label_ru") or "Угар"),
+                )
+                if vres.pcm:
+                    audio_b64 = base64.b64encode(vres.pcm).decode("ascii")
+                    audio_sr = vres.sample_rate
+                    voice_name = vres.voice
+                    voice_model = vres.model
+            except Exception:
+                logger.exception("LiveVoice synthesize failed — continuing with text-only reply")
+
+        return EventsResponse(
+            comment=reply,
+            audio_pcm_b64=audio_b64,
+            audio_sample_rate=audio_sr,
+            voice_name=voice_name,
+            voice_model=voice_model,
+        )
 
     _safe_print("[observer] BogA returned no comment; staying silent", flush=True)
     logger.warning("BogA returned no comment; staying silent")
@@ -823,6 +913,7 @@ async def boga_status():
         "dream_history_count": mem["dream_history_count"],
         "last_reply_id": get_trajectory_logger().last_reply_id,
         "dossiers": get_dossier_store().summary(limit=6),
+        "voice": get_live_voice().snapshot(),
     }
 
 
@@ -844,6 +935,48 @@ async def set_boga_mood(body: MoodSetRequest):
         return {"ok": True, "shift": shift, "mood": get_mood_engine().snapshot()}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/boga/voice", dependencies=[Depends(require_events_auth)])
+async def toggle_boga_voice(body: VoiceToggleRequest):
+    """Runtime toggle for Bog A Live API voice synthesis."""
+    svc = get_live_voice()
+    svc.set_enabled(body.enabled)
+    return {"ok": True, "voice": svc.snapshot()}
+
+
+@app.post("/boga/voice/test", dependencies=[Depends(require_events_auth)])
+async def test_boga_voice(body: VoiceTestRequest):
+    """Synthesize a test voice line via Gemini Live API and return 24 kHz PCM base64."""
+    svc = get_live_voice()
+    if not svc.configured():
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured")
+    mood_code = (body.mood or "ugar").strip().lower()
+    mood_labels = {"ugar": "Угар", "pot": "Пот", "no_sweat": "Не потеем", "pohui": "Ваще похуй"}
+    vres = await svc.synthesize(
+        body.text,
+        mood_code=mood_code,
+        mood_label=mood_labels.get(mood_code, "Угар"),
+        force=True,
+    )
+    if not vres.pcm:
+        return {
+            "ok": False,
+            "comment": body.text,
+            "error": vres.error or "empty_audio",
+            "voice_name": vres.voice,
+            "latency_ms": vres.latency_ms,
+        }
+    return {
+        "ok": True,
+        "comment": body.text,
+        "audio_pcm_b64": base64.b64encode(vres.pcm).decode("ascii"),
+        "audio_sample_rate": vres.sample_rate,
+        "voice_name": vres.voice,
+        "voice_model": vres.model,
+        "duration_s": vres.duration_s,
+        "latency_ms": vres.latency_ms,
+    }
 
 
 async def _auto_extract_core(router: LLMRouter, player: str, text: str) -> None:

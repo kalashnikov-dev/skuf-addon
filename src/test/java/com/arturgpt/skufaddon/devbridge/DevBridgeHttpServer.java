@@ -69,6 +69,8 @@ final class DevBridgeHttpServer {
                 String label = body.has("name") ? body.get("name").getAsString() : "";
                 return ClientDevBridge.takeScreenshot(label);
             }));
+            http.createContext("/voice_status", ex -> handleGet(ex, ClientDevBridge::getVoiceStatus));
+            http.createContext("/voice_tone", ex -> handlePostWrite(ex, body -> ClientDevBridge.playVoiceTone()));
 
             http.setExecutor(Executors.newCachedThreadPool(r -> {
                 Thread t = new Thread(r, "skuf-client-devbridge");

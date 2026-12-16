@@ -1,0 +1,341 @@
+"""Live API voice synthesis for Bog A (Phase 1: 24 kHz mono PCM via Gemini Live fallback chain).
+
+Primary chain:
+1. gemini-4-live
+2. gemini-3.8-live
+3. gemini-2.5-flash-native-audio-preview-12-2025
+4. gemini-3.1-flash-live-preview
+
+Mood -> voice timbre mapping:
+- ugar -> Orus (playful laughing/mocking vibe)
+- pot / no_sweat / pohui -> Fenrir (grounded/bro default voice)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:  # pragma: no cover - optional runtime dependency fallback
+    genai = None  # type: ignore[assignment]
+    types = None  # type: ignore[assignment]
+
+from app.foundry import strip_quotes
+
+logger = logging.getLogger("observer.voice_live")
+
+DEFAULT_VOICE_MODELS: tuple[str, ...] = (
+    "gemini-4-live",
+    "gemini-3.8-live",
+    "gemini-2.5-flash-native-audio-preview-12-2025",
+    "gemini-3.1-flash-live-preview",
+)
+VOICE_BY_MOOD: dict[str, str] = {
+    "ugar": "Orus",
+    "pot": "Fenrir",
+    "no_sweat": "Fenrir",
+    "pohui": "Fenrir",
+}
+DEFAULT_VOICE = "Fenrir"
+SAMPLE_RATE = 24000
+MAX_AUDIO_BYTES = 480_000  # 10s of 24 kHz 16-bit mono PCM
+MIN_AUDIO_BYTES = 1600  # ~33ms
+
+_SKA_RE = re.compile(r"\bска\b", re.IGNORECASE | re.UNICODE)
+_ALLOWED_SPEECH_CHARS_RE = re.compile(r"[^0-9A-Za-zА-Яа-яЁё\s.,!?:\-—]+")
+_NEWLINES_RE = re.compile(r"[\r\n]+")
+_MULTI_SPACE_RE = re.compile(r"\s{2,}")
+
+
+def prepare_spoken_text(text: str, max_chars: int = 220) -> str:
+    """Normalize Bog A reply text for Russian Gemini Live TTS."""
+    if not text:
+        return ""
+    cleaned = _NEWLINES_RE.sub(", ", text.strip())
+    # Avoid literal 'sak' mispronunciation observed on Gemini Live for abbreviated 'ска'.
+    cleaned = _SKA_RE.sub("сука", cleaned)
+    cleaned = _ALLOWED_SPEECH_CHARS_RE.sub(" ", cleaned)
+    cleaned = _MULTI_SPACE_RE.sub(" ", cleaned).strip(" ,")
+    if len(cleaned) <= max_chars:
+        return cleaned
+    clipped = cleaned[:max_chars]
+    if " " in clipped:
+        clipped = clipped.rsplit(" ", 1)[0]
+    return clipped.strip(" ,")
+
+
+def _parse_models(raw: str | None) -> tuple[str, ...]:
+    if not raw or not raw.strip():
+        return DEFAULT_VOICE_MODELS
+    items = tuple(m.strip() for m in raw.split(",") if m.strip())
+    return items or DEFAULT_VOICE_MODELS
+
+
+def _env_bool(raw: str | None, *, default: bool) -> bool:
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(slots=True)
+class LiveVoiceResult:
+    pcm: bytes = b""
+    sample_rate: int = SAMPLE_RATE
+    voice: str = DEFAULT_VOICE
+    model: str = ""
+    latency_ms: int = 0
+    duration_s: float = 0.0
+    error: str | None = None
+
+
+class LiveVoiceService:
+    """Thread/async-safe Gemini Live audio synthesizer with per-model cooldown fallback."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str = "",
+        enabled: bool = True,
+        models: tuple[str, ...] = DEFAULT_VOICE_MODELS,
+        timeout_sec: float = 12.0,
+        cooldown_sec: float = 60.0,
+        client_factory: Callable[[str], Any] | None = None,
+    ) -> None:
+        self._api_key = strip_quotes(api_key or "")
+        self._enabled = bool(enabled)
+        self.models = tuple(models) if models else DEFAULT_VOICE_MODELS
+        self.timeout_sec = max(2.0, float(timeout_sec))
+        self.cooldown_sec = max(5.0, float(cooldown_sec))
+        self._client_factory = client_factory or self._default_client_factory
+
+        self._lock = threading.Lock()
+        self._cooldown_until: dict[str, float] = {}
+        self.total_ok: int = 0
+        self.total_errors: int = 0
+        self.last_model: str = ""
+        self.last_voice: str = ""
+        self.last_latency_ms: int = 0
+        self.last_duration_s: float = 0.0
+        self.last_error: str | None = None
+
+    @staticmethod
+    def _default_client_factory(api_key: str) -> Any:
+        return genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+
+    @classmethod
+    def from_env(cls) -> LiveVoiceService:
+        api_key = strip_quotes(os.getenv("GEMINI_API_KEY") or "")
+        env_enabled = os.getenv("VOICE_ENABLED")
+        if env_enabled is not None and env_enabled.strip():
+            enabled = _env_bool(env_enabled, default=bool(api_key))
+        elif "PYTEST_CURRENT_TEST" in os.environ:
+            # Keep unrelated FastAPI tests offline unless VOICE_ENABLED is explicitly opted in.
+            enabled = False
+        else:
+            enabled = bool(api_key)
+
+        models = _parse_models(os.getenv("VOICE_LIVE_MODELS"))
+        try:
+            timeout_sec = float(strip_quotes(os.getenv("VOICE_TIMEOUT_SECONDS") or "") or "12.0")
+        except ValueError:
+            timeout_sec = 12.0
+        try:
+            cooldown_sec = float(strip_quotes(os.getenv("VOICE_COOLDOWN_SECONDS") or "") or "60.0")
+        except ValueError:
+            cooldown_sec = 60.0
+
+        return cls(
+            api_key=api_key,
+            enabled=enabled,
+            models=models,
+            timeout_sec=timeout_sec,
+            cooldown_sec=cooldown_sec,
+        )
+
+    def configured(self) -> bool:
+        has_sdk = genai is not None and types is not None
+        has_custom_factory = self._client_factory is not self._default_client_factory
+        return bool(self._api_key) and (has_sdk or has_custom_factory)
+
+    def is_active(self) -> bool:
+        with self._lock:
+            return self._enabled and self.configured()
+
+    def set_enabled(self, enabled: bool) -> None:
+        with self._lock:
+            self._enabled = bool(enabled)
+
+    @staticmethod
+    def voice_for_mood(mood_code: str) -> str:
+        code = (mood_code or "").strip().lower()
+        return VOICE_BY_MOOD.get(code, DEFAULT_VOICE)
+
+    def _ordered_candidates(self) -> list[str]:
+        now = time.monotonic()
+        with self._lock:
+            ready: list[str] = []
+            cooled: list[str] = []
+            for m in self.models:
+                if self._cooldown_until.get(m, 0.0) > now:
+                    cooled.append(m)
+                else:
+                    ready.append(m)
+            return ready + cooled
+
+    def _mark_cooldown(self, model: str) -> None:
+        with self._lock:
+            self._cooldown_until[model] = time.monotonic() + self.cooldown_sec
+
+    def _clear_cooldown(self, model: str) -> None:
+        with self._lock:
+            self._cooldown_until.pop(model, None)
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        mood_code: str = "ugar",
+        mood_label: str = "Угар",
+        voice_override: str | None = None,
+        force: bool = False,
+    ) -> LiveVoiceResult:
+        if (genai is None or types is None) and self._client_factory is self._default_client_factory:
+            return LiveVoiceResult(error="google_genai_not_installed")
+        if not self.configured():
+            return LiveVoiceResult(error="gemini_not_configured")
+        if not force and not self.is_active():
+            return LiveVoiceResult(error="voice_disabled")
+
+        spoken = prepare_spoken_text(text)
+        if not spoken:
+            return LiveVoiceResult(error="empty_text")
+
+        voice = voice_override or self.voice_for_mood(mood_code)
+        system_instruction = (
+            "Ты озвучиваешь короткую реплику 22-летнего пацана Артура в Discord-войсе. "
+            f"Произнеси ровно заданный текст живым разговорным тоном в настроении: {mood_label}. "
+            "Не добавляй новых предложений, комментариев или приветствий от себя. "
+            "Никогда не звучи как диктор."
+        )
+        cfg = types.LiveConnectConfig(
+            response_modalities=[types.Modality.AUDIO],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                )
+            ),
+            system_instruction=types.Content(parts=[types.Part(text=system_instruction)]),
+            temperature=0.8,
+        )
+
+        client = self._client_factory(self._api_key)
+        last_err = "no_models"
+        t0_all = time.perf_counter()
+
+        for model in self._ordered_candidates():
+            t0 = time.perf_counter()
+            try:
+                pcm = await asyncio.wait_for(
+                    self._fetch_model_pcm(client, model=model, cfg=cfg, spoken=spoken),
+                    timeout=self.timeout_sec,
+                )
+                pcm_len = len(pcm) & ~1
+                pcm = pcm[:pcm_len]
+                if pcm_len < MIN_AUDIO_BYTES:
+                    last_err = f"{model}:empty_audio({pcm_len}B)"
+                    logger.warning("LiveVoice %s yielded insufficient PCM (%d bytes)", model, pcm_len)
+                    self._mark_cooldown(model)
+                    continue
+
+                latency_ms = int((time.perf_counter() - t0) * 1000)
+                duration_s = round(pcm_len / (SAMPLE_RATE * 2), 2)
+                self._clear_cooldown(model)
+                with self._lock:
+                    self.total_ok += 1
+                    self.last_model = model
+                    self.last_voice = voice
+                    self.last_latency_ms = latency_ms
+                    self.last_duration_s = duration_s
+                    self.last_error = None
+                return LiveVoiceResult(
+                    pcm=pcm,
+                    sample_rate=SAMPLE_RATE,
+                    voice=voice,
+                    model=model,
+                    latency_ms=latency_ms,
+                    duration_s=duration_s,
+                )
+            except Exception as exc:
+                last_err = f"{model}:{type(exc).__name__}"
+                logger.warning("LiveVoice %s failed: %s", model, exc)
+                self._mark_cooldown(model)
+
+        total_ms = int((time.perf_counter() - t0_all) * 1000)
+        with self._lock:
+            self.total_errors += 1
+            self.last_voice = voice
+            self.last_latency_ms = total_ms
+            self.last_error = last_err
+        return LiveVoiceResult(voice=voice, latency_ms=total_ms, error=last_err)
+
+    @staticmethod
+    async def _fetch_model_pcm(
+        client: Any,
+        *,
+        model: str,
+        cfg: types.LiveConnectConfig,
+        spoken: str,
+    ) -> bytes:
+        chunks: list[bytes] = []
+        total_bytes = 0
+        async with client.aio.live.connect(model=model, config=cfg) as session:
+            await session.send_realtime_input(text=f"Озвучь: {spoken}")
+            async for response in session.receive():
+                sc = getattr(response, "server_content", None)
+                if not sc:
+                    continue
+                model_turn = getattr(sc, "model_turn", None)
+                parts = getattr(model_turn, "parts", None) if model_turn else None
+                if parts:
+                    for part in parts:
+                        inline_data = getattr(part, "inline_data", None)
+                        data = getattr(inline_data, "data", None) if inline_data else None
+                        if data:
+                            remaining = MAX_AUDIO_BYTES - total_bytes
+                            if remaining <= 0:
+                                break
+                            piece = data[:remaining] if len(data) > remaining else data
+                            chunks.append(piece)
+                            total_bytes += len(piece)
+                if total_bytes >= MAX_AUDIO_BYTES or getattr(sc, "turn_complete", False):
+                    break
+        return b"".join(chunks)
+
+    def snapshot(self) -> dict[str, Any]:
+        configured = self.configured()
+        with self._lock:
+            return {
+                "enabled": self._enabled,
+                "configured": configured,
+                "active": self._enabled and configured,
+                "models": list(self.models),
+                "default_voice": DEFAULT_VOICE,
+                "ugar_voice": VOICE_BY_MOOD["ugar"],
+                "total_ok": self.total_ok,
+                "total_errors": self.total_errors,
+                "last_model": self.last_model or None,
+                "last_voice": self.last_voice or None,
+                "last_latency_ms": self.last_latency_ms,
+                "last_duration_s": self.last_duration_s,
+                "last_error": self.last_error,
+            }

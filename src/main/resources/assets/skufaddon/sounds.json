@@ -142,5 +142,14 @@
         "stream": true
       }
     ]
+  },
+  "boga_voice": {
+    "subtitle": "subtitles.skufaddon.boga_voice",
+    "sounds": [
+      {
+        "name": "skufaddon:boga_voice",
+        "stream": true
+      }
+    ]
   }
 }

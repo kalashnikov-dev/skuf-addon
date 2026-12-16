@@ -1,6 +1,7 @@
 package com.arturgpt.skufaddon.devbridge;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.client.observer.VoiceClient;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -447,6 +448,17 @@ public final class ClientDevBridge {
         CompletableFuture<JsonObject> future = new CompletableFuture<>();
         SCREENSHOT_QUEUE.add(new ScreenshotJob(label != null ? label : "", future));
         return future.get(ACTION_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+    }
+
+    static JsonObject getVoiceStatus() throws Exception {
+        return onClientThread(VoiceClient::getTelemetry);
+    }
+
+    static JsonObject playVoiceTone() throws Exception {
+        return onClientThread(() -> {
+            VoiceClient.playTestTone();
+            return VoiceClient.getTelemetry();
+        });
     }
 
     private static String sanitizeLabel(String raw) {
