@@ -101,6 +101,8 @@ def format_game_event(
 
     if etype == "chat" and "message" in data:
         msg = sanitize_input(str(data["message"]), max_len=600)
+        if bool(data.get("private")):
+            return f"[ЛС от {who}] {who} пишет тебе в личку (остальные игроки НЕ видят): {msg}", mentioned
         return f"{who}: {msg}", mentioned
 
     if etype == "vision":

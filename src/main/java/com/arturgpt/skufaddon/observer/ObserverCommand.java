@@ -18,6 +18,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
  * - /boga dream (OP)
  * - /boga voice <status|on|off|test [текст]>
  * - /boga peek <status|on|off|now>
+ * - /boga dm <сообщение> (личка с Богом А)
  */
 public final class ObserverCommand {
 
@@ -83,7 +84,12 @@ public final class ObserverCommand {
                                         .executes(ctx -> setPeekEnabled(ctx.getSource(), false)))
                                 .then(Commands.literal("now")
                                         .requires(src -> src.hasPermission(2))
-                                        .executes(ctx -> triggerPeekNow(ctx.getSource())))));
+                                        .executes(ctx -> triggerPeekNow(ctx.getSource()))))
+                        .then(Commands.literal("dm")
+                                .then(Commands.argument("message", StringArgumentType.greedyString())
+                                        .executes(ctx -> sendPrivateDm(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "message"))))));
     }
 
     private static int submitRating(CommandSourceStack src, String rating, String rewrite) {
@@ -191,5 +197,19 @@ public final class ObserverCommand {
         src.sendFailure(
                 Component.literal("[Бог А] Не удалось запросить авто-кадр (Observer выключен или идёт загрузка)."));
         return 0;
+    }
+
+    private static int sendPrivateDm(CommandSourceStack src, String message) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendFailure(Component.literal("[Бог А] Команда /boga dm доступна только игроку."));
+            return 0;
+        }
+        String clean = message == null ? "" : message.trim();
+        if (clean.isEmpty()) {
+            src.sendFailure(Component.literal("[Бог А] Напиши текст после /boga dm."));
+            return 0;
+        }
+        ObserverEvents.dispatchPrivateDm(player, clean);
+        return 1;
     }
 }

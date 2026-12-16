@@ -22,6 +22,7 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -46,6 +47,7 @@ from app.rag import (  # noqa: E402
     rag_status,
     validate_explicit_memory,
 )
+from app.rag.facts import GLOBAL_SCOPE, normalize_scope, private_scope  # noqa: E402
 from app.rag.settings import get_rag_settings  # noqa: E402
 from app.router import LLMRouter  # noqa: E402
 from app.trajectories import TrajectoryLogger  # noqa: E402
@@ -66,6 +68,26 @@ proactive_arbiter: ProactiveArbiter | None = None
 dossier_store: PlayerDossierStore | None = None
 event_ledger: RecentEventLedger | None = None
 live_voice: LiveVoiceService | None = None
+_turn_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+_voice_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+
+
+def get_turn_lock() -> asyncio.Lock:
+    """Lazy loop-bound mutex serializing Bog A turns (one Bog A = one mouth)."""
+    global _turn_lock_pair
+    loop = asyncio.get_running_loop()
+    if _turn_lock_pair is None or _turn_lock_pair[0] is not loop:
+        _turn_lock_pair = (loop, asyncio.Lock())
+    return _turn_lock_pair[1]
+
+
+def get_voice_lock() -> asyncio.Lock:
+    """Separate lightweight lock preventing overlapping TTS clips while letting next turn start LLM."""
+    global _voice_lock_pair
+    loop = asyncio.get_running_loop()
+    if _voice_lock_pair is None or _voice_lock_pair[0] is not loop:
+        _voice_lock_pair = (loop, asyncio.Lock())
+    return _voice_lock_pair[1]
 
 # «запомни X», «запомни: X», «запомни, что X» — ci. Группа 1 = что запоминать.
 _REMEMBER_RE = re.compile(
@@ -166,6 +188,8 @@ class EventsResponse(BaseModel):
     audio_sample_rate: int = 24000
     voice_name: str | None = None
     voice_model: str | None = None
+    private: bool = False
+    recipient: str | None = None
 
 
 class ChatRequest(BaseModel):
@@ -535,9 +559,11 @@ async def health():
 
 
 @app.get("/memory")
-async def memory_dump(limit: int = 20):
-    """Дебаг: что Бог А запомнил (T1/T2 факты) и последние реплики/события."""
+async def memory_dump(limit: int = 20, scope: str = GLOBAL_SCOPE):
+    """Дебаг: что Бог А запомнил (T1/T2 факты) и последние реплики/события (по умолчанию только global)."""
     pipe = get_pipeline()
+    raw_scope = (scope or GLOBAL_SCOPE).strip().lower()
+    scope_filter: str | None = None if raw_scope == "all" else normalize_scope(raw_scope)
     facts = [
         {
             "text": f.text,
@@ -546,14 +572,15 @@ async def memory_dump(limit: int = 20):
             "tier": f.tier,
             "tag": f.tag,
             "confirmations": f.confirmations,
+            "scope": f.scope,
         }
-        for f in (pipe.facts.all() if pipe.facts else [])
+        for f in (pipe.facts.all(scope=scope_filter) if pipe.facts else [])
     ]
     recent = [
-        {"role": t.role, "player": t.player, "type": t.event_type, "text": t.text}
-        for t in (pipe.session.recent(limit) if pipe.session else [])
+        {"role": t.role, "player": t.player, "type": t.event_type, "text": t.text, "scope": t.scope}
+        for t in (pipe.session.recent(limit, scope=scope_filter) if pipe.session else [])
     ]
-    return {"facts": facts, "recent": recent, "status": rag_status()}
+    return {"facts": facts, "recent": recent, "scope": raw_scope, "status": rag_status()}
 
 
 @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_debug)])
@@ -680,219 +707,273 @@ async def receive_events(body: EventsRequest):
     pipe = get_pipeline()
     resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
 
+    # Detect Private DM (@а / /boga dm): isolates memory scope & never leaks into global or other DMs
+    private_events = [
+        e for e in body.events if e.type == "chat" and isinstance(e.payload, dict) and bool(e.payload.get("private"))
+    ]
+    is_private_turn = bool(private_events)
+    private_recipient: str | None = None
+    canon_sender = ""
+    if is_private_turn:
+        pe = private_events[0]
+        raw_recip = str((pe.payload or {}).get("recipient") or pe.player or "").strip()
+        private_recipient = raw_recip or pe.player
+        canon_sender = resolve_fn(pe.player).strip() or pe.player
+    turn_scope = private_scope(canon_sender) if is_private_turn else GLOBAL_SCOPE
+
     # Signal-first ProactiveArbiter gate for pure server_pulse OR unforced auto_peek vision batches
     is_proactive_turn = all(e.type == "server_pulse" for e in body.events)
     is_auto_peek_turn = bool(body.events) and all(
         e.type == "vision" and bool((e.payload or {}).get("auto_peek")) for e in body.events
     )
     is_force_peek = any(bool((e.payload or {}).get("force_peek")) for e in body.events)
-    proactive_kind = ""
-    if is_proactive_turn:
-        anchors: list[dict] = []
-        for ev in events_dicts:
-            p = ev.get("payload") or {}
-            if isinstance(p.get("anchors"), list):
-                anchors.extend(a for a in p["anchors"] if isinstance(a, dict))
-            elif isinstance(p.get("anchor"), dict):
-                anchors.append(p["anchor"])
-        decision = get_proactive_arbiter().evaluate(
-            anchors=anchors,
-            online_players=body.online_players,
-        )
-        if not decision.allowed or decision.anchor is None:
-            logger.info("Proactive pulse gated out: %s", decision.reason)
-            return EventsResponse(comment=None)
-        proactive_kind = str(decision.anchor.get("kind") or "pulse")
-        events_dicts = [
-            {
-                **events_dicts[0],
-                "payload": {"anchor": decision.anchor},
-            }
-        ]
-    elif is_auto_peek_turn:
-        proactive_kind = "auto_peek"
-        if not is_force_peek:
-            decision = get_proactive_arbiter().evaluate(
-                anchors=[{"kind": "auto_peek", "player": body.events[0].player}],
-                online_players=body.online_players,
-            )
-            if not decision.allowed:
-                logger.info("Auto-peek gated out: %s", decision.reason)
-                return EventsResponse(comment=None)
-    else:
-        get_proactive_arbiter().record_activity()
-        try:
-            get_dossier_store().record_events(events_dicts, resolve_name=resolve_fn)
-        except Exception:
-            logger.exception("dossier record_events failed")
-        try:
-            get_event_ledger().record_events(events_dicts, resolve_name=resolve_fn)
-        except Exception:
-            logger.exception("event_ledger record_events failed")
-
-    try:
-        get_mood_engine().on_events(events_dicts)
-    except Exception:
-        logger.exception("mood_engine on_events failed")
-
-    chat_entries: list[tuple[str, str]] = []
-    vision_captions: list[str] = []
-    memory_gate_hints: list[str] = []
-    guide_snapshot: dict | None = None
-    for e in body.events:
-        payload_d = e.payload or {}
-        if isinstance(payload_d, dict) and isinstance(payload_d.get("guide_snapshot"), dict):
-            guide_snapshot = payload_d["guide_snapshot"]
-        if e.type == "chat":
-            msg = payload_d.get("message", "") if isinstance(payload_d, dict) else ""
-            if msg:
-                chat_entries.append((e.player, msg))
-                remembered = parse_memory_command(msg)
-                if remembered:
-                    gate_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
-                    gate = await asyncio.to_thread(validate_explicit_memory, gate_router, remembered, player=e.player)
-                    if gate.verdict == "commit":
-                        added = pipe.remember_fact(
-                            gate.fact or remembered,
-                            player=e.player,
-                            origin="explicit",
-                            tier="T1",
-                            tag=gate.tag,
-                            subject=gate.subject,
-                        )
-                        _safe_print(f"[observer] remember_fact T1 ('{remembered[:60]}') added={added}", flush=True)
-                    elif gate.verdict == "defer":
-                        added = pipe.remember_fact(
-                            gate.fact or remembered,
-                            player=e.player,
-                            origin="explicit",
-                            tier="T2",
-                            tag=gate.tag,
-                            subject=gate.subject,
-                        )
-                        _safe_print(
-                            f"[observer] remember_fact T2/defer ({gate.reason}, '{remembered[:60]}') added={added}",
-                            flush=True,
-                        )
-                    else:
-                        memory_gate_hints.append(
-                            f"[ПАМЯТЬ: запрос игрока {e.player} на запоминание отклонён ({gate.reason}), "
-                            "в память ничего не записано]"
-                        )
-                        _safe_print(
-                            f"[observer] remember_fact REJECTED ({gate.reason}): '{remembered[:60]}'",
-                            flush=True,
-                        )
-        elif e.type == "vision" and isinstance(payload_d, dict):
-            cap = str(payload_d.get("caption") or payload_d.get("message") or "").strip()
-            if cap:
-                vision_captions.append(cap)
-
-    query_text = (
-        " ".join(m for _, m in chat_entries)
-        or " ".join(vision_captions)
-        or " ".join(f"{e.player} {e.type}" for e in body.events)
-    )
-    guide_context = ""
-    if guide_snapshot is not None or any(is_guide_query(m) for _, m in chat_entries):
-        try:
-            guide_context = get_game_guide().build_guide_context(query_text, guide_snapshot)
-        except Exception:
-            logger.exception("build_guide_context failed — continuing without guide context")
-
-    memory_block = ""
-    try:
-        memory_block = pipe.build_context(query_text).block
-    except Exception:
-        logger.exception("build_context failed — continuing without memory block")
-
-    # Dynamic user-tail cues (static system prompt prefix remains 100% cacheable!)
-    active_players: list[str] = []
-    for ev in events_dicts:
-        for cand in (
-            ev.get("player"),
-            (ev.get("payload") or {}).get("target"),
-            (ev.get("payload") or {}).get("nearest_player"),
-            ((ev.get("payload") or {}).get("anchor") or {}).get("player"),
-        ):
-            if isinstance(cand, str) and cand.strip() and cand not in active_players:
-                active_players.append(cand)
-    known_names: list[str] = [
-        str(d.get("name") or "") for d in get_dossier_store().summary(limit=20) if d.get("name")
-    ]
-    for fallback_name in ("Арсен", "Костян", "Егор", "Димас", "Артур"):
-        if fallback_name not in known_names:
-            known_names.append(fallback_name)
-    for ent in getattr(bog_arthur.corpus.lorebook, "entities", {}).values() if isinstance(getattr(bog_arthur.corpus.lorebook, "entities", None), dict) else []:
-        if isinstance(ent, dict) and ent.get("name") and str(ent["name"]) not in known_names:
-            known_names.append(str(ent["name"]))
-
-    contradiction_hint = get_event_ledger().detect_contradictions(
-        events_dicts,
-        body.online_players,
-        known_players=known_names,
-        resolve_name=resolve_fn,
-    )
-
-    dynamic_hints: list[str] = [
-        get_mood_engine().prompt_hint(),
-        get_anti_repeat().build_hint(),
-        get_dossier_store().format_for_players(active_players or body.online_players, resolve_name=resolve_fn),
-        get_event_ledger().format_factcheck_hint(body.online_players, resolve_name=resolve_fn),
-        *memory_gate_hints,
-        contradiction_hint,
-    ]
-
-    try:
-        obs = await asyncio.to_thread(
-            bog_arthur.observe_detailed,
-            events_dicts,
-            body.online_players,
-            memory_block or None,
-            guide_context=guide_context,
-            dynamic_hints=dynamic_hints,
-            temp_delta=get_mood_engine().temperature_delta(),
-            image_b64=vision_b64,
-            image_mime=vision_mime,
-        )
-    except Exception as exc:
-        logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)
-        _safe_print(f"[observer] BogA.observe error: {exc}", flush=True)
+    turn_lock = get_turn_lock()
+    if (is_proactive_turn or (is_auto_peek_turn and not is_force_peek)) and turn_lock.locked():
+        logger.info("Skipping proactive turn because Bog A turn_lock is busy")
         return EventsResponse(comment=None)
 
-    if not (is_proactive_turn or is_auto_peek_turn):
+    turn_acquired = False
+    try:
+        await asyncio.wait_for(turn_lock.acquire(), timeout=15.0)
+        turn_acquired = True
+    except asyncio.TimeoutError:
+        logger.warning("Timed out waiting 15s for Bog A turn_lock — proceeding to prevent wedge")
+
+    proactive_kind = ""
+    chat_entries: list[tuple[str, str]] = []
+    vision_captions: list[str] = []
+    query_text = ""
+    reply: str | None = None
+    obs: Any = None
+    try:
+        if is_proactive_turn:
+            anchors: list[dict] = []
+            for ev in events_dicts:
+                p = ev.get("payload") or {}
+                if isinstance(p.get("anchors"), list):
+                    anchors.extend(a for a in p["anchors"] if isinstance(a, dict))
+                elif isinstance(p.get("anchor"), dict):
+                    anchors.append(p["anchor"])
+            decision = get_proactive_arbiter().evaluate(
+                anchors=anchors,
+                online_players=body.online_players,
+            )
+            if not decision.allowed or decision.anchor is None:
+                logger.info("Proactive pulse gated out: %s", decision.reason)
+                return EventsResponse(comment=None)
+            proactive_kind = str(decision.anchor.get("kind") or "pulse")
+            events_dicts = [
+                {
+                    **events_dicts[0],
+                    "payload": {"anchor": decision.anchor},
+                }
+            ]
+        elif is_auto_peek_turn:
+            proactive_kind = "auto_peek"
+            if not is_force_peek:
+                decision = get_proactive_arbiter().evaluate(
+                    anchors=[{"kind": "auto_peek", "player": body.events[0].player}],
+                    online_players=body.online_players,
+                )
+                if not decision.allowed:
+                    logger.info("Auto-peek gated out: %s", decision.reason)
+                    return EventsResponse(comment=None)
+        elif not is_private_turn:
+            get_proactive_arbiter().record_activity()
+            try:
+                get_dossier_store().record_events(events_dicts, resolve_name=resolve_fn)
+            except Exception:
+                logger.exception("dossier record_events failed")
+            try:
+                get_event_ledger().record_events(events_dicts, resolve_name=resolve_fn)
+            except Exception:
+                logger.exception("event_ledger record_events failed")
+
         try:
-            pipe.remember_events(body.events)
+            get_mood_engine().on_events(events_dicts)
         except Exception:
-            logger.exception("remember_events failed")
+            logger.exception("mood_engine on_events failed")
+
+        memory_gate_hints: list[str] = []
+        guide_snapshot: dict | None = None
+        for e in body.events:
+            payload_d = e.payload or {}
+            if isinstance(payload_d, dict) and isinstance(payload_d.get("guide_snapshot"), dict):
+                guide_snapshot = payload_d["guide_snapshot"]
+            if e.type == "chat":
+                msg = payload_d.get("message", "") if isinstance(payload_d, dict) else ""
+                if msg:
+                    chat_entries.append((e.player, msg))
+                    remembered = parse_memory_command(msg)
+                    if remembered:
+                        gate_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
+                        gate = await asyncio.to_thread(
+                            validate_explicit_memory,
+                            gate_router,
+                            remembered,
+                            player=e.player,
+                        )
+                        if gate.verdict == "commit":
+                            added = pipe.remember_fact(
+                                gate.fact or remembered,
+                                player=e.player,
+                                origin="explicit",
+                                tier="T1",
+                                tag=gate.tag,
+                                subject=gate.subject,
+                                scope=turn_scope,
+                            )
+                            _safe_print(
+                                f"[observer] remember_fact T1 scope={turn_scope} ('{remembered[:60]}') added={added}",
+                                flush=True,
+                            )
+                        elif gate.verdict == "defer":
+                            added = pipe.remember_fact(
+                                gate.fact or remembered,
+                                player=e.player,
+                                origin="explicit",
+                                tier="T2",
+                                tag=gate.tag,
+                                subject=gate.subject,
+                                scope=turn_scope,
+                            )
+                            _safe_print(
+                                f"[observer] remember_fact T2/defer scope={turn_scope} "
+                                f"({gate.reason}, '{remembered[:60]}') added={added}",
+                                flush=True,
+                            )
+                        else:
+                            memory_gate_hints.append(
+                                f"[ПАМЯТЬ: запрос игрока {e.player} на запоминание отклонён ({gate.reason}), "
+                                "в память ничего не записано]"
+                            )
+                            _safe_print(
+                                f"[observer] remember_fact REJECTED ({gate.reason}): '{remembered[:60]}'",
+                                flush=True,
+                            )
+            elif e.type == "vision" and isinstance(payload_d, dict):
+                cap = str(payload_d.get("caption") or payload_d.get("message") or "").strip()
+                if cap:
+                    vision_captions.append(cap)
+
+        query_text = (
+            " ".join(m for _, m in chat_entries)
+            or " ".join(vision_captions)
+            or " ".join(f"{e.player} {e.type}" for e in body.events)
+        )
+        guide_context = ""
+        if guide_snapshot is not None or any(is_guide_query(m) for _, m in chat_entries):
+            try:
+                guide_context = get_game_guide().build_guide_context(query_text, guide_snapshot)
+            except Exception:
+                logger.exception("build_guide_context failed — continuing without guide context")
+
+        memory_block = ""
+        try:
+            memory_block = pipe.build_context(query_text, scope=turn_scope).block
+        except Exception:
+            logger.exception("build_context failed — continuing without memory block")
+
+        # Dynamic user-tail cues (static system prompt prefix remains 100% cacheable!)
+        active_players: list[str] = []
+        for ev in events_dicts:
+            for cand in (
+                ev.get("player"),
+                (ev.get("payload") or {}).get("target"),
+                (ev.get("payload") or {}).get("nearest_player"),
+                ((ev.get("payload") or {}).get("anchor") or {}).get("player"),
+            ):
+                if isinstance(cand, str) and cand.strip() and cand not in active_players:
+                    active_players.append(cand)
+        known_names: list[str] = [
+            str(d.get("name") or "") for d in get_dossier_store().summary(limit=20) if d.get("name")
+        ]
+        for fallback_name in ("Арсен", "Костян", "Егор", "Димас", "Артур"):
+            if fallback_name not in known_names:
+                known_names.append(fallback_name)
+        entities_dict = getattr(bog_arthur.corpus.lorebook, "entities", None)
+        if isinstance(entities_dict, dict):
+            for ent in entities_dict.values():
+                if isinstance(ent, dict) and ent.get("name") and str(ent["name"]) not in known_names:
+                    known_names.append(str(ent["name"]))
+
+        contradiction_hint = get_event_ledger().detect_contradictions(
+            events_dicts,
+            body.online_players,
+            known_players=known_names,
+            resolve_name=resolve_fn,
+        )
+
+        dynamic_hints: list[str] = [
+            get_mood_engine().prompt_hint(),
+            "" if is_private_turn else get_anti_repeat().build_hint(),
+            get_dossier_store().format_for_players(active_players or body.online_players, resolve_name=resolve_fn),
+            get_event_ledger().format_factcheck_hint(body.online_players, resolve_name=resolve_fn),
+            *memory_gate_hints,
+            contradiction_hint,
+        ]
+        if is_private_turn:
+            dynamic_hints.append(
+                f"[ЛИЧКА с {canon_sender}] Это приватный разговор тет-а-тет с {canon_sender}. "
+                "Отвечай лично ему (никогда не возвращай SKIP на прямое ЛС и не пали чужие личные тайны)."
+            )
+
+        try:
+            obs = await asyncio.to_thread(
+                bog_arthur.observe_detailed,
+                events_dicts,
+                body.online_players,
+                memory_block or None,
+                guide_context=guide_context,
+                dynamic_hints=dynamic_hints,
+                temp_delta=get_mood_engine().temperature_delta(),
+                image_b64=vision_b64,
+                image_mime=vision_mime,
+            )
+        except Exception as exc:
+            logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)
+            _safe_print(f"[observer] BogA.observe error: {exc}", flush=True)
+            return EventsResponse(comment=None, private=is_private_turn, recipient=private_recipient)
+
+        if not (is_proactive_turn or is_auto_peek_turn):
+            try:
+                pipe.remember_events(body.events, scope=turn_scope)
+            except Exception:
+                logger.exception("remember_events failed")
+
+        reply = _normalize_comment(obs.reply)
+        get_trajectory_logger().log_turn(
+            events_text=obs.events_text or query_text,
+            reply=reply,
+            model_used=obs.model_used,
+            stage=obs.stage,
+            latency_ms=obs.latency_ms,
+            players=[e.player for e in body.events],
+            lorebook_entities=obs.lorebook_entities,
+            reticl_hits=obs.reticl_hits,
+            temperature=obs.temperature,
+            scope=turn_scope,
+        )
+
+        if reply:
+            if not is_private_turn:
+                get_anti_repeat().record(reply)
+            if is_proactive_turn or is_auto_peek_turn:
+                get_proactive_arbiter().record_proactive_sent(proactive_kind)
+            try:
+                pipe.remember_observer_reply(reply, scope=turn_scope)
+            except Exception:
+                logger.exception("remember_observer_reply failed")
+    finally:
+        if turn_acquired and turn_lock.locked():
+            turn_lock.release()
 
     if chat_entries and auto_extraction_enabled() and bog_arthur is not None:
         ext_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
         for pl, text in chat_entries:
-            asyncio.create_task(_auto_extract_core(ext_router, pl, text))
-
-    reply = _normalize_comment(obs.reply)
-    get_trajectory_logger().log_turn(
-        events_text=obs.events_text or query_text,
-        reply=reply,
-        model_used=obs.model_used,
-        stage=obs.stage,
-        latency_ms=obs.latency_ms,
-        players=[e.player for e in body.events],
-        lorebook_entities=obs.lorebook_entities,
-        reticl_hits=obs.reticl_hits,
-        temperature=obs.temperature,
-    )
+            asyncio.create_task(_auto_extract_core(ext_router, pl, text, scope=turn_scope))
 
     if reply:
-        get_anti_repeat().record(reply)
-        if is_proactive_turn or is_auto_peek_turn:
-            get_proactive_arbiter().record_proactive_sent(proactive_kind)
-        try:
-            pipe.remember_observer_reply(reply)
-        except Exception:
-            logger.exception("remember_observer_reply failed")
-
         _safe_print(f"[observer] comment ok ({obs.model_used}, {obs.latency_ms}ms): {reply[:120]}", flush=True)
         audio_b64: str | None = None
         audio_sr = 24000
@@ -900,6 +981,13 @@ async def receive_events(body: EventsRequest):
         voice_model: str | None = None
         voice_svc = get_live_voice()
         if voice_svc.is_active():
+            voice_lock = get_voice_lock()
+            voice_acquired = False
+            try:
+                await asyncio.wait_for(voice_lock.acquire(), timeout=10.0)
+                voice_acquired = True
+            except asyncio.TimeoutError:
+                logger.warning("Timed out waiting for voice_lock — continuing")
             try:
                 mood_snap = get_mood_engine().snapshot()
                 vres = await voice_svc.synthesize(
@@ -914,6 +1002,9 @@ async def receive_events(body: EventsRequest):
                     voice_model = vres.model
             except Exception:
                 logger.exception("LiveVoice synthesize failed — continuing with text-only reply")
+            finally:
+                if voice_acquired and voice_lock.locked():
+                    voice_lock.release()
 
         return EventsResponse(
             comment=reply,
@@ -921,11 +1012,13 @@ async def receive_events(body: EventsRequest):
             audio_sample_rate=audio_sr,
             voice_name=voice_name,
             voice_model=voice_model,
+            private=is_private_turn,
+            recipient=private_recipient,
         )
 
     _safe_print("[observer] BogA returned no comment; staying silent", flush=True)
     logger.warning("BogA returned no comment; staying silent")
-    return EventsResponse(comment=None)
+    return EventsResponse(comment=None, private=is_private_turn, recipient=private_recipient)
 
 
 @app.post("/feedback", dependencies=[Depends(require_events_auth)])
@@ -1027,8 +1120,8 @@ async def test_boga_voice(body: VoiceTestRequest):
     }
 
 
-async def _auto_extract_core(router: LLMRouter, player: str, text: str) -> None:
-    """Фоновое CORE-извлечение фактов в T2 (Defer) с защитой от стёба."""
+async def _auto_extract_core(router: LLMRouter, player: str, text: str, *, scope: str = GLOBAL_SCOPE) -> None:
+    """Фоновое CORE-извлечение фактов в T2 (Defer) с защитой от стёба и строгим scope."""
     try:
         candidates = await asyncio.to_thread(extract_core_candidates, router, text, player=player)
         pipe = get_pipeline()
@@ -1040,8 +1133,12 @@ async def _auto_extract_core(router: LLMRouter, player: str, text: str) -> None:
                 player=player,
                 tier="T2",
                 tag=cand.tag,
+                scope=scope,
             ):
-                _safe_print(f"[observer] CORE defer->T2 [{cand.tag}]: {cand.text[:60]}", flush=True)
+                _safe_print(
+                    f"[observer] CORE defer->T2 scope={scope} [{cand.tag}]: {cand.text[:60]}",
+                    flush=True,
+                )
     except Exception:
         logger.exception("auto CORE extract task failed")
 

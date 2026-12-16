@@ -18,7 +18,7 @@ from functools import lru_cache
 from typing import Any
 
 from app.rag.dream import DreamEngine
-from app.rag.facts import FactStore
+from app.rag.facts import GLOBAL_SCOPE, FactStore, normalize_scope
 from app.rag.ingest import ingest_knowledge
 from app.rag.retriever import Retriever, RetrieverProtocol
 from app.rag.session import SessionMemory
@@ -112,23 +112,26 @@ class RagPipeline:
             self.last_error = f"semantic layer: {type(exc).__name__}: {exc}"
             logger.exception("Semantic RAG startup failed — file memory still active")
 
-    def build_context(self, query: str) -> RagContext:
+    def build_context(self, query: str, *, scope: str = GLOBAL_SCOPE) -> RagContext:
         if not self.ready:
             return RagContext(enabled=False, block="", lore_hits=0, memory_hits=0, fact_count=0)
+
+        resolved_scope = normalize_scope(scope)
+        allowed_scopes = {GLOBAL_SCOPE} if resolved_scope == GLOBAL_SCOPE else {GLOBAL_SCOPE, resolved_scope}
 
         parts: list[str] = []
         lore_hits = 0
         memory_hits = 0
         fact_count = 0
 
-        # 1) Факты (только релевантные запросу) — durable-знания
+        # 1) Факты (только релевантные запросу и строго в разрешённом скоупе) — durable-знания
         if self.facts is not None:
             fact_count = self.facts.count()
-            fact_block = self.facts.as_prompt_block(query=query)
+            fact_block = self.facts.as_prompt_block(query=query, allowed_scopes=allowed_scopes)
             if fact_block:
                 parts.append(fact_block)
 
-        # 2) Семантический recall (только если Qdrant поднят)
+        # 2) Семантический recall (только если Qdrant поднят; приватные факты туда не пишутся)
         if self.semantic_ready and self.retriever is not None:
             try:
                 result = self.retriever.retrieve(query)
@@ -140,12 +143,12 @@ class RagPipeline:
             except Exception:
                 logger.exception("RAG retrieve failed")
 
-        # 3) Rolling история сессии (всегда) — непрерывность нити
+        # 3) Rolling история сессии (изолирована по скоупу)
         if self.session is not None:
-            recent = self.session.as_prompt_block()
+            recent = self.session.as_prompt_block(scope=resolved_scope)
             if recent:
                 parts.append(recent)
-            observer_lines = self.session.recent_observer_lines(5)
+            observer_lines = self.session.recent_observer_lines(5, scope=resolved_scope)
             if observer_lines:
                 joined = " | ".join(observer_lines)
                 parts.append(
@@ -172,6 +175,7 @@ class RagPipeline:
         player: str | None = None,
         tier: str | None = None,
         tag: str = "Факт",
+        scope: str = GLOBAL_SCOPE,
     ) -> bool:
         if not self.ready or self.facts is None:
             return False
@@ -183,41 +187,55 @@ class RagPipeline:
             player=player,
             tier=tier,
             tag=tag,
+            scope=scope,
         )
 
-    def remember_events(self, events: list[Any]) -> None:
+    def remember_events(self, events: list[Any], *, scope: str = GLOBAL_SCOPE) -> None:
         if not self.ready or self.session is None:
             return
         from app.bog_a import format_game_event
 
+        resolved_scope = normalize_scope(scope)
         self.touch_activity()
         for ev in events:
             etype = getattr(ev, "type", "?")
             player = getattr(ev, "player", None)
             payload = getattr(ev, "payload", {}) or {}
             text, _ = format_game_event(etype, player, payload if isinstance(payload, dict) else {})
-            # В Qdrant (если есть) кладём только «содержательные» события, чтобы не раздувать
-            persist = self.semantic_ready and etype in {
-                "chat",
-                "death",
-                "advancement",
-                "dimension",
-                "player_report",
-                "tilt_discharge",
-                "quest_milestone",
-            }
+            # В Qdrant кладём только global-события; private:* остаётся строго локальным
+            persist = (
+                resolved_scope == GLOBAL_SCOPE
+                and self.semantic_ready
+                and etype
+                in {
+                    "chat",
+                    "death",
+                    "advancement",
+                    "dimension",
+                    "player_report",
+                    "tilt_discharge",
+                    "quest_milestone",
+                }
+            )
             self.session.add(
                 "event",
                 text,
                 player=player,
                 event_type=etype,
                 persist_vector=persist,
+                scope=resolved_scope,
             )
 
-    def remember_observer_reply(self, comment: str) -> None:
+    def remember_observer_reply(self, comment: str, *, scope: str = GLOBAL_SCOPE) -> None:
         if not self.ready or self.session is None:
             return
-        self.session.add("observer", comment, persist_vector=self.semantic_ready)
+        resolved_scope = normalize_scope(scope)
+        self.session.add(
+            "observer",
+            comment,
+            persist_vector=(self.semantic_ready and resolved_scope == GLOBAL_SCOPE),
+            scope=resolved_scope,
+        )
 
 
 @lru_cache(maxsize=1)

@@ -22,6 +22,23 @@ from app.security import check_memory_write_safety
 
 logger = logging.getLogger("observer.rag.facts")
 
+GLOBAL_SCOPE = "global"
+
+
+def normalize_scope(scope: str | None) -> str:
+    s = (scope or "").strip().lower()
+    if not s or s == GLOBAL_SCOPE:
+        return GLOBAL_SCOPE
+    if s.startswith("private:"):
+        tail = s.split(":", 1)[1].strip()
+        return f"private:{tail}" if tail else GLOBAL_SCOPE
+    return s
+
+
+def private_scope(player: str) -> str:
+    p = (player or "").strip().lower()
+    return f"private:{p}" if p else GLOBAL_SCOPE
+
 
 @dataclass
 class Fact:
@@ -36,6 +53,7 @@ class Fact:
     valid_at: float = 0.0
     invalid_at: float | None = None
     invalidation_reason: str | None = None
+    scope: str = GLOBAL_SCOPE
 
 
 def _normalize(text: str) -> str:
@@ -117,7 +135,7 @@ class FactStore:
         self.store = store          # опциональный QdrantStore для дублирования вектором
         self.settings = settings
         self._facts: list[Fact] = []
-        self._by_key: dict[str, Fact] = {}
+        self._by_key: dict[tuple[str, str], Fact] = {}
         self._lock = threading.Lock()
         self._load()
 
@@ -138,12 +156,14 @@ class FactStore:
                 fact = Fact(**filtered)
             except TypeError:
                 continue
+            fact.scope = normalize_scope(fact.scope)
             if not fact.valid_at and fact.ts:
                 fact.valid_at = fact.ts
             key = _normalize(fact.text)
-            if key and key not in self._by_key:
+            scoped_key = (fact.scope, key)
+            if key and scoped_key not in self._by_key:
                 self._facts.append(fact)
-                self._by_key[key] = fact
+                self._by_key[scoped_key] = fact
         logger.info("Loaded %s facts from %s", len(self._facts), self.path)
 
     def _flush(self) -> None:
@@ -163,6 +183,7 @@ class FactStore:
         player: str | None = None,
         tier: str | None = None,
         tag: str = "Факт",
+        scope: str = GLOBAL_SCOPE,
     ) -> bool:
         """Добавить факт (или инкрементировать confirmations у существующего T2).
 
@@ -179,13 +200,15 @@ class FactStore:
         if not key:
             return False
 
+        resolved_scope = normalize_scope(scope)
+        scoped_key = (resolved_scope, key)
         resolved_tier = tier or ("T2" if origin == "auto" else "T1")
         if resolved_tier not in {"T1", "T2"}:
             resolved_tier = "T2"
 
         now = time.time()
         with self._lock:
-            existing = self._by_key.get(key)
+            existing = self._by_key.get(scoped_key)
             if existing is not None:
                 # Если существующий T2-факт повторно подтверждён — увеличиваем confirmations
                 if existing.invalid_at is None:
@@ -203,7 +226,10 @@ class FactStore:
                 match = next(
                     (
                         f for f in self._facts
-                        if f.invalid_at is None and f.tier == "T2" and _is_near_duplicate_t2(text, f.text)
+                        if f.invalid_at is None
+                        and f.tier == "T2"
+                        and normalize_scope(f.scope) == resolved_scope
+                        and _is_near_duplicate_t2(text, f.text)
                     ),
                     None,
                 )
@@ -227,16 +253,17 @@ class FactStore:
                 confirmations=1,
                 valid_at=now,
                 invalid_at=None,
+                scope=resolved_scope,
             )
             self._facts.append(fact)
-            self._by_key[key] = fact
+            self._by_key[scoped_key] = fact
             try:
                 self._flush()
             except Exception:
                 logger.exception("Failed to persist fact to %s", self.path)
 
-        # Опционально — вектор в Qdrant для подтверждённых T1 (best-effort)
-        if self.store is not None and resolved_tier == "T1":
+        # Опционально — вектор в Qdrant ТОЛЬКО для global подтверждённых T1 (приватные в Qdrant не уходят)
+        if self.store is not None and resolved_tier == "T1" and resolved_scope == GLOBAL_SCOPE:
             try:
                 from app.rag.embeddings import embed_query
 
@@ -252,11 +279,12 @@ class FactStore:
                 logger.exception("Failed to upsert fact vector to Qdrant")
         return True
 
-    def promote(self, text_or_key: str) -> bool:
+    def promote(self, text_or_key: str, *, scope: str = GLOBAL_SCOPE) -> bool:
         """Перевести активный T2-факт в T1."""
         key = _normalize(text_or_key)
+        scoped_key = (normalize_scope(scope), key)
         with self._lock:
-            fact = self._by_key.get(key)
+            fact = self._by_key.get(scoped_key)
             if fact is None or fact.invalid_at is not None or fact.tier == "T1":
                 return False
             fact.tier = "T1"
@@ -264,11 +292,12 @@ class FactStore:
             self._flush()
             return True
 
-    def invalidate(self, text_or_key: str, *, reason: str = "superseded") -> bool:
+    def invalidate(self, text_or_key: str, *, reason: str = "superseded", scope: str = GLOBAL_SCOPE) -> bool:
         """Мягкое устаревание факта (ставит invalid_at, ничего не удаляя физически)."""
         key = _normalize(text_or_key)
+        scoped_key = (normalize_scope(scope), key)
         with self._lock:
-            fact = self._by_key.get(key)
+            fact = self._by_key.get(scoped_key)
             if fact is None or fact.invalid_at is not None:
                 return False
             fact.invalid_at = time.time()
@@ -284,14 +313,18 @@ class FactStore:
         tag: str = "Факт",
         subject: str | None = None,
         promote_if_at_least: int | None = None,
+        scope: str = GLOBAL_SCOPE,
     ) -> tuple[bool, bool]:
-        """Слить >=2 активных T2-факта в один каноничный (с опциональным промоутом в T1)."""
+        """Слить >=2 активных T2-факта в один каноничный (строго внутри одного scope)."""
         canon_clean = (canonical or "").strip()
         if not canon_clean or not check_memory_write_safety(canon_clean)[0]:
             return False, False
         canon_key = _normalize(canon_clean)
         if not canon_key:
             return False, False
+
+        resolved_scope = normalize_scope(scope)
+        scoped_canon = (resolved_scope, canon_key)
 
         with self._lock:
             matched: list[Fact] = []
@@ -300,7 +333,7 @@ class FactStore:
                 sk = _normalize(src)
                 if not sk or sk in seen_keys:
                     continue
-                fact = self._by_key.get(sk)
+                fact = self._by_key.get((resolved_scope, sk))
                 if fact is not None and fact.invalid_at is None and fact.tier == "T2":
                     matched.append(fact)
                     seen_keys.add(sk)
@@ -327,7 +360,7 @@ class FactStore:
                 for f in matched:
                     f.invalid_at = now
                     f.invalidation_reason = "merged_into_dream"
-                existing_canon = self._by_key.get(canon_key)
+                existing_canon = self._by_key.get(scoped_canon)
                 if existing_canon is not None and existing_canon.invalid_at is None:
                     existing_canon.confirmations += total_conf
                     existing_canon.ts = now
@@ -346,9 +379,10 @@ class FactStore:
                         confirmations=total_conf,
                         valid_at=now,
                         invalid_at=None,
+                        scope=resolved_scope,
                     )
                     self._facts.append(new_fact)
-                    self._by_key[canon_key] = new_fact
+                    self._by_key[scoped_canon] = new_fact
 
             self._flush()
             return True, should_promote
@@ -367,32 +401,49 @@ class FactStore:
                     continue
                 filtered = {k: v for k, v in item.items() if k in valid_fields}
                 fact = Fact(**filtered)
+                fact.scope = normalize_scope(fact.scope)
                 key = _normalize(fact.text)
                 if key:
                     self._facts.append(fact)
-                    self._by_key[key] = fact
+                    self._by_key[(fact.scope, key)] = fact
             self._flush()
 
-    def all(self, *, include_invalidated: bool = False) -> list[Fact]:
+    def all(self, *, include_invalidated: bool = False, scope: str | None = None) -> list[Fact]:
+        norm_scope = normalize_scope(scope) if scope is not None else None
         with self._lock:
-            if include_invalidated:
-                return list(self._facts)
-            return [f for f in self._facts if f.invalid_at is None]
+            items = self._facts if include_invalidated else [f for f in self._facts if f.invalid_at is None]
+            if norm_scope is not None:
+                items = [f for f in items if normalize_scope(f.scope) == norm_scope]
+            return list(items)
 
-    def by_tier(self, tier: str) -> list[Fact]:
+    def by_tier(self, tier: str, *, scope: str | None = None) -> list[Fact]:
+        norm_scope = normalize_scope(scope) if scope is not None else None
         with self._lock:
-            return [f for f in self._facts if f.invalid_at is None and f.tier == tier]
+            items = [f for f in self._facts if f.invalid_at is None and f.tier == tier]
+            if norm_scope is not None:
+                items = [f for f in items if normalize_scope(f.scope) == norm_scope]
+            return items
 
-    def count(self, *, tier: str | None = None, include_invalidated: bool = False) -> int:
+    def count(self, *, tier: str | None = None, include_invalidated: bool = False, scope: str | None = None) -> int:
+        norm_scope = normalize_scope(scope) if scope is not None else None
         with self._lock:
             items = self._facts if include_invalidated else [f for f in self._facts if f.invalid_at is None]
             if tier is not None:
                 items = [f for f in items if f.tier == tier]
+            if norm_scope is not None:
+                items = [f for f in items if normalize_scope(f.scope) == norm_scope]
             return len(items)
 
-    def as_prompt_block(self, query: str | None = None, limit: int | None = None) -> str:
-        """Компактный блок активных T1-фактов для инъекции в контекст."""
-        facts = self.by_tier("T1")
+    def as_prompt_block(
+        self,
+        query: str | None = None,
+        limit: int | None = None,
+        *,
+        allowed_scopes: set[str] | None = None,
+    ) -> str:
+        """Компактный блок активных T1-фактов для инъекции в контекст (strict scope filter)."""
+        allowed = {normalize_scope(s) for s in allowed_scopes} if allowed_scopes is not None else {GLOBAL_SCOPE}
+        facts = [f for f in self.by_tier("T1") if normalize_scope(f.scope) in allowed]
         if not facts:
             return ""
         if query:
@@ -416,6 +467,7 @@ class FactStore:
         lines = ["Что ты уже знаешь (запомненные факты):"]
         for f in facts:
             who = f" (от {f.source_player})" if f.source_player else ""
+            priv = "[личное] " if normalize_scope(f.scope) != GLOBAL_SCOPE else ""
             tag = f"[{f.tag}] " if f.tag and f.tag != "Факт" else ""
-            lines.append(f"- {tag}{f.text}{who}")
+            lines.append(f"- {priv}{tag}{f.text}{who}")
         return "\n".join(lines)

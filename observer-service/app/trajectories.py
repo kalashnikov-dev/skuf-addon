@@ -45,12 +45,14 @@ class TrajectoryLogger:
         reticl_hits: int = 0,
         temperature: float | None = None,
         reply_id: str | None = None,
+        scope: str = "global",
     ) -> str:
         rid = reply_id or uuid.uuid4().hex[:12]
         record = {
             "reply_id": rid,
             "ts": time.time(),
             "iso": datetime.now(timezone.utc).isoformat(),
+            "scope": scope,
             "players": players or [],
             "events_text": events_text[:1500],
             "reply": reply,

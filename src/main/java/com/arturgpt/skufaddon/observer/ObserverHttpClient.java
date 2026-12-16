@@ -2,6 +2,7 @@ package com.arturgpt.skufaddon.observer;
 
 import com.arturgpt.skufaddon.SkufAddon;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -29,7 +30,9 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -83,6 +86,8 @@ public final class ObserverHttpClient {
 
     private static final long STACCATO_LINE_DELAY_MS = 350L;
     private static final int MAX_STACCATO_LINES = 6;
+    private static final long ACTION_BAR_WAIT_MS = 1500L;
+    private static final AtomicInteger ACTIVE_CHAT_TURNS = new AtomicInteger(0);
 
     /** Окно склейки каскадных событий (например, 3 взрыва УТ подряд) в один POST /events. */
     private static final long DEFAULT_BATCH_WINDOW_MS = 2500L;
@@ -185,7 +190,53 @@ public final class ObserverHttpClient {
         JsonArray events = new JsonArray();
         events.add(event);
 
-        postEventsAsync(server, CHAT_WORKER, events, online, "chat");
+        postEventsAsync(server, CHAT_WORKER, events, online, "chat", null);
+    }
+
+    /**
+     * Отправить приватное сообщение в ЛС Богу А (@а / /boga dm):
+     * ответ [ЛС ← Бог А] и голос вернутся строго отправителю.
+     */
+    public static void sendPrivateChatEvent(
+                                            MinecraftServer server,
+                                            ServerPlayer player,
+                                            String message,
+                                            @Nullable JsonObject guideSnapshot) {
+        if (!ObserverConfig.ENABLED.get() || server == null || player == null || message == null || message.isBlank()) {
+            return;
+        }
+        sendPrivateChatEventPayload(server, player.getGameProfile().getName(), player.getUUID(), message,
+                guideSnapshot);
+    }
+
+    static void sendPrivateChatEventPayload(
+                                            MinecraftServer server,
+                                            String playerName,
+                                            UUID playerUuid,
+                                            String message,
+                                            @Nullable JsonObject guideSnapshot) {
+        if (!ObserverConfig.ENABLED.get() || server == null || message == null || message.isBlank()) {
+            return;
+        }
+        JsonObject payload = new JsonObject();
+        payload.addProperty("message", message.trim());
+        payload.addProperty("private", true);
+        payload.addProperty("recipient", playerName);
+        if (guideSnapshot != null) {
+            payload.add("guide_snapshot", guideSnapshot);
+        }
+        JsonArray online = captureOnlinePlayers(server);
+        String dim = "minecraft:overworld";
+        BlockPos pos = BlockPos.ZERO;
+        ServerPlayer live = server.getPlayerList().getPlayer(playerUuid);
+        if (live != null) {
+            dim = live.level().dimension().location().toString();
+            pos = live.blockPosition();
+        }
+        JsonObject event = buildEventObject(playerName, "chat", payload, dim, pos);
+        JsonArray events = new JsonArray();
+        events.add(event);
+        postEventsAsync(server, CHAT_WORKER, events, online, "dm:" + playerName, playerUuid);
     }
 
     /**
@@ -320,7 +371,7 @@ public final class ObserverHttpClient {
         if (!server.isRunning()) {
             return;
         }
-        postEventsAsync(server, WORKER, events, online, "batch(" + events.size() + ")");
+        postEventsAsync(server, WORKER, events, online, "batch(" + events.size() + ")", null);
     }
 
     private static JsonArray captureOnlinePlayers(MinecraftServer server) {
@@ -353,7 +404,8 @@ public final class ObserverHttpClient {
                                         ExecutorService executor,
                                         JsonArray events,
                                         JsonArray online,
-                                        String tag) {
+                                        String tag,
+                                        @Nullable UUID privateRecipientUuid) {
         String baseUrl = ObserverConfig.BASE_URL.get();
         String apiKey = ObserverConfig.API_KEY.get();
 
@@ -363,6 +415,25 @@ public final class ObserverHttpClient {
 
         byte[] jsonBytes = body.toString().getBytes(StandardCharsets.UTF_8);
 
+        int activeNow = ACTIVE_CHAT_TURNS.incrementAndGet();
+        ScheduledFuture<?> waitCue = null;
+        if (privateRecipientUuid != null) {
+            final String cueText = activeNow > 1 ? "Бог А ща занят, погодь..." : "Бог А чето строчит...";
+            waitCue = STACCATO_SCHEDULER.schedule(() -> {
+                if (server.isRunning()) {
+                    server.execute(() -> {
+                        ServerPlayer target = server.getPlayerList().getPlayer(privateRecipientUuid);
+                        if (target != null && !target.hasDisconnected()) {
+                            target.displayClientMessage(
+                                    Component.literal(cueText).withStyle(ChatFormatting.GRAY),
+                                    true);
+                        }
+                    });
+                }
+            }, ACTION_BAR_WAIT_MS, TimeUnit.MILLISECONDS);
+        }
+
+        final ScheduledFuture<?> finalWaitCue = waitCue;
         executor.execute(() -> {
             try {
                 int timeoutSec = ObserverConfig.REQUEST_TIMEOUT_SECONDS.get();
@@ -392,19 +463,75 @@ public final class ObserverHttpClient {
                     return;
                 }
 
-                announceEventsResponse(server, response.body(), true);
+                announceEventsResponse(server, response.body(), true, privateRecipientUuid);
             } catch (Exception e) {
                 // Fail-open: игра живёт, даже если Python выключен
                 SkufAddon.LOGGER.warn("[Observer] Failed to reach Python sidecar: {}", e.toString());
+            } finally {
+                ACTIVE_CHAT_TURNS.decrementAndGet();
+                if (finalWaitCue != null) {
+                    finalWaitCue.cancel(false);
+                }
             }
         });
     }
 
-    private static void broadcast(MinecraftServer server, String comment) {
+    private static String effectiveChatPrefix() {
         String prefix = ObserverConfig.CHAT_PREFIX.get();
-        if (prefix == null || prefix.isBlank()) {
-            prefix = "Бог А";
+        return (prefix == null || prefix.isBlank()) ? "Бог А" : prefix;
+    }
+
+    public static String formatPrivateLine(String prefix, String text) {
+        String p = (prefix == null || prefix.isBlank()) ? "Бог А" : prefix;
+        String clean = stripLeadingPrefix(text == null ? "" : text.trim(), p);
+        return clean.isEmpty() ? "" : "[ЛС ← " + p + "] " + clean;
+    }
+
+    private static void sendPrivateLine(ServerPlayer target, String prefix, String cleanLine) {
+        if (target.hasDisconnected() || cleanLine.isEmpty()) {
+            return;
         }
+        target.sendSystemMessage(
+                Component.literal("[ЛС ← " + prefix + "] ").withStyle(ChatFormatting.LIGHT_PURPLE)
+                        .append(Component.literal(cleanLine).withStyle(ChatFormatting.WHITE)));
+    }
+
+    private static void sendPrivate(MinecraftServer server, @Nullable UUID recipientUuid, String comment) {
+        if (recipientUuid == null || comment == null || comment.isBlank()) {
+            return;
+        }
+        String prefix = effectiveChatPrefix();
+        String text = stripLeadingPrefix(comment.trim(), prefix);
+        List<String> lines = splitStaccatoLines(text);
+        if (lines.isEmpty()) {
+            return;
+        }
+        ServerPlayer target = server.getPlayerList().getPlayer(recipientUuid);
+        if (target == null || target.hasDisconnected()) {
+            return;
+        }
+        sendPrivateLine(target, prefix, lines.get(0));
+        for (int i = 1; i < lines.size(); i++) {
+            final String line = lines.get(i);
+            final long delayMs = STACCATO_LINE_DELAY_MS * i;
+            STACCATO_SCHEDULER.schedule(
+                    () -> {
+                        if (server.isRunning()) {
+                            server.execute(() -> {
+                                ServerPlayer p = server.getPlayerList().getPlayer(recipientUuid);
+                                if (p != null) {
+                                    sendPrivateLine(p, prefix, line);
+                                }
+                            });
+                        }
+                    },
+                    delayMs,
+                    TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private static void broadcast(MinecraftServer server, String comment) {
+        String prefix = effectiveChatPrefix();
         // Модель иногда сама начинает с «Бог А» / «[Бог А]» / «<Бог А>» — убираем дубль
         String text = stripLeadingPrefix(comment.trim(), prefix);
         List<String> lines = splitStaccatoLines(text);
@@ -815,7 +942,11 @@ public final class ObserverHttpClient {
         return t;
     }
 
-    private static void announceEventsResponse(MinecraftServer server, String responseBody, boolean logEmpty) {
+    private static void announceEventsResponse(
+                                               MinecraftServer server,
+                                               String responseBody,
+                                               boolean logEmpty,
+                                               @Nullable UUID privateRecipientUuid) {
         JsonObject parsedBody = JsonParser.parseString(responseBody).getAsJsonObject();
         String comment = extractNullableString(parsedBody, "comment");
         if (comment == null || comment.isBlank()) {
@@ -828,13 +959,39 @@ public final class ObserverHttpClient {
         int sampleRate = parsedBody.has("audio_sample_rate") && !parsedBody.get("audio_sample_rate").isJsonNull() ?
                 parsedBody.get("audio_sample_rate").getAsInt() : 24_000;
         byte[] pcmBytes = decodeBase64Safely(audioB64);
+        boolean isPrivate = privateRecipientUuid != null ||
+                (parsedBody.has("private") && !parsedBody.get("private").isJsonNull() &&
+                        parsedBody.get("private").getAsBoolean());
+        String respRecipient = extractNullableString(parsedBody, "recipient");
         final String text = comment;
         server.execute(() -> {
+            if (isPrivate) {
+                UUID targetUuid = privateRecipientUuid;
+                if (targetUuid == null && respRecipient != null && !respRecipient.isBlank()) {
+                    ServerPlayer byName = server.getPlayerList().getPlayerByName(respRecipient);
+                    if (byName != null) {
+                        targetUuid = byName.getUUID();
+                    }
+                }
+                if (targetUuid == null) {
+                    return; // Адресат оффлайн — никогда не сливаем ЛС в общий чат
+                }
+                sendPrivate(server, targetUuid, text);
+                ServerPlayer target = server.getPlayerList().getPlayer(targetUuid);
+                if (pcmBytes != null && target != null) {
+                    VoiceNetwork.sendPcmToPlayer(target, pcmBytes, sampleRate);
+                }
+                return;
+            }
             broadcast(server, text);
             if (pcmBytes != null) {
                 VoiceNetwork.broadcastPcm(server, pcmBytes, sampleRate);
             }
         });
+    }
+
+    private static void announceEventsResponse(MinecraftServer server, String responseBody, boolean logEmpty) {
+        announceEventsResponse(server, responseBody, logEmpty, null);
     }
 
     @Nullable

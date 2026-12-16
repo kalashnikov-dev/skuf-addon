@@ -5,6 +5,7 @@ import com.arturgpt.skufaddon.client.observer.VoiceClient;
 
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkDirection;
@@ -81,7 +82,15 @@ public final class VoiceNetwork {
         if (!isVoiceEnabled() || server == null || server.getPlayerList().getPlayers().isEmpty()) {
             return 0;
         }
-        return sendPcmChunks(pcmBytes, sampleRate);
+        return sendPcmChunks(PacketDistributor.ALL.noArg(), pcmBytes, sampleRate);
+    }
+
+    /** Адресная отправка PCM одному игроку (для ЛС / индивидуального ответа). */
+    public static int sendPcmToPlayer(ServerPlayer player, byte[] pcmBytes, int sampleRate) {
+        if (!isVoiceEnabled() || player == null || player.hasDisconnected()) {
+            return 0;
+        }
+        return sendPcmChunks(PacketDistributor.PLAYER.with(() -> player), pcmBytes, sampleRate);
     }
 
     /** Безусловная отправка (для /boga voice test). */
@@ -89,10 +98,10 @@ public final class VoiceNetwork {
         if (server == null || server.getPlayerList().getPlayers().isEmpty()) {
             return 0;
         }
-        return sendPcmChunks(pcmBytes, sampleRate);
+        return sendPcmChunks(PacketDistributor.ALL.noArg(), pcmBytes, sampleRate);
     }
 
-    private static int sendPcmChunks(byte[] pcmBytes, int sampleRate) {
+    private static int sendPcmChunks(PacketDistributor.PacketTarget target, byte[] pcmBytes, int sampleRate) {
         if (sampleRate < VoiceChunkAssembler.MIN_SAMPLE_RATE || sampleRate > VoiceChunkAssembler.MAX_SAMPLE_RATE) {
             return 0;
         }
@@ -104,7 +113,7 @@ public final class VoiceNetwork {
         int total = chunks.size();
         for (int i = 0; i < total; i++) {
             CHANNEL.send(
-                    PacketDistributor.ALL.noArg(),
+                    target,
                     new VoiceChunk(clipId, i, total, sampleRate, chunks.get(i)));
         }
         SkufAddon.LOGGER.info(

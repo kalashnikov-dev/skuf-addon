@@ -2,9 +2,11 @@ package com.arturgpt.skufaddon.observer;
 
 import com.arturgpt.skufaddon.SkufAddon;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -31,6 +33,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.annotation.Nullable;
 
 /**
  * «Уши» наблюдателя.
@@ -45,6 +51,9 @@ public final class ObserverEvents {
     private static final long AFK_THRESHOLD_MS = 10 * 60_000L;
     private static final long SILENCE_THRESHOLD_MS = 15 * 60_000L;
     private static final long MISHAP_WINDOW_MS = 10 * 60_000L;
+    private static final Pattern PRIVATE_DM_PREFIX = Pattern.compile(
+            "^\\s*@(?:а|a|бога)\\s+(.+?)\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private record PlayerActivity(BlockPos pos, long lastMovedMs) {}
 
@@ -240,8 +249,35 @@ public final class ObserverEvents {
         SkufAddon.LOGGER.info("[Observer] player left: {}", name);
     }
 
+    @Nullable
+    public static String extractPrivateDmMessage(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        Matcher m = PRIVATE_DM_PREFIX.matcher(raw);
+        if (!m.matches()) {
+            return null;
+        }
+        String body = m.group(1).trim();
+        return body.isEmpty() ? null : body;
+    }
+
+    public static void dispatchPrivateDm(ServerPlayer player, String dmText) {
+        String clean = dmText == null ? "" : dmText.trim();
+        if (player == null || clean.isEmpty() || player.getServer() == null) {
+            return;
+        }
+        player.sendSystemMessage(
+                Component.literal("[ЛС → Бог А] ").withStyle(ChatFormatting.LIGHT_PURPLE)
+                        .append(Component.literal(clean).withStyle(ChatFormatting.WHITE)));
+        JsonObject guideSnapshot = ObserverGuideContext.isGuideQuery(clean) ?
+                ObserverGuideContext.captureSnapshot(player, clean) : null;
+        ObserverHttpClient.sendPrivateChatEvent(player.getServer(), player, clean, guideSnapshot);
+    }
+
     /**
      * Любое сообщение в чате → ИИ сам решает: ответить или SKIP.
+     * Сообщения вида «@а <текст>» перехватываются до общего чата и уходят в ЛС.
      */
     @SubscribeEvent
     public void onServerChat(ServerChatEvent event) {
@@ -259,6 +295,15 @@ public final class ObserverEvents {
         }
 
         ServerPlayer player = event.getPlayer();
+        String dmBody = extractPrivateDmMessage(raw);
+        if (dmBody != null && player.getServer() != null) {
+            event.setCanceled(true);
+            SkufAddon.LOGGER.info(
+                    "[Observer] private DM: {} -> '{}'", player.getGameProfile().getName(), dmBody);
+            player.getServer().execute(() -> dispatchPrivateDm(player, dmBody));
+            return;
+        }
+
         lastChatActivityMs = System.currentTimeMillis();
         PLAYER_ACTIVITY.put(player.getUUID(), new PlayerActivity(player.blockPosition(), lastChatActivityMs));
         SkufAddon.LOGGER.info(

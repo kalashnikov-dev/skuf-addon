@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from app.rag.facts import FactStore, _normalize
+from app.rag.facts import GLOBAL_SCOPE, FactStore, _normalize, normalize_scope
 from app.security import strip_think_and_html
 
 logger = logging.getLogger("observer.rag.dream")
@@ -79,10 +79,10 @@ class DreamEngine:
         self.history_dir = Path(history_dir)
         self.router = router
 
-    def _consolidate_t2_llm(self) -> list[dict[str, Any]]:
+    def _consolidate_t2_llm(self, *, scope: str = GLOBAL_SCOPE) -> list[dict[str, Any]]:
         if self.router is None or not getattr(self.router, "ready", False):
             return []
-        t2 = self.facts.by_tier("T2")
+        t2 = self.facts.by_tier("T2", scope=scope)
         if len(t2) < 2:
             return []
         active_by_norm = {_normalize(f.text): f.text for f in t2}
@@ -148,10 +148,10 @@ class DreamEngine:
             logger.exception("Dream LLM T2 consolidation check failed — continuing")
             return []
 
-    def _find_contradictions_llm(self) -> list[dict[str, str]]:
+    def _find_contradictions_llm(self, *, scope: str = GLOBAL_SCOPE) -> list[dict[str, str]]:
         if self.router is None or not getattr(self.router, "ready", False):
             return []
-        t1 = self.facts.by_tier("T1")
+        t1 = self.facts.by_tier("T1", scope=scope)
         if len(t1) < 2:
             return []
         payload = [
@@ -202,7 +202,14 @@ class DreamEngine:
         dream_id = f"dream_{stamp}_{secrets.token_hex(3)}"
 
         pre_snapshot = self.facts.snapshot()
-        t2_clusters = self._consolidate_t2_llm() if (use_llm and self.router is not None) else []
+        active_scopes = sorted({normalize_scope(f.scope) for f in self.facts.all()}) or [GLOBAL_SCOPE]
+
+        t2_clusters_by_scope: list[tuple[str, list[dict[str, Any]]]] = []
+        if use_llm and self.router is not None:
+            for sc in active_scopes:
+                cl_list = self._consolidate_t2_llm(scope=sc)
+                if cl_list:
+                    t2_clusters_by_scope.append((sc, cl_list))
 
         promoted: list[str] = []
         merged: list[dict[str, Any]] = []
@@ -214,12 +221,15 @@ class DreamEngine:
                 for f in self.facts.by_tier("T2")
                 if f.confirmations >= max(1, min_confirmations)
             ]
-            contradictions = self._find_contradictions_llm() if (use_llm and self.router is not None) else []
+            contradictions: list[dict[str, str]] = []
+            if use_llm and self.router is not None:
+                for sc in active_scopes:
+                    contradictions.extend(self._find_contradictions_llm(scope=sc))
             return DreamReport(
                 dream_id=dream_id,
                 dry_run=True,
                 promoted=candidates,
-                merged=t2_clusters,
+                merged=[cl for _, cl_list in t2_clusters_by_scope for cl in cl_list],
                 invalidated=contradictions,
                 t1_after=self.facts.count(tier="T1"),
                 t2_after=self.facts.count(tier="T2"),
@@ -227,32 +237,32 @@ class DreamEngine:
                 ts=now,
             )
 
-        for cl in t2_clusters:
-            merged_ok, promoted_ok = self.facts.merge_t2_cluster(
-                cl["source_texts"],
-                cl["canonical"],
-                tag=cl["tag"],
-                subject=cl["subject"],
-                promote_if_at_least=min_confirmations,
-            )
-            if merged_ok:
-                merged.append(cl)
-                if promoted_ok:
-                    promoted.append(cl["canonical"])
+        for sc, cl_list in t2_clusters_by_scope:
+            for cl in cl_list:
+                merged_ok, promoted_ok = self.facts.merge_t2_cluster(
+                    cl["source_texts"],
+                    cl["canonical"],
+                    tag=cl["tag"],
+                    subject=cl["subject"],
+                    promote_if_at_least=min_confirmations,
+                    scope=sc,
+                )
+                if merged_ok:
+                    merged.append({**cl, "scope": sc})
+                    if promoted_ok:
+                        promoted.append(cl["canonical"])
 
-        candidates = [
-            f.text
-            for f in self.facts.by_tier("T2")
-            if f.confirmations >= max(1, min_confirmations)
-        ]
-        for text in candidates:
-            if self.facts.promote(text):
-                promoted.append(text)
+        for f in self.facts.by_tier("T2"):
+            if f.confirmations >= max(1, min_confirmations):
+                sc = normalize_scope(f.scope)
+                if self.facts.promote(f.text, scope=sc):
+                    promoted.append(f.text)
 
-        contradictions = self._find_contradictions_llm() if (use_llm and self.router is not None) else []
-        for item in contradictions:
-            if self.facts.invalidate(item["text"], reason=item["reason"]):
-                invalidated.append(item)
+        if use_llm and self.router is not None:
+            for sc in active_scopes:
+                for item in self._find_contradictions_llm(scope=sc):
+                    if self.facts.invalidate(item["text"], reason=item["reason"], scope=sc):
+                        invalidated.append({**item, "scope": sc})
 
         report = DreamReport(
             dream_id=dream_id,
