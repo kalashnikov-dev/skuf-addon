@@ -107,14 +107,16 @@ class LiveVoiceService:
         api_key: str = "",
         enabled: bool = True,
         models: tuple[str, ...] = DEFAULT_VOICE_MODELS,
-        timeout_sec: float = 12.0,
+        timeout_sec: float = 8.0,
+        total_budget_sec: float = 14.0,
         cooldown_sec: float = 60.0,
         client_factory: Callable[[str], Any] | None = None,
     ) -> None:
         self._api_key = strip_quotes(api_key or "")
         self._enabled = bool(enabled)
         self.models = tuple(models) if models else DEFAULT_VOICE_MODELS
-        self.timeout_sec = max(2.0, float(timeout_sec))
+        self.timeout_sec = max(0.1, float(timeout_sec))
+        self.total_budget_sec = max(self.timeout_sec, float(total_budget_sec))
         self.cooldown_sec = max(5.0, float(cooldown_sec))
         self._client_factory = client_factory or self._default_client_factory
 
@@ -146,9 +148,13 @@ class LiveVoiceService:
 
         models = _parse_models(os.getenv("VOICE_LIVE_MODELS"))
         try:
-            timeout_sec = float(strip_quotes(os.getenv("VOICE_TIMEOUT_SECONDS") or "") or "12.0")
+            timeout_sec = float(strip_quotes(os.getenv("VOICE_TIMEOUT_SECONDS") or "") or "8.0")
         except ValueError:
-            timeout_sec = 12.0
+            timeout_sec = 8.0
+        try:
+            total_budget_sec = float(strip_quotes(os.getenv("VOICE_TOTAL_BUDGET_SECONDS") or "") or "14.0")
+        except ValueError:
+            total_budget_sec = 14.0
         try:
             cooldown_sec = float(strip_quotes(os.getenv("VOICE_COOLDOWN_SECONDS") or "") or "60.0")
         except ValueError:
@@ -159,6 +165,7 @@ class LiveVoiceService:
             enabled=enabled,
             models=models,
             timeout_sec=timeout_sec,
+            total_budget_sec=total_budget_sec,
             cooldown_sec=cooldown_sec,
         )
 
@@ -241,13 +248,20 @@ class LiveVoiceService:
         client = self._client_factory(self._api_key)
         last_err = "no_models"
         t0_all = time.perf_counter()
+        deadline = t0_all + self.total_budget_sec
+        min_remaining = min(1.0, self.timeout_sec * 0.25)
 
         for model in self._ordered_candidates():
+            remaining = deadline - time.perf_counter()
+            if remaining < min_remaining:
+                last_err = f"{last_err};budget_exhausted"
+                logger.warning("LiveVoice total budget %.1fs exhausted before trying %s", self.total_budget_sec, model)
+                break
             t0 = time.perf_counter()
             try:
                 pcm = await asyncio.wait_for(
                     self._fetch_model_pcm(client, model=model, cfg=cfg, spoken=spoken),
-                    timeout=self.timeout_sec,
+                    timeout=min(self.timeout_sec, remaining),
                 )
                 pcm_len = len(pcm) & ~1
                 pcm = pcm[:pcm_len]
@@ -277,7 +291,7 @@ class LiveVoiceService:
                 )
             except Exception as exc:
                 last_err = f"{model}:{type(exc).__name__}"
-                logger.warning("LiveVoice %s failed: %s", model, exc)
+                logger.warning("LiveVoice %s failed (%s): %s", model, type(exc).__name__, exc)
                 self._mark_cooldown(model)
 
         total_ms = int((time.perf_counter() - t0_all) * 1000)
@@ -331,6 +345,8 @@ class LiveVoiceService:
                 "models": list(self.models),
                 "default_voice": DEFAULT_VOICE,
                 "ugar_voice": VOICE_BY_MOOD["ugar"],
+                "timeout_sec": self.timeout_sec,
+                "total_budget_sec": self.total_budget_sec,
                 "total_ok": self.total_ok,
                 "total_errors": self.total_errors,
                 "last_model": self.last_model or None,

@@ -232,3 +232,44 @@ def test_fastapi_voice_endpoints_and_fail_open_events(
 
     get_pipeline.cache_clear()
     get_rag_settings.cache_clear()
+
+
+def test_live_voice_respects_total_budget_cap() -> None:
+    attempted: list[str] = []
+
+    class HangingSession:
+        async def __aenter__(self) -> HangingSession:
+            return self
+
+        async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+            return None
+
+        async def send_realtime_input(self, *, text: str) -> None:
+            await asyncio.sleep(1.0)
+
+        async def receive(self):
+            if False:
+                yield None
+
+    class HangingClient:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(
+                live=SimpleNamespace(
+                    connect=lambda *, model, config: attempted.append(model) or HangingSession()
+                )
+            )
+
+    svc = LiveVoiceService(
+        api_key="test-key",
+        enabled=True,
+        models=("m1", "m2", "m3", "m4"),
+        timeout_sec=0.15,
+        total_budget_sec=0.22,
+        client_factory=lambda _k: HangingClient(),
+    )
+
+    res = asyncio.run(svc.synthesize("проверка", mood_code="ugar", mood_label="Угар"))
+    assert res.pcm == b""
+    assert res.latency_ms < 500
+    assert 1 <= len(attempted) < 4
+    assert "budget_exhausted" in (res.error or "")
