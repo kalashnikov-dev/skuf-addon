@@ -2,6 +2,8 @@ package com.arturgpt.skufaddon.devbridge;
 
 import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.client.observer.VoiceClient;
+import com.arturgpt.skufaddon.observer.ObserverHttpClient;
+import com.arturgpt.skufaddon.observer.VoiceMicManager;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -14,6 +16,8 @@ import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelSummary;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientChatReceivedEvent;
@@ -458,6 +462,55 @@ public final class ClientDevBridge {
         return onClientThread(() -> {
             VoiceClient.playTestTone();
             return VoiceClient.getTelemetry();
+        });
+    }
+
+    static JsonObject injectVoiceWav(String wavPath, boolean whispering, String micModeRaw) throws Exception {
+        if (wavPath == null || wavPath.isBlank()) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "Missing wav_path");
+            return err;
+        }
+        Path p = Path.of(wavPath);
+        if (!Files.isRegularFile(p)) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "WAV file not found: " + p);
+            return err;
+        }
+        byte[] wavBytes = Files.readAllBytes(p);
+        if (wavBytes.length <= 44) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "Invalid/empty WAV file");
+            return err;
+        }
+        VoiceMicManager.MicMode parsedMode = VoiceMicManager.MicMode.fromCode(micModeRaw);
+        VoiceMicManager.MicMode mode = parsedMode != null ? parsedMode : VoiceMicManager.MicMode.WAKE;
+
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            MinecraftServer server = mc.getSingleplayerServer();
+            if (server == null || mc.player == null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Not inside an active singleplayer world");
+                return err;
+            }
+            var uuid = mc.player.getUUID();
+            server.execute(() -> {
+                ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                if (sp != null && !sp.hasDisconnected()) {
+                    ObserverHttpClient.sendVoiceInputAsync(server, sp, wavBytes, whispering, mode);
+                }
+            });
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("bytes", wavBytes.length);
+            res.addProperty("whispering", whispering);
+            res.addProperty("mic_mode", mode.code());
+            return res;
         });
     }
 

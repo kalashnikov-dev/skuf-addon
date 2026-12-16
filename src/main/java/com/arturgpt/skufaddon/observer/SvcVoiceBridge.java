@@ -8,11 +8,24 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.UUID;
 
+import javax.annotation.Nullable;
+
 /**
  * Soft-optional facade for Simple Voice Chat (ZERO {@code de.maxhenkel.voicechat.*} imports).
  * Falls back cleanly to our OpenAL channel whenever the {@code voicechat} mod is absent.
  */
 public final class SvcVoiceBridge {
+
+    public interface StreamHandle {
+
+        void pushPcm(byte[] pcmBytes, int sampleRate);
+
+        void finish();
+
+        void abort();
+
+        Set<UUID> deliveredPlayers();
+    }
 
     private static final String SVC_MOD_ID = "voicechat";
 
@@ -43,6 +56,22 @@ public final class SvcVoiceBridge {
             return false;
         }
         return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.playToPlayer(player, pcmBytes, sampleRate);
+    }
+
+    @Nullable
+    public static StreamHandle openBroadcastStream(MinecraftServer server) {
+        if (!isSvcLoaded() || server == null) {
+            return null;
+        }
+        return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.openBroadcastStream(server);
+    }
+
+    @Nullable
+    public static StreamHandle openPrivateStream(ServerPlayer target) {
+        if (!isSvcLoaded() || target == null) {
+            return null;
+        }
+        return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.openPrivateStream(target);
     }
 
     public static void onPlayerLogout(UUID playerUuid) {

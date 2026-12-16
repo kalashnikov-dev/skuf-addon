@@ -15,8 +15,9 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from openai import OpenAI
 
@@ -408,8 +409,9 @@ class LLMRouter:
     def primary_route(self) -> RouteSpec | None:
         return self.routes[0] if self.routes else None
 
-    def call_route(
+    def _build_chat_kwargs(
         self,
+        cfg: ProviderConfig,
         route: RouteSpec,
         messages: list[dict[str, Any]],
         *,
@@ -417,18 +419,21 @@ class LLMRouter:
         max_tokens: int | None = None,
         reasoning_effort: str | None = None,
         response_format: dict[str, str] | None = None,
-    ) -> RouteResult:
-        """Execute a single route call with provider-specific parameter handling."""
-        cfg, client = self._get_client(route.provider)
+        stream: bool = False,
+    ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": route.model_id,
             "messages": messages,
         }
+        if stream:
+            kwargs["stream"] = True
         effort = reasoning_effort or cfg.default_reasoning_effort
         mid_low = route.model_id.lower()
 
         if "gpt-5" in mid_low:
-            if not (max_tokens is not None and max_tokens <= 0) and not (max_tokens is None and effort in {"high", "xhigh"}):
+            if not (max_tokens is not None and max_tokens <= 0) and not (
+                max_tokens is None and effort in {"high", "xhigh"}
+            ):
                 eff_max = max_tokens or cfg.default_max_tokens or 800
                 kwargs["max_completion_tokens"] = max(eff_max, 800)
             gpt_effort = reasoning_effort or _strip(os.getenv("AZURE_REASONING_EFFORT")) or "minimal"
@@ -454,6 +459,30 @@ class LLMRouter:
 
         if response_format is not None:
             kwargs["response_format"] = response_format
+        return kwargs
+
+    def call_route(
+        self,
+        route: RouteSpec,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float = 1.0,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+        response_format: dict[str, str] | None = None,
+    ) -> RouteResult:
+        """Execute a single route call with provider-specific parameter handling."""
+        cfg, client = self._get_client(route.provider)
+        kwargs = self._build_chat_kwargs(
+            cfg,
+            route,
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
+            response_format=response_format,
+            stream=False,
+        )
 
         t0 = time.perf_counter()
         try:
@@ -513,6 +542,57 @@ class LLMRouter:
             model_used=f"{route.provider}/{actual_model}",
             latency_ms=latency_ms,
         )
+
+    def stream_route(
+        self,
+        route: RouteSpec,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float = 1.0,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+    ) -> Iterator[str]:
+        """Stream text delta chunks from a route with reasoning/403 error handling."""
+        cfg, client = self._get_client(route.provider)
+        kwargs = self._build_chat_kwargs(
+            cfg,
+            route,
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
+            stream=True,
+        )
+        try:
+            stream = client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            err_s = str(exc).lower()
+            if "reasoning" in err_s and any(k in err_s for k in ("unsupported", "unknown", "unexpected")):
+                self._reasoning_unsupported.add(route.key)
+                kwargs.pop("reasoning_effort", None)
+                kwargs.pop("extra_body", None)
+                stream = client.chat.completions.create(**kwargs)
+            else:
+                if is_content_403(exc):
+                    raise ContentBlockedError(str(exc)) from exc
+                raise
+
+        emitted = False
+        try:
+            for chunk in stream:
+                choices = getattr(chunk, "choices", None)
+                first = choices[0] if choices else None
+                delta = getattr(first, "delta", None) if first else None
+                text = getattr(delta, "content", None) if delta else None
+                if text:
+                    emitted = True
+                    yield str(text)
+        except Exception as exc:
+            if is_content_403(exc):
+                raise ContentBlockedError(str(exc)) from exc
+            raise
+        if not emitted:
+            raise EmptyCompletionError(f"Empty stream from {route.key}")
 
     def complete(
         self,

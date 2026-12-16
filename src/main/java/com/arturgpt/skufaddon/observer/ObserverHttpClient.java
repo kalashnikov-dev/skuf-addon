@@ -13,6 +13,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -21,12 +22,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -34,6 +37,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * Тонкий HTTP-клиент: мод → Python sidecar.
@@ -291,15 +295,16 @@ public final class ObserverHttpClient {
         byte[] jsonBytes = body.toString().getBytes(StandardCharsets.UTF_8);
 
         CHAT_WORKER.execute(() -> {
+            String streamUrl = trimSlash(baseUrl) + "/voice/input/stream";
             try {
                 SkufAddon.LOGGER.info(
-                        "[Observer] POST {}/voice/input [player={}, whisper={}, {} bytes]",
-                        trimSlash(baseUrl),
+                        "[Observer] POST {} [player={}, whisper={}, {} bytes]",
+                        streamUrl,
                         playerName,
                         whispering,
                         jsonBytes.length);
                 HttpRequest.Builder req = HttpRequest.newBuilder()
-                        .uri(URI.create(trimSlash(baseUrl) + "/voice/input"))
+                        .uri(URI.create(streamUrl))
                         .timeout(Duration.ofSeconds(timeoutSec))
                         .header("Content-Type", "application/json; charset=utf-8")
                         .POST(HttpRequest.BodyPublishers.ofByteArray(jsonBytes));
@@ -307,19 +312,228 @@ public final class ObserverHttpClient {
                     req.header("Authorization", "Bearer " + apiKey);
                 }
 
-                HttpResponse<String> response = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString());
-                if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    SkufAddon.LOGGER.warn(
-                            "[Observer] /voice/input returned HTTP {}: {}",
-                            response.statusCode(),
-                            response.body());
+                HttpResponse<Stream<String>> streamResp = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofLines());
+                if (streamResp.statusCode() == 404) {
+                    try (Stream<String> ignoredLines = streamResp.body()) {
+                        // Backwards-compatible fallback to unary /voice/input
+                    }
+                    sendVoiceInputUnary(server, trimSlash(baseUrl) + "/voice/input", apiKey, timeoutSec, jsonBytes,
+                            playerName, playerUuid);
                     return;
                 }
-                announceVoiceInputResponse(server, response.body(), playerName, playerUuid);
+                if (streamResp.statusCode() < 200 || streamResp.statusCode() >= 300) {
+                    String errBody;
+                    try (Stream<String> lines = streamResp.body()) {
+                        errBody = lines.limit(5).reduce("", (a, b) -> a + b);
+                    }
+                    SkufAddon.LOGGER.warn(
+                            "[Observer] /voice/input/stream returned HTTP {}: {}",
+                            streamResp.statusCode(),
+                            errBody);
+                    return;
+                }
+                try (Stream<String> lines = streamResp.body()) {
+                    consumeVoiceInputStream(server, lines, playerName, playerUuid, whispering);
+                }
             } catch (Exception e) {
-                SkufAddon.LOGGER.warn("[Observer] /voice/input failed: {}", e.toString());
+                SkufAddon.LOGGER.warn("[Observer] /voice/input/stream failed: {}", e.toString());
             }
         });
+    }
+
+    private static void sendVoiceInputUnary(
+                                            MinecraftServer server,
+                                            String endpointUrl,
+                                            @Nullable String apiKey,
+                                            int timeoutSec,
+                                            byte[] jsonBytes,
+                                            String playerName,
+                                            UUID playerUuid) throws Exception {
+        HttpRequest.Builder req = HttpRequest.newBuilder()
+                .uri(URI.create(endpointUrl))
+                .timeout(Duration.ofSeconds(timeoutSec))
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(jsonBytes));
+        if (apiKey != null && !apiKey.isBlank()) {
+            req.header("Authorization", "Bearer " + apiKey);
+        }
+        HttpResponse<String> response = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            SkufAddon.LOGGER.warn(
+                    "[Observer] /voice/input returned HTTP {}: {}",
+                    response.statusCode(),
+                    response.body());
+            return;
+        }
+        announceVoiceInputResponse(server, response.body(), playerName, playerUuid);
+    }
+
+    private static void consumeVoiceInputStream(
+                                                MinecraftServer server,
+                                                Stream<String> lines,
+                                                String playerName,
+                                                UUID playerUuid,
+                                                boolean defaultPrivate) {
+        final boolean[] isPrivateHolder = { defaultPrivate };
+        final SvcVoiceBridge.StreamHandle[] svcStream = { null };
+        final boolean[] streamInitAttempted = { false };
+        final ByteArrayOutputStream openAlFallbackBuf = new ByteArrayOutputStream();
+        final int[] fallbackSampleRate = { 24_000 };
+
+        try {
+            lines.forEach(line -> {
+                String trimmed = (line == null) ? "" : line.trim();
+                if (trimmed.isEmpty()) {
+                    return;
+                }
+                JsonObject obj;
+                try {
+                    obj = JsonParser.parseString(trimmed).getAsJsonObject();
+                } catch (Exception e) {
+                    SkufAddon.LOGGER.warn("[Observer] Malformed NDJSON line in /voice/input/stream: {}", trimmed);
+                    return;
+                }
+                String type = extractNullableString(obj, "type");
+                if (type == null) {
+                    announceVoiceInputResponse(server, trimmed, playerName, playerUuid);
+                    return;
+                }
+                switch (type) {
+                    case "meta" -> {
+                        boolean triggered = obj.has("triggered") && !obj.get("triggered").isJsonNull() &&
+                                obj.get("triggered").getAsBoolean();
+                        if (!triggered) {
+                            return;
+                        }
+                        if (obj.has("private") && !obj.get("private").isJsonNull()) {
+                            isPrivateHolder[0] = obj.get("private").getAsBoolean();
+                        }
+                        String transcript = extractNullableString(obj, "transcript");
+                        if (transcript != null && !transcript.isBlank()) {
+                            announceTranscriptOnly(server, transcript.trim(), playerName, playerUuid,
+                                    isPrivateHolder[0]);
+                        }
+                    }
+                    case "text" -> {
+                        String comment = extractNullableString(obj, "comment");
+                        if (comment != null && !comment.isBlank()) {
+                            boolean priv = isPrivateHolder[0];
+                            server.execute(() -> {
+                                if (priv) {
+                                    sendPrivate(server, playerUuid, comment);
+                                } else {
+                                    broadcast(server, comment);
+                                }
+                            });
+                        }
+                    }
+                    case "audio" -> {
+                        if (!VoiceNetwork.isVoiceEnabled()) {
+                            return;
+                        }
+                        byte[] pcm = decodeBase64Safely(extractNullableString(obj, "pcm_b64"));
+                        if (pcm == null || pcm.length < 2) {
+                            return;
+                        }
+                        int sr = (obj.has("sample_rate") && !obj.get("sample_rate").isJsonNull()) ?
+                                obj.get("sample_rate").getAsInt() : 24_000;
+                        fallbackSampleRate[0] = sr;
+                        if (!streamInitAttempted[0]) {
+                            streamInitAttempted[0] = true;
+                            svcStream[0] = openSvcStreamSafely(server, playerUuid, isPrivateHolder[0]);
+                        }
+                        if (svcStream[0] != null) {
+                            svcStream[0].pushPcm(pcm, sr);
+                        }
+                        if (needOpenAlFallback(server, svcStream[0], isPrivateHolder[0], playerUuid)) {
+                            openAlFallbackBuf.write(pcm, 0, pcm.length);
+                        }
+                    }
+                    case "done" -> {
+                        // Finished normally; cleanup handled in finally
+                    }
+                    default -> {}
+                }
+            });
+        } finally {
+            SvcVoiceBridge.StreamHandle handle = svcStream[0];
+            if (handle != null) {
+                handle.finish();
+            }
+            if (openAlFallbackBuf.size() >= 2) {
+                byte[] fullPcm = openAlFallbackBuf.toByteArray();
+                int sr = fallbackSampleRate[0];
+                boolean priv = isPrivateHolder[0];
+                Set<UUID> delivered = (handle != null) ? handle.deliveredPlayers() : Collections.emptySet();
+                server.execute(() -> VoiceNetwork.sendOpenAlFallback(
+                        server,
+                        priv ? playerUuid : null,
+                        delivered,
+                        fullPcm,
+                        sr));
+            }
+        }
+    }
+
+    private static void announceTranscriptOnly(
+                                               MinecraftServer server,
+                                               String transcript,
+                                               String playerName,
+                                               UUID playerUuid,
+                                               boolean isPrivate) {
+        server.execute(() -> {
+            if (isPrivate) {
+                ServerPlayer target = server.getPlayerList().getPlayer(playerUuid);
+                if (target != null && !target.hasDisconnected()) {
+                    target.sendSystemMessage(
+                            Component.literal("[Голос ЛС → Бог А] ").withStyle(ChatFormatting.LIGHT_PURPLE)
+                                    .append(Component.literal(transcript).withStyle(ChatFormatting.GRAY)));
+                }
+                return;
+            }
+            Component line = Component.literal("[Голос] " + playerName + ": " + transcript)
+                    .withStyle(ChatFormatting.GRAY);
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                p.sendSystemMessage(line);
+            }
+        });
+    }
+
+    @Nullable
+    private static SvcVoiceBridge.StreamHandle openSvcStreamSafely(
+                                                                   MinecraftServer server,
+                                                                   UUID playerUuid,
+                                                                   boolean isPrivate) {
+        if (!SvcVoiceBridge.isSvcActive()) {
+            return null;
+        }
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                if (isPrivate) {
+                    ServerPlayer target = server.getPlayerList().getPlayer(playerUuid);
+                    return (target != null && !target.hasDisconnected()) ?
+                            SvcVoiceBridge.openPrivateStream(target) : null;
+                }
+                return SvcVoiceBridge.openBroadcastStream(server);
+            }, server).get(2, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            SkufAddon.LOGGER.debug("[Observer] openSvcStreamSafely fallback to OpenAL: {}", e.toString());
+            return null;
+        }
+    }
+
+    private static boolean needOpenAlFallback(
+                                              MinecraftServer server,
+                                              @Nullable SvcVoiceBridge.StreamHandle handle,
+                                              boolean isPrivate,
+                                              UUID playerUuid) {
+        if (handle == null) {
+            return true;
+        }
+        if (isPrivate) {
+            return !handle.deliveredPlayers().contains(playerUuid);
+        }
+        return handle.deliveredPlayers().size() < server.getPlayerList().getPlayerCount();
     }
 
     private static void announceVoiceInputResponse(

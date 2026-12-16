@@ -85,9 +85,13 @@ public final class VoiceTwoWayGameTest {
             for (int i = 0; i < 25; i++) {
                 buf.append48k(loud48, true, t + 2000L + i * 20L); // 500ms loud whisper
             }
-            VoiceUtteranceBuffer.Utterance utt = buf.flushIfReady();
+            if (buf.flushIfSilent(t + 2480L + 600L) != null) {
+                helper.fail("Silence under 650ms must not flush utterance prematurely");
+                return;
+            }
+            VoiceUtteranceBuffer.Utterance utt = buf.flushIfSilent(t + 2480L + 650L);
             if (utt == null || !utt.whispering() || utt.wavBytes().length <= 44) {
-                helper.fail("Expected valid whispered WAV utterance for 500ms loud speech");
+                helper.fail("Expected valid whispered WAV utterance after 650ms silence");
                 return;
             }
 
@@ -108,6 +112,36 @@ public final class VoiceTwoWayGameTest {
                 return;
             }
 
+            // 5. VoicePcmStreamBuffer: cross-chunk 24k -> 48k, 960 frames, silence while open, null EOF on finish()
+            VoicePcmStreamBuffer sbuf = new VoicePcmStreamBuffer(2L);
+            ByteBuffer c1 = ByteBuffer.allocate(960).order(ByteOrder.LITTLE_ENDIAN); // 480 samples @ 24k = 960 @ 48k
+            for (int i = 0; i < 480; i++) {
+                c1.putShort((short) 1200);
+            }
+            sbuf.pushPcm(c1.array(), 24_000);
+            // Holding last sample until next chunk or finish, so check silence while open after draining
+            sbuf.pushPcm(c1.array(), 24_000);
+            short[] f1 = sbuf.get();
+            if (f1 == null || f1.length != VoicePcmCodec.SVC_FRAME_SAMPLES || f1[0] != 1200) {
+                helper.fail("Expected first 960-sample streaming frame");
+                return;
+            }
+            short[] f2 = sbuf.get();
+            if (f2 == null || f2.length != VoicePcmCodec.SVC_FRAME_SAMPLES) {
+                helper.fail("Expected second frame or silence frame while stream open");
+                return;
+            }
+            sbuf.finish();
+            int safety = 10;
+            short[] tail;
+            do {
+                tail = sbuf.get();
+            } while (tail != null && --safety > 0);
+            if (tail != null) {
+                helper.fail("Expected null EOF after finish() and draining frames");
+                return;
+            }
+
             helper.succeed();
         } finally {
             VoiceMicManager.resetForTest();
@@ -124,13 +158,16 @@ public final class VoiceTwoWayGameTest {
             helper.fail("Failed to bind mock HTTP server: " + e);
             return;
         }
-        mock.createContext("/voice/input", ex -> {
+        mock.createContext("/voice/input/stream", ex -> {
             String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             try {
                 captured.add(JsonParser.parseString(body).getAsJsonObject());
             } catch (Exception ignored) {}
-            byte[] resp = "{\"triggered\":false,\"reason\":\"no_wake_word\"}".getBytes(StandardCharsets.UTF_8);
-            ex.getResponseHeaders().add("Content-Type", "application/json");
+            String ndjson = "{\"type\":\"meta\",\"triggered\":true,\"reason\":\"wake_word\",\"transcript\":\"алло артур\",\"private\":true}\n" +
+                    "{\"type\":\"text\",\"comment\":\"здорова додик\"}\n" +
+                    "{\"type\":\"done\",\"ttfa_ms\":10,\"llm_latency_ms\":10,\"total_ms\":20,\"voice_duration_s\":0.0}\n";
+            byte[] resp = ndjson.getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/x-ndjson");
             ex.sendResponseHeaders(200, resp.length);
             ex.getResponseBody().write(resp);
             ex.close();

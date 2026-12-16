@@ -18,6 +18,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.annotation.Nullable;
+
 /**
  * S2C-канал передачи 24 kHz mono PCM голоса Бога А (Фаза 1: чанками <= 24 КБ).
  */
@@ -106,6 +108,36 @@ public final class VoiceNetwork {
             return 0;
         }
         return broadcastHybrid(server, pcmBytes, sampleRate);
+    }
+
+    /** Send OpenAL fallback PCM chunks only to players not already served by SVC streaming. */
+    static void sendOpenAlFallback(
+                                   MinecraftServer server,
+                                   @Nullable UUID privateTargetUuid,
+                                   Set<UUID> alreadyDeliveredViaSvc,
+                                   byte[] pcmBytes,
+                                   int sampleRate) {
+        if (!isVoiceEnabled() || server == null || pcmBytes == null || pcmBytes.length < 2) {
+            return;
+        }
+        long durMs = VoicePcmCodec.estimateDurationMs(pcmBytes.length, sampleRate);
+        if (privateTargetUuid != null) {
+            if (alreadyDeliveredViaSvc.contains(privateTargetUuid)) {
+                return;
+            }
+            ServerPlayer target = server.getPlayerList().getPlayer(privateTargetUuid);
+            if (target != null && !target.hasDisconnected()) {
+                VoiceMicManager.muteEchoFor(privateTargetUuid, durMs);
+                sendPcmChunks(PacketDistributor.PLAYER.with(() -> target), pcmBytes, sampleRate);
+            }
+            return;
+        }
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (!alreadyDeliveredViaSvc.contains(p.getUUID())) {
+                VoiceMicManager.muteEchoFor(p.getUUID(), durMs);
+                sendPcmChunks(PacketDistributor.PLAYER.with(() -> p), pcmBytes, sampleRate);
+            }
+        }
     }
 
     private static int broadcastHybrid(MinecraftServer server, byte[] pcmBytes, int sampleRate) {

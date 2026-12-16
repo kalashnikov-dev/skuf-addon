@@ -273,3 +273,133 @@ def test_live_voice_respects_total_budget_cap() -> None:
     assert res.latency_ms < 500
     assert 1 <= len(attempted) < 4
     assert "budget_exhausted" in (res.error or "")
+
+
+def test_clause_buffer_and_live_ws_synthesize_stream_fallback() -> None:
+    from app.voice_live import ClauseBuffer
+
+    cb = ClauseBuffer(min_chars=18, max_chars=50)
+    assert cb.push("алло\n") == []  # below min_chars
+    out = cb.push("что там с кабелем?\nдальше копай")
+    assert out == ["алло\nчто там с кабелем?"]
+    assert cb.flush() == "дальше копай"
+
+    ws_c1 = b"\x0a\x0b" * 900
+    ws_c2 = b"\x0c\x0d" * 900
+    calls: list[str] = []
+
+    class FakeWsSess:
+        def __init__(self, model: str) -> None:
+            self.model = model
+
+        async def __aenter__(self) -> FakeWsSess:
+            return self
+
+        async def __aexit__(self, *a: Any) -> None:
+            return None
+
+        async def send_realtime_input(self, *, text: str) -> None:
+            if self.model == "m-fail":
+                raise RuntimeError("transient 503")
+
+        async def receive(self):
+            yield SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=ws_c1))]),
+                    turn_complete=False,
+                )
+            )
+            yield SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=ws_c2))]),
+                    turn_complete=True,
+                )
+            )
+
+    class FakeWsCli:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(
+                live=SimpleNamespace(connect=lambda *, model, config: calls.append(model) or FakeWsSess(model))
+            )
+
+    ws_svc = LiveVoiceService(
+        api_key="test-key",
+        enabled=True,
+        models=("m-fail", "gemini-4-live"),
+        client_factory=lambda _k: FakeWsCli(),
+    )
+
+    async def _collect_ws():
+        return [item async for item in ws_svc.synthesize_stream("норм тема братан", mood_code="ugar")]
+
+    ws_chunks = asyncio.run(_collect_ws())
+    assert calls == ["m-fail", "gemini-4-live"]
+    assert [c[0] for c in ws_chunks] == [ws_c1, ws_c2]
+    assert ws_chunks[0][1] == "gemini-4-live"
+    assert ws_chunks[0][2] == "Orus"
+    assert ws_chunks[0][3] == 24000
+    assert ws_svc.total_ok == 1
+
+
+def test_preconnect_reuses_live_session_and_falls_back_on_error() -> None:
+    ws_c1 = b"\x0e\x0f" * 900
+    connect_calls: list[str] = []
+    fail_first = {"flag": False}
+
+    class FakeWsSess:
+        def __init__(self, model: str) -> None:
+            self.model = model
+            self.exited = False
+
+        async def __aenter__(self) -> FakeWsSess:
+            return self
+
+        async def __aexit__(self, *a: Any) -> None:
+            self.exited = True
+
+        async def send_realtime_input(self, *, text: str) -> None:
+            if fail_first["flag"] and self.model == "gemini-4-live":
+                raise RuntimeError("preconnected session dropped")
+
+        async def receive(self):
+            yield SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=ws_c1))]),
+                    turn_complete=True,
+                )
+            )
+
+    class FakeWsCli:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(
+                live=SimpleNamespace(connect=lambda *, model, config: connect_calls.append(model) or FakeWsSess(model))
+            )
+
+    svc = LiveVoiceService(
+        api_key="test-key",
+        enabled=True,
+        models=("gemini-4-live", "gemini-3.8-live"),
+        client_factory=lambda _k: FakeWsCli(),
+    )
+
+    async def _run():
+        # 1. Preconnect opens once, synthesize_stream reuses it without calling live.connect again
+        pre = await svc.preconnect(mood_code="ugar", mood_label="Угар")
+        assert pre is not None
+        assert connect_calls == ["gemini-4-live"]
+        chunks = [c async for c in svc.synthesize_stream("норм", mood_code="ugar", preconnected=pre)]
+        assert connect_calls == ["gemini-4-live"]
+        assert pre.closed is True
+        assert [c[0] for c in chunks] == [ws_c1]
+
+        # 2. Failed preconnected session closes and seamlessly falls back to gemini-3.8-live
+        connect_calls.clear()
+        fail_first["flag"] = True
+        pre2 = await svc.preconnect(mood_code="pot", mood_label="Пот")
+        assert pre2 is not None
+        chunks2 = [c async for c in svc.synthesize_stream("норм", mood_code="pot", preconnected=pre2)]
+        assert pre2.closed is True
+        assert connect_calls == ["gemini-4-live", "gemini-3.8-live"]
+        assert chunks2[0][1] == "gemini-3.8-live"
+
+    asyncio.run(_run())

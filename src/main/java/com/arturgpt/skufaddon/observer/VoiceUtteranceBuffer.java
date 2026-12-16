@@ -12,7 +12,7 @@ public final class VoiceUtteranceBuffer {
 
     public static final int MIN_DURATION_MS = 400;
     public static final int MAX_DURATION_MS = 12_000;
-    public static final long SILENCE_FLUSH_MS = 1_000L;
+    public static final long SILENCE_FLUSH_MS = 650L;
     public static final double MIN_RMS_DBFS = -42.0;
 
     private static final int MIN_SAMPLES_16K = (VoicePcmCodec.STT_SAMPLE_RATE * MIN_DURATION_MS) / 1000;

@@ -23,6 +23,7 @@ import re
 import secrets
 import sys
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -480,6 +481,134 @@ class BogA:
             temperature=temp,
             events_text=events_text,
         )
+
+    def observe_stream(
+        self,
+        events: list[dict[str, Any]],
+        online_players: list[str] | None = None,
+        memory_block: str | None = None,
+        *,
+        guide_context: str = "",
+        dynamic_hints: list[str] | None = None,
+        temp_delta: float = 0.0,
+        image_b64: str | None = None,
+        image_mime: str = "image/jpeg",
+        result_holder: dict[str, Any] | None = None,
+    ) -> Iterator[str]:
+        """Stream reply chunks live; fills result_holder['result'] on completion."""
+        if not events:
+            if result_holder is not None:
+                result_holder["result"] = ObserveResult(reply=None, model_used=None, stage="empty", latency_ms=0)
+            return
+
+        events_text, players, payload_guide = self._format_events(events, online_players)
+        merged_guide = "\n".join(p for p in (guide_context.strip(), payload_guide) if p)
+        lore_block, lore_names = self.corpus.lorebook.build_lorebook_block(events_text, players=players)
+        reticl_hits: list[RetICLHit] = []
+        if self.corpus.reticl is not None and self.corpus.reticl_k > 0:
+            reticl_hits = self.corpus.reticl.search(events_text, top_k=self.corpus.reticl_k)
+
+        base_temp = choose_temperature(events_text, has_guide=bool(merged_guide), default_banter=self.temperature)
+        temp = base_temp if merged_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
+
+        eff_hints = list(dynamic_hints) if dynamic_hints else []
+        if image_b64:
+            eff_hints.append(
+                "[ЗРЕНИЕ] тебе прислали скрин из игры — прокомментируй что реально видишь на картинке "
+                "(постройки, машины, кабели, рельеф) своим голосом; если дан блок под прицелом, "
+                "опирайся на его точное название, не выдумывай лишнего."
+            )
+
+        if not self.router.ready:
+            raise RuntimeError("No LLM routes configured")
+        healthy = [r for r in self.router.routes if not self.router.breaker.is_open(r.key)]
+        ordered = healthy if healthy else list(self.router.routes)
+
+        nonce = secrets.token_hex(4)
+        last_exc: Exception | None = None
+        for route in ordered:
+            stages: list[tuple[str, list[dict[str, str]], list[RetICLHit]]] = [
+                ("full", self._anchor_msgs, reticl_hits),
+            ]
+            if reticl_hits:
+                stages.append(("no_reticl", self._anchor_msgs, []))
+            if self._anchor_msgs:
+                stages.append(("zero_fewshots", [], []))
+
+            for stage_name, fs_msgs, hits in stages:
+                user_prompt = self._build_dynamic_user_prompt(
+                    events_text,
+                    lorebook_block=lore_block,
+                    reticl_hits=hits,
+                    memory_block=memory_block,
+                    guide_context=merged_guide,
+                    dynamic_hints=eff_hints,
+                    nonce=nonce,
+                )
+                user_content: str | list[dict[str, Any]]
+                if image_b64:
+                    user_content = [
+                        {"type": "text", "text": user_prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:{image_mime};base64,{image_b64}"}},
+                    ]
+                else:
+                    user_content = user_prompt
+                messages: list[dict[str, Any]] = (
+                    [{"role": "system", "content": self.system}]
+                    + fs_msgs
+                    + [{"role": "user", "content": user_content}]
+                )
+                emitted_parts: list[str] = []
+                t0 = time.perf_counter()
+                try:
+                    for delta in self.router.stream_route(route, messages, temperature=temp):
+                        emitted_parts.append(delta)
+                        yield delta
+                    latency_ms = int((time.perf_counter() - t0) * 1000)
+                    self.router.breaker.record_success(route.key)
+                    safe_reply = guard_output("".join(emitted_parts), canary=self.canary)
+                    if result_holder is not None:
+                        result_holder["result"] = ObserveResult(
+                            reply=safe_reply,
+                            model_used=route.key,
+                            stage=stage_name,
+                            latency_ms=latency_ms,
+                            lorebook_entities=lore_names,
+                            reticl_hits=len(reticl_hits),
+                            temperature=temp,
+                            events_text=events_text,
+                        )
+                    return
+                except Exception as exc:
+                    last_exc = exc
+                    if emitted_parts:
+                        latency_ms = int((time.perf_counter() - t0) * 1000)
+                        safe_reply = guard_output("".join(emitted_parts), canary=self.canary)
+                        if result_holder is not None:
+                            result_holder["result"] = ObserveResult(
+                                reply=safe_reply,
+                                model_used=route.key,
+                                stage=stage_name,
+                                latency_ms=latency_ms,
+                                lorebook_entities=lore_names,
+                                reticl_hits=len(reticl_hits),
+                                temperature=temp,
+                                events_text=events_text,
+                            )
+                        return
+                    if is_content_403(exc) or isinstance(exc, ContentBlockedError):
+                        logger.warning("Content 403 on %s stream (stage=%s) -> degrading", route.key, stage_name)
+                        continue
+                    tripped = self.router.breaker.record_failure(route.key)
+                    logger.warning(
+                        "Stream route %s failed (%s)%s -> next route",
+                        route.key,
+                        type(exc).__name__,
+                        " [CIRCUIT OPEN]" if tripped else "",
+                    )
+                    break
+
+        raise RuntimeError(f"All stream routes failed: {last_exc}") from last_exc
 
     def observe(
         self,

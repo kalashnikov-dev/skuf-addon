@@ -3,8 +3,10 @@ package com.arturgpt.skufaddon.observer.svc;
 import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.observer.ObserverConfig;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
+import com.arturgpt.skufaddon.observer.SvcVoiceBridge;
 import com.arturgpt.skufaddon.observer.VoiceMicManager;
 import com.arturgpt.skufaddon.observer.VoicePcmCodec;
+import com.arturgpt.skufaddon.observer.VoicePcmStreamBuffer;
 import com.arturgpt.skufaddon.observer.VoiceUtteranceBuffer;
 
 import net.minecraft.server.MinecraftServer;
@@ -67,7 +69,7 @@ public final class SvcVoiceBridgeImpl {
 
     static synchronized void startSweepLoop() {
         stopSweepLoop();
-        sweepTask = SWEEP_EXEC.scheduleAtFixedRate(SvcVoiceBridgeImpl::sweepSilentBuffers, 250L, 250L,
+        sweepTask = SWEEP_EXEC.scheduleAtFixedRate(SvcVoiceBridgeImpl::sweepSilentBuffers, 100L, 100L,
                 TimeUnit.MILLISECONDS);
     }
 
@@ -231,6 +233,105 @@ public final class SvcVoiceBridgeImpl {
                 durationMs,
                 pcm48k.length);
         return true;
+    }
+
+    @Nullable
+    public static SvcVoiceBridge.StreamHandle openBroadcastStream(MinecraftServer server) {
+        VoicechatServerApi api = SkufVoicechatPlugin.getServerApi();
+        if (api == null || server == null) {
+            return null;
+        }
+        StaticAudioChannel channel = api.createStaticAudioChannel(UUID.randomUUID());
+        if (channel == null) {
+            return null;
+        }
+        channel.setCategory(SkufVoicechatPlugin.CATEGORY_ID);
+        Set<UUID> delivered = new HashSet<>();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            VoicechatConnection conn = api.getConnectionOf(player.getUUID());
+            if (conn != null && conn.isInstalled() && conn.isConnected()) {
+                channel.addTarget(conn);
+                delivered.add(player.getUUID());
+            }
+        }
+        if (delivered.isEmpty()) {
+            return null;
+        }
+        return new SvcStreamHandle(api, channel, delivered);
+    }
+
+    @Nullable
+    public static SvcVoiceBridge.StreamHandle openPrivateStream(ServerPlayer target) {
+        VoicechatServerApi api = SkufVoicechatPlugin.getServerApi();
+        if (api == null || target == null || target.hasDisconnected()) {
+            return null;
+        }
+        VoicechatConnection conn = api.getConnectionOf(target.getUUID());
+        if (conn == null || !conn.isInstalled() || !conn.isConnected()) {
+            return null;
+        }
+        StaticAudioChannel channel = api.createStaticAudioChannel(UUID.randomUUID());
+        if (channel == null) {
+            return null;
+        }
+        channel.setCategory(SkufVoicechatPlugin.CATEGORY_ID);
+        channel.addTarget(conn);
+        return new SvcStreamHandle(api, channel, Collections.singleton(target.getUUID()));
+    }
+
+    private static final class SvcStreamHandle implements SvcVoiceBridge.StreamHandle {
+
+        private final VoicechatServerApi api;
+        private final StaticAudioChannel channel;
+        private final Set<UUID> delivered;
+        private final VoicePcmStreamBuffer buffer = new VoicePcmStreamBuffer();
+        private volatile boolean started = false;
+        @Nullable
+        private volatile AudioPlayer audioPlayer;
+
+        SvcStreamHandle(VoicechatServerApi api, StaticAudioChannel channel, Set<UUID> delivered) {
+            this.api = api;
+            this.channel = channel;
+            this.delivered = Collections.unmodifiableSet(new HashSet<>(delivered));
+        }
+
+        @Override
+        public synchronized void pushPcm(byte[] pcmBytes, int sampleRate) {
+            if (pcmBytes == null || pcmBytes.length < 2) {
+                return;
+            }
+            long chunkMs = VoicePcmCodec.estimateDurationMs(pcmBytes.length, sampleRate);
+            for (UUID id : delivered) {
+                VoiceMicManager.muteEchoFor(id, chunkMs);
+            }
+            buffer.pushPcm(pcmBytes, sampleRate);
+            if (!started) {
+                started = true;
+                AudioPlayer player = api.createAudioPlayer(channel, api.createEncoder(), buffer);
+                audioPlayer = player;
+                player.startPlaying();
+                SkufAddon.LOGGER.info("[SVC] Started streaming StaticAudioChannel ({} targets)", delivered.size());
+            }
+        }
+
+        @Override
+        public synchronized void finish() {
+            buffer.finish();
+        }
+
+        @Override
+        public synchronized void abort() {
+            buffer.abort();
+            AudioPlayer player = audioPlayer;
+            if (player != null) {
+                player.stopPlaying();
+            }
+        }
+
+        @Override
+        public Set<UUID> deliveredPlayers() {
+            return delivered;
+        }
     }
 
     public static void onPlayerLogout(UUID playerUuid) {

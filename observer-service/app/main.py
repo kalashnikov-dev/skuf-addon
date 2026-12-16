@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import json
 import logging
 import os
 import re
@@ -51,7 +52,7 @@ from app.rag.facts import GLOBAL_SCOPE, normalize_scope, private_scope  # noqa: 
 from app.rag.settings import get_rag_settings  # noqa: E402
 from app.router import LLMRouter  # noqa: E402
 from app.trajectories import TrajectoryLogger  # noqa: E402
-from app.voice_live import LiveVoiceService  # noqa: E402
+from app.voice_live import SAMPLE_RATE, ClauseBuffer, LiveVoiceService  # noqa: E402
 from app.voice_stt import VoiceSttService, should_trigger_voice_turn  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -709,6 +710,170 @@ def _extract_valid_image(events: list[GameEvent]) -> tuple[str | None, str]:
     return None, "image/jpeg"
 
 
+async def _prepare_turn_inputs(
+    body: EventsRequest,
+    events_dicts: list[dict[str, Any]],
+    *,
+    turn_scope: str,
+    is_private_turn: bool,
+    canon_sender: str,
+    record_world: bool = True,
+) -> dict[str, Any]:
+    """Shared prep for Bog A turns: dossier/ledger/mood updates, Memory Write Gate, guide, hints."""
+    assert bog_arthur is not None
+    pipe = get_pipeline()
+    resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
+
+    if record_world and not is_private_turn:
+        get_proactive_arbiter().record_activity()
+        try:
+            get_dossier_store().record_events(events_dicts, resolve_name=resolve_fn)
+        except Exception:
+            logger.exception("dossier record_events failed")
+        try:
+            get_event_ledger().record_events(events_dicts, resolve_name=resolve_fn)
+        except Exception:
+            logger.exception("event_ledger record_events failed")
+
+    try:
+        get_mood_engine().on_events(events_dicts)
+    except Exception:
+        logger.exception("mood_engine on_events failed")
+
+    chat_entries: list[tuple[str, str]] = []
+    vision_captions: list[str] = []
+    memory_gate_hints: list[str] = []
+    guide_snapshot: dict | None = None
+    for e in body.events:
+        payload_d = e.payload or {}
+        if isinstance(payload_d, dict) and isinstance(payload_d.get("guide_snapshot"), dict):
+            guide_snapshot = payload_d["guide_snapshot"]
+        if e.type == "chat":
+            msg = payload_d.get("message", "") if isinstance(payload_d, dict) else ""
+            if msg:
+                chat_entries.append((e.player, msg))
+                remembered = parse_memory_command(msg)
+                if remembered:
+                    gate_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
+                    gate = await asyncio.to_thread(
+                        validate_explicit_memory,
+                        gate_router,
+                        remembered,
+                        player=e.player,
+                    )
+                    if gate.verdict == "commit":
+                        added = pipe.remember_fact(
+                            gate.fact or remembered,
+                            player=e.player,
+                            origin="explicit",
+                            tier="T1",
+                            tag=gate.tag,
+                            subject=gate.subject,
+                            scope=turn_scope,
+                        )
+                        _safe_print(
+                            f"[observer] remember_fact T1 scope={turn_scope} ('{remembered[:60]}') added={added}",
+                            flush=True,
+                        )
+                    elif gate.verdict == "defer":
+                        added = pipe.remember_fact(
+                            gate.fact or remembered,
+                            player=e.player,
+                            origin="explicit",
+                            tier="T2",
+                            tag=gate.tag,
+                            subject=gate.subject,
+                            scope=turn_scope,
+                        )
+                        _safe_print(
+                            f"[observer] remember_fact T2/defer scope={turn_scope} "
+                            f"({gate.reason}, '{remembered[:60]}') added={added}",
+                            flush=True,
+                        )
+                    else:
+                        memory_gate_hints.append(
+                            f"[ПАМЯТЬ: запрос игрока {e.player} на запоминание отклонён ({gate.reason}), "
+                            "в память ничего не записано]"
+                        )
+                        _safe_print(
+                            f"[observer] remember_fact REJECTED ({gate.reason}): '{remembered[:60]}'",
+                            flush=True,
+                        )
+        elif e.type == "vision" and isinstance(payload_d, dict):
+            cap = str(payload_d.get("caption") or payload_d.get("message") or "").strip()
+            if cap:
+                vision_captions.append(cap)
+
+    query_text = (
+        " ".join(m for _, m in chat_entries)
+        or " ".join(vision_captions)
+        or " ".join(f"{e.player} {e.type}" for e in body.events)
+    )
+    guide_context = ""
+    if guide_snapshot is not None or any(is_guide_query(m) for _, m in chat_entries):
+        try:
+            guide_context = get_game_guide().build_guide_context(query_text, guide_snapshot)
+        except Exception:
+            logger.exception("build_guide_context failed — continuing without guide context")
+
+    memory_block = ""
+    try:
+        memory_block = pipe.build_context(query_text, scope=turn_scope).block
+    except Exception:
+        logger.exception("build_context failed — continuing without memory block")
+
+    active_players: list[str] = []
+    for ev in events_dicts:
+        for cand in (
+            ev.get("player"),
+            (ev.get("payload") or {}).get("target"),
+            (ev.get("payload") or {}).get("nearest_player"),
+            ((ev.get("payload") or {}).get("anchor") or {}).get("player"),
+        ):
+            if isinstance(cand, str) and cand.strip() and cand not in active_players:
+                active_players.append(cand)
+    known_names: list[str] = [
+        str(d.get("name") or "") for d in get_dossier_store().summary(limit=20) if d.get("name")
+    ]
+    for fallback_name in ("Арсен", "Костян", "Егор", "Димас", "Артур"):
+        if fallback_name not in known_names:
+            known_names.append(fallback_name)
+    entities_dict = getattr(bog_arthur.corpus.lorebook, "entities", None)
+    if isinstance(entities_dict, dict):
+        for ent in entities_dict.values():
+            if isinstance(ent, dict) and ent.get("name") and str(ent["name"]) not in known_names:
+                known_names.append(str(ent["name"]))
+
+    contradiction_hint = get_event_ledger().detect_contradictions(
+        events_dicts,
+        body.online_players,
+        known_players=known_names,
+        resolve_name=resolve_fn,
+    )
+
+    dynamic_hints: list[str] = [
+        get_mood_engine().prompt_hint(),
+        "" if is_private_turn else get_anti_repeat().build_hint(),
+        get_dossier_store().format_for_players(active_players or body.online_players, resolve_name=resolve_fn),
+        get_event_ledger().format_factcheck_hint(body.online_players, resolve_name=resolve_fn),
+        *memory_gate_hints,
+        contradiction_hint,
+    ]
+    if is_private_turn:
+        dynamic_hints.append(
+            f"[ЛИЧКА с {canon_sender}] Это приватный разговор тет-а-тет с {canon_sender}. "
+            "Отвечай лично ему (никогда не возвращай SKIP на прямое ЛС и не пали чужие личные тайны)."
+        )
+
+    return {
+        "chat_entries": chat_entries,
+        "query_text": query_text,
+        "guide_context": guide_context,
+        "memory_block": memory_block,
+        "dynamic_hints": dynamic_hints,
+    }
+
+
 @app.post("/events", response_model=EventsResponse, dependencies=[Depends(require_events_auth)])
 async def receive_events(body: EventsRequest):
     kinds = ", ".join(f"{e.player}:{e.type}" for e in body.events) or "(empty)"
@@ -785,7 +950,6 @@ async def receive_events(body: EventsRequest):
 
     proactive_kind = ""
     chat_entries: list[tuple[str, str]] = []
-    vision_captions: list[str] = []
     query_text = ""
     reply: str | None = None
     obs: Any = None
@@ -822,145 +986,20 @@ async def receive_events(body: EventsRequest):
                 if not decision.allowed:
                     logger.info("Auto-peek gated out: %s", decision.reason)
                     return EventsResponse(comment=None)
-        elif not is_private_turn:
-            get_proactive_arbiter().record_activity()
-            try:
-                get_dossier_store().record_events(events_dicts, resolve_name=resolve_fn)
-            except Exception:
-                logger.exception("dossier record_events failed")
-            try:
-                get_event_ledger().record_events(events_dicts, resolve_name=resolve_fn)
-            except Exception:
-                logger.exception("event_ledger record_events failed")
 
-        try:
-            get_mood_engine().on_events(events_dicts)
-        except Exception:
-            logger.exception("mood_engine on_events failed")
-
-        memory_gate_hints: list[str] = []
-        guide_snapshot: dict | None = None
-        for e in body.events:
-            payload_d = e.payload or {}
-            if isinstance(payload_d, dict) and isinstance(payload_d.get("guide_snapshot"), dict):
-                guide_snapshot = payload_d["guide_snapshot"]
-            if e.type == "chat":
-                msg = payload_d.get("message", "") if isinstance(payload_d, dict) else ""
-                if msg:
-                    chat_entries.append((e.player, msg))
-                    remembered = parse_memory_command(msg)
-                    if remembered:
-                        gate_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
-                        gate = await asyncio.to_thread(
-                            validate_explicit_memory,
-                            gate_router,
-                            remembered,
-                            player=e.player,
-                        )
-                        if gate.verdict == "commit":
-                            added = pipe.remember_fact(
-                                gate.fact or remembered,
-                                player=e.player,
-                                origin="explicit",
-                                tier="T1",
-                                tag=gate.tag,
-                                subject=gate.subject,
-                                scope=turn_scope,
-                            )
-                            _safe_print(
-                                f"[observer] remember_fact T1 scope={turn_scope} ('{remembered[:60]}') added={added}",
-                                flush=True,
-                            )
-                        elif gate.verdict == "defer":
-                            added = pipe.remember_fact(
-                                gate.fact or remembered,
-                                player=e.player,
-                                origin="explicit",
-                                tier="T2",
-                                tag=gate.tag,
-                                subject=gate.subject,
-                                scope=turn_scope,
-                            )
-                            _safe_print(
-                                f"[observer] remember_fact T2/defer scope={turn_scope} "
-                                f"({gate.reason}, '{remembered[:60]}') added={added}",
-                                flush=True,
-                            )
-                        else:
-                            memory_gate_hints.append(
-                                f"[ПАМЯТЬ: запрос игрока {e.player} на запоминание отклонён ({gate.reason}), "
-                                "в память ничего не записано]"
-                            )
-                            _safe_print(
-                                f"[observer] remember_fact REJECTED ({gate.reason}): '{remembered[:60]}'",
-                                flush=True,
-                            )
-            elif e.type == "vision" and isinstance(payload_d, dict):
-                cap = str(payload_d.get("caption") or payload_d.get("message") or "").strip()
-                if cap:
-                    vision_captions.append(cap)
-
-        query_text = (
-            " ".join(m for _, m in chat_entries)
-            or " ".join(vision_captions)
-            or " ".join(f"{e.player} {e.type}" for e in body.events)
-        )
-        guide_context = ""
-        if guide_snapshot is not None or any(is_guide_query(m) for _, m in chat_entries):
-            try:
-                guide_context = get_game_guide().build_guide_context(query_text, guide_snapshot)
-            except Exception:
-                logger.exception("build_guide_context failed — continuing without guide context")
-
-        memory_block = ""
-        try:
-            memory_block = pipe.build_context(query_text, scope=turn_scope).block
-        except Exception:
-            logger.exception("build_context failed — continuing without memory block")
-
-        # Dynamic user-tail cues (static system prompt prefix remains 100% cacheable!)
-        active_players: list[str] = []
-        for ev in events_dicts:
-            for cand in (
-                ev.get("player"),
-                (ev.get("payload") or {}).get("target"),
-                (ev.get("payload") or {}).get("nearest_player"),
-                ((ev.get("payload") or {}).get("anchor") or {}).get("player"),
-            ):
-                if isinstance(cand, str) and cand.strip() and cand not in active_players:
-                    active_players.append(cand)
-        known_names: list[str] = [
-            str(d.get("name") or "") for d in get_dossier_store().summary(limit=20) if d.get("name")
-        ]
-        for fallback_name in ("Арсен", "Костян", "Егор", "Димас", "Артур"):
-            if fallback_name not in known_names:
-                known_names.append(fallback_name)
-        entities_dict = getattr(bog_arthur.corpus.lorebook, "entities", None)
-        if isinstance(entities_dict, dict):
-            for ent in entities_dict.values():
-                if isinstance(ent, dict) and ent.get("name") and str(ent["name"]) not in known_names:
-                    known_names.append(str(ent["name"]))
-
-        contradiction_hint = get_event_ledger().detect_contradictions(
+        prep = await _prepare_turn_inputs(
+            body,
             events_dicts,
-            body.online_players,
-            known_players=known_names,
-            resolve_name=resolve_fn,
+            turn_scope=turn_scope,
+            is_private_turn=is_private_turn,
+            canon_sender=canon_sender,
+            record_world=not (is_proactive_turn or is_auto_peek_turn),
         )
-
-        dynamic_hints: list[str] = [
-            get_mood_engine().prompt_hint(),
-            "" if is_private_turn else get_anti_repeat().build_hint(),
-            get_dossier_store().format_for_players(active_players or body.online_players, resolve_name=resolve_fn),
-            get_event_ledger().format_factcheck_hint(body.online_players, resolve_name=resolve_fn),
-            *memory_gate_hints,
-            contradiction_hint,
-        ]
-        if is_private_turn:
-            dynamic_hints.append(
-                f"[ЛИЧКА с {canon_sender}] Это приватный разговор тет-а-тет с {canon_sender}. "
-                "Отвечай лично ему (никогда не возвращай SKIP на прямое ЛС и не пали чужие личные тайны)."
-            )
+        chat_entries = prep["chat_entries"]
+        query_text = prep["query_text"]
+        guide_context = prep["guide_context"]
+        memory_block = prep["memory_block"]
+        dynamic_hints = prep["dynamic_hints"]
 
         try:
             obs = await asyncio.to_thread(
@@ -1045,7 +1084,8 @@ async def receive_events(body: EventsRequest):
                     voice_name = vres.voice
                     voice_model = vres.model
                     _safe_print(
-                        f"[observer] voice ok ({vres.model}/{vres.voice}, {vres.duration_s}s, {vres.latency_ms}ms)",
+                        f"[observer] voice ok ({vres.model}/{vres.voice}, {vres.duration_s}s, "
+                        f"ttfa={vres.ttfa_ms}ms, total={vres.latency_ms}ms)",
                         flush=True,
                     )
                 else:
@@ -1284,6 +1324,413 @@ async def receive_voice_input(body: VoiceInputRequest):
         private=ev_resp.private,
         recipient=ev_resp.recipient,
     )
+
+
+def _ndjson_line(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, ensure_ascii=False) + "\n"
+
+
+@app.post("/voice/input/stream", dependencies=[Depends(require_events_auth)])
+async def receive_voice_input_stream(body: VoiceInputRequest):
+    """Streaming NDJSON pipeline: STT -> meta -> overlapped LLM stream + clause TTS -> audio chunks -> done."""
+    t_req0 = time.perf_counter()
+
+    async def _stream():
+        wav_bytes = _decode_valid_wav(body.wav_b64)
+        if wav_bytes is None:
+            logger.warning("/voice/input/stream rejected: invalid_wav (player=%s)", body.player)
+            yield _ndjson_line({"type": "meta", "triggered": False, "reason": "invalid_wav"})
+            return
+
+        stt_res = await asyncio.to_thread(get_voice_stt().transcribe, wav_bytes)
+        if not stt_res.text:
+            stt_err = stt_res.error or "empty_transcript"
+            logger.warning("/voice/input/stream %s: STT empty/error (%s)", body.player, stt_err)
+            yield _ndjson_line(
+                {
+                    "type": "meta",
+                    "triggered": False,
+                    "reason": stt_err,
+                    "transcript": "",
+                    "stt_model": stt_res.model or None,
+                    "stt_latency_ms": stt_res.latency_ms,
+                }
+            )
+            return
+
+        player_key = (body.player or "").strip().lower()
+        try:
+            follow_up_sec = float(strip_quotes(os.getenv("VOICE_FOLLOWUP_SECONDS") or "") or "15.0")
+        except ValueError:
+            follow_up_sec = 15.0
+
+        last_ts = _last_voice_reply_ts.get(player_key, 0.0)
+        triggered, reason = should_trigger_voice_turn(
+            stt_res.text,
+            mic_mode=body.mic_mode,
+            last_reply_ts=last_ts,
+            follow_up_sec=follow_up_sec,
+        )
+        is_private_turn = bool(body.whispering)
+        private_recipient = body.player if is_private_turn else None
+
+        if not triggered:
+            _safe_print(
+                f"[observer] /voice/input/stream {body.player}: ignored ({reason}) transcript={stt_res.text[:80]!r}",
+                flush=True,
+            )
+            yield _ndjson_line(
+                {
+                    "type": "meta",
+                    "triggered": False,
+                    "reason": reason,
+                    "transcript": stt_res.text,
+                    "private": is_private_turn,
+                    "recipient": private_recipient,
+                    "stt_model": stt_res.model or None,
+                    "stt_latency_ms": stt_res.latency_ms,
+                }
+            )
+            return
+
+        _safe_print(
+            f"[observer] /voice/input/stream {body.player} (whisper={is_private_turn}): "
+            f"triggered ({reason}, {stt_res.model} {stt_res.latency_ms}ms) -> {stt_res.text[:100]!r}",
+            flush=True,
+        )
+        yield _ndjson_line(
+            {
+                "type": "meta",
+                "triggered": True,
+                "reason": reason,
+                "transcript": stt_res.text,
+                "private": is_private_turn,
+                "recipient": private_recipient,
+                "stt_model": stt_res.model or None,
+                "stt_latency_ms": stt_res.latency_ms,
+            }
+        )
+
+        if bog_arthur is None:
+            stub = f"[заглушка] Слышал: {stt_res.text[:60]}"
+            yield _ndjson_line({"type": "text", "comment": stub, "model_used": "stub", "llm_latency_ms": 0})
+            yield _ndjson_line(
+                {
+                    "type": "done",
+                    "ttfa_ms": 0,
+                    "llm_latency_ms": 0,
+                    "total_ms": int((time.perf_counter() - t_req0) * 1000),
+                    "voice_duration_s": 0.0,
+                }
+            )
+            return
+
+        payload: dict[str, Any] = {
+            "message": stt_res.text,
+            "voice_input": True,
+            "private": is_private_turn,
+        }
+        if is_private_turn:
+            payload["recipient"] = body.player
+
+        ev_obj = GameEvent(
+            event_id=f"voice-{uuid.uuid4().hex[:12]}",
+            timestamp=time.time(),
+            player=body.player,
+            type="chat",
+            payload=payload,
+            dimension=body.dimension,
+            pos=body.pos,
+        )
+        ev_req = EventsRequest(online_players=body.online_players or [body.player], events=[ev_obj])
+        events_dicts = [
+            {
+                "event_id": ev_obj.event_id,
+                "timestamp": ev_obj.timestamp,
+                "player": ev_obj.player,
+                "type": ev_obj.type,
+                "payload": dict(payload),
+                "dimension": ev_obj.dimension,
+                "pos": ev_obj.pos,
+            }
+        ]
+
+        pipe = get_pipeline()
+        resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
+        canon_sender = (resolve_fn(body.player).strip() or body.player) if is_private_turn else ""
+        turn_scope = private_scope(canon_sender) if is_private_turn else GLOBAL_SCOPE
+
+        turn_lock = get_turn_lock()
+        turn_acquired = False
+        try:
+            await asyncio.wait_for(turn_lock.acquire(), timeout=15.0)
+            turn_acquired = True
+        except asyncio.TimeoutError:
+            logger.warning("Timed out waiting 15s for Bog A turn_lock in /voice/input/stream")
+
+        out_q: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
+        clause_q: asyncio.Queue[str | None] = asyncio.Queue()
+        voice_svc = get_live_voice()
+        voice_active = voice_svc.is_active()
+        mood_snap = get_mood_engine().snapshot()
+        mood_code = str(mood_snap.get("current") or "ugar")
+        mood_label = str(mood_snap.get("label") or mood_snap.get("label_ru") or "Угар")
+
+        total_audio_bytes = 0
+        ttfa_ms = 0
+        llm_latency_ms = 0
+        seq = 0
+        llm_task: asyncio.Task[None] | None = None
+        tts_task: asyncio.Task[None] | None = None
+
+        try:
+            prep = await _prepare_turn_inputs(
+                ev_req,
+                events_dicts,
+                turn_scope=turn_scope,
+                is_private_turn=is_private_turn,
+                canon_sender=canon_sender,
+            )
+
+            loop = asyncio.get_running_loop()
+            delta_q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+            result_holder: dict[str, Any] = {}
+
+            def _run_llm_stream_with_holder() -> None:
+                try:
+                    for delta in bog_arthur.observe_stream(
+                        events_dicts,
+                        ev_req.online_players,
+                        prep["memory_block"] or None,
+                        guide_context=prep["guide_context"],
+                        dynamic_hints=prep["dynamic_hints"],
+                        temp_delta=get_mood_engine().temperature_delta(),
+                        result_holder=result_holder,
+                    ):
+                        loop.call_soon_threadsafe(delta_q.put_nowait, ("delta", delta))
+                except Exception as exc:
+                    loop.call_soon_threadsafe(delta_q.put_nowait, ("err", exc))
+                finally:
+                    loop.call_soon_threadsafe(delta_q.put_nowait, ("end", None))
+
+            async def _llm_driver() -> None:
+                nonlocal llm_latency_ms, turn_acquired
+                t_llm0 = time.perf_counter()
+                cbuf = ClauseBuffer(min_chars=140, max_chars=220)
+                stream_thread_fut = asyncio.to_thread(_run_llm_stream_with_holder)
+                thread_task = asyncio.create_task(stream_thread_fut)
+                full_parts: list[str] = []
+                stream_err: Exception | None = None
+                try:
+                    while True:
+                        kind, val = await delta_q.get()
+                        if kind == "delta":
+                            full_parts.append(val)
+                            if voice_active:
+                                for cl in cbuf.push(val):
+                                    await clause_q.put(cl)
+                        elif kind == "err":
+                            stream_err = val
+                        elif kind == "end":
+                            break
+                    await thread_task
+                    if voice_active:
+                        rem = cbuf.flush()
+                        if rem:
+                            await clause_q.put(rem)
+                finally:
+                    if voice_active:
+                        await clause_q.put(None)
+
+                obs = result_holder.get("result")
+                if stream_err is not None and not full_parts:
+                    logger.error(
+                        "BogA.observe_stream failed (%s): %s",
+                        type(stream_err).__name__,
+                        stream_err,
+                        exc_info=stream_err,
+                    )
+                    reply = None
+                else:
+                    raw_reply = obs.reply if obs is not None else "".join(full_parts)
+                    reply = _normalize_comment(raw_reply)
+                llm_latency_ms = obs.latency_ms if obs is not None else int((time.perf_counter() - t_llm0) * 1000)
+                model_used = obs.model_used if obs is not None else None
+                stage = obs.stage if obs is not None else "stream"
+
+                try:
+                    pipe.remember_events(ev_req.events, scope=turn_scope)
+                except Exception:
+                    logger.exception("remember_events failed in stream")
+
+                get_trajectory_logger().log_turn(
+                    events_text=(obs.events_text if obs else "") or prep["query_text"],
+                    reply=reply,
+                    model_used=model_used,
+                    stage=stage,
+                    latency_ms=llm_latency_ms,
+                    players=[body.player],
+                    lorebook_entities=(obs.lorebook_entities if obs else []),
+                    reticl_hits=(obs.reticl_hits if obs else 0),
+                    temperature=(obs.temperature if obs else 1.0),
+                    scope=turn_scope,
+                )
+                if reply:
+                    if not is_private_turn:
+                        get_anti_repeat().record(reply)
+                    try:
+                        pipe.remember_observer_reply(reply, scope=turn_scope)
+                    except Exception:
+                        logger.exception("remember_observer_reply failed in stream")
+                    if player_key:
+                        _last_voice_reply_ts[player_key] = time.time()
+
+                if turn_acquired and turn_lock.locked():
+                    turn_lock.release()
+                    turn_acquired = False
+
+                if prep["chat_entries"] and auto_extraction_enabled() and bog_arthur is not None:
+                    ext_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
+                    for pl, txt in prep["chat_entries"]:
+                        asyncio.create_task(_auto_extract_core(ext_router, pl, txt, scope=turn_scope))
+
+                if reply:
+                    _safe_print(f"[observer] stream text ok ({model_used}, {llm_latency_ms}ms): {reply[:120]}", flush=True)
+                    await out_q.put(
+                        (
+                            "ndjson",
+                            {
+                                "type": "text",
+                                "comment": reply,
+                                "model_used": model_used,
+                                "llm_latency_ms": llm_latency_ms,
+                            },
+                        )
+                    )
+
+            async def _tts_driver(preconnect_fut: asyncio.Task[Any] | None = None) -> None:
+                nonlocal ttfa_ms, total_audio_bytes, seq
+                if not voice_active:
+                    return
+                pending_pre = preconnect_fut
+                voice_lock = get_voice_lock()
+                voice_acquired = False
+                try:
+                    await asyncio.wait_for(voice_lock.acquire(), timeout=18.0)
+                    voice_acquired = True
+                except asyncio.TimeoutError:
+                    logger.warning("Timed out waiting for voice_lock in stream — continuing")
+                try:
+                    while True:
+                        clause = await clause_q.get()
+                        if clause is None:
+                            break
+                        if clause.strip().upper() == "SKIP":
+                            continue
+                        pre_session = None
+                        if pending_pre is not None:
+                            try:
+                                pre_session = await pending_pre
+                            except Exception:
+                                pre_session = None
+                            pending_pre = None
+                        async for pcm, vmodel, vname, sr in voice_svc.synthesize_stream(
+                            clause,
+                            mood_code=mood_code,
+                            mood_label=mood_label,
+                            preconnected=pre_session,
+                        ):
+                            if not pcm:
+                                continue
+                            if not ttfa_ms:
+                                ttfa_ms = int((time.perf_counter() - t_req0) * 1000)
+                            total_audio_bytes += len(pcm)
+                            await out_q.put(
+                                (
+                                    "ndjson",
+                                    {
+                                        "type": "audio",
+                                        "pcm_b64": base64.b64encode(pcm).decode("ascii"),
+                                        "sample_rate": sr,
+                                        "voice_name": vname,
+                                        "voice_model": vmodel,
+                                        "seq": seq,
+                                    },
+                                )
+                            )
+                            seq += 1
+                except Exception:
+                    logger.exception("TTS streaming failed in /voice/input/stream")
+                finally:
+                    if pending_pre is not None:
+                        if pending_pre.done() and not pending_pre.cancelled():
+                            try:
+                                leftover = pending_pre.result()
+                                if leftover is not None:
+                                    await leftover.close()
+                            except Exception:
+                                pass
+                        elif not pending_pre.done():
+                            pending_pre.cancel()
+                    if voice_acquired and voice_lock.locked():
+                        voice_lock.release()
+
+            preconnect_task: asyncio.Task[Any] | None = (
+                asyncio.create_task(voice_svc.preconnect(mood_code=mood_code, mood_label=mood_label))
+                if voice_active
+                else None
+            )
+
+            async def _coordinator() -> None:
+                try:
+                    await asyncio.gather(_llm_driver(), _tts_driver(preconnect_task))
+                finally:
+                    await out_q.put(None)
+
+            llm_task = asyncio.create_task(_coordinator())
+            while True:
+                item = await out_q.get()
+                if item is None:
+                    break
+                _, obj = item
+                yield _ndjson_line(obj)
+
+            await llm_task
+            total_ms = int((time.perf_counter() - t_req0) * 1000)
+            dur_s = round(total_audio_bytes / (SAMPLE_RATE * 2), 2)
+            _safe_print(
+                f"[observer] /voice/input/stream done ({dur_s}s audio, chunks={seq}, "
+                f"ttfa={ttfa_ms}ms, total={total_ms}ms)",
+                flush=True,
+            )
+            yield _ndjson_line(
+                {
+                    "type": "done",
+                    "ttfa_ms": ttfa_ms,
+                    "llm_latency_ms": llm_latency_ms,
+                    "total_ms": total_ms,
+                    "voice_duration_s": dur_s,
+                }
+            )
+        finally:
+            if tts_task is not None and not tts_task.done():
+                tts_task.cancel()
+            if llm_task is not None and not llm_task.done():
+                llm_task.cancel()
+            if "preconnect_task" in locals() and preconnect_task is not None:
+                if preconnect_task.done() and not preconnect_task.cancelled():
+                    try:
+                        leftover = preconnect_task.result()
+                        if leftover is not None:
+                            await leftover.close()
+                    except Exception:
+                        pass
+                elif not preconnect_task.done():
+                    preconnect_task.cancel()
+            if turn_acquired and turn_lock.locked():
+                turn_lock.release()
+
+    return StreamingResponse(_stream(), media_type="application/x-ndjson")
 
 
 async def _auto_extract_core(router: LLMRouter, player: str, text: str, *, scope: str = GLOBAL_SCOPE) -> None:

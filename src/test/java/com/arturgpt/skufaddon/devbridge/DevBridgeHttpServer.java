@@ -71,6 +71,14 @@ final class DevBridgeHttpServer {
             }));
             http.createContext("/voice_status", ex -> handleGet(ex, ClientDevBridge::getVoiceStatus));
             http.createContext("/voice_tone", ex -> handlePostWrite(ex, body -> ClientDevBridge.playVoiceTone()));
+            http.createContext("/voice_wav", ex -> handlePostWrite(ex, body -> {
+                String wavPath = body.has("wav_path") ? body.get("wav_path").getAsString() : "";
+                boolean whispering = body.has("whispering") && !body.get("whispering").isJsonNull() &&
+                        body.get("whispering").getAsBoolean();
+                String micMode = body.has("mic_mode") && !body.get("mic_mode").isJsonNull() ?
+                        body.get("mic_mode").getAsString() : "wake";
+                return ClientDevBridge.injectVoiceWav(wavPath, whispering, micMode);
+            }));
 
             http.setExecutor(Executors.newCachedThreadPool(r -> {
                 Thread t = new Thread(r, "skuf-client-devbridge");

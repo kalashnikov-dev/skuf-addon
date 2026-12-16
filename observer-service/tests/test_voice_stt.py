@@ -26,7 +26,7 @@ def test_voice_stt_transcribes_with_primary_and_falls_back() -> None:
     class FakeInteractions:
         def create(self, **kwargs):
             calls.append(kwargs)
-            if fail_first and kwargs.get("model") == "gemini-3.5-flash-lite":
+            if fail_first and kwargs.get("model") == "gemini-transcribe-1":
                 raise RuntimeError("transient 503")
             return SimpleNamespace(output_text="Артур, где скуфит копать?")
 
@@ -40,22 +40,24 @@ def test_voice_stt_transcribes_with_primary_and_falls_back() -> None:
     )
     wav = _make_wav_bytes()
 
-    # Primary (gemini-3.5-flash-lite with Russian Cyrillic prompt) raises -> falls back to gemini-transcribe-1
+    # Primary (gemini-transcribe-1) raises -> falls back to gemini-3.5-flash-lite with Cyrillic prompt + minimal thinking
     r1 = svc.transcribe(wav)
     assert r1.text == "Артур, где скуфит копать?"
-    assert r1.model == "gemini-transcribe-1"
-    assert calls[0]["model"] == "gemini-3.5-flash-lite"
-    assert "РУССКОМ ЯЗЫКЕ" in calls[0]["input"][0]["text"]
-    assert "скуфит" in calls[0]["input"][0]["text"]
-    cfg1 = calls[1]["generation_config"]["transcription_config"]
-    assert cfg1["language_codes"] == ["ru-RU"]
-    assert "Бог А" in cfg1["custom_vocabulary"]
-    assert "скуфит" in cfg1["custom_vocabulary"]
+    assert r1.model == "gemini-3.5-flash-lite"
+    assert calls[0]["model"] == "gemini-transcribe-1"
+    cfg0 = calls[0]["generation_config"]["transcription_config"]
+    assert cfg0["language_codes"] == ["ru-RU"]
+    assert "Бог А" in cfg0["custom_vocabulary"]
+    assert "скуфит" in cfg0["custom_vocabulary"]
+    assert calls[1]["model"] == "gemini-3.5-flash-lite"
+    assert "РУССКОМ ЯЗЫКЕ" in calls[1]["input"][0]["text"]
+    assert "скуфит" in calls[1]["input"][0]["text"]
+    assert calls[1]["generation_config"] == {"thinking_level": "minimal"}
 
-    # Next call hits gemini-transcribe-1 directly while primary is cooled down
+    # Next call hits gemini-3.5-flash-lite directly while primary is cooled down
     fail_first = False
     r2 = svc.transcribe(wav)
-    assert r2.model == "gemini-transcribe-1"
+    assert r2.model == "gemini-3.5-flash-lite"
     assert r2.text == "Артур, где скуфит копать?"
 
 
@@ -205,3 +207,171 @@ def test_post_voice_input_routes_normal_and_whisper_to_private_scope(monkeypatch
 
     get_pipeline.cache_clear()
     get_rag_settings.cache_clear()
+
+
+def test_post_voice_input_stream_emits_ndjson_sequence_and_isolates_whisper(monkeypatch, tmp_path: Path) -> None:
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app import main as main_mod
+    from app.rag.pipeline import get_pipeline
+    from app.rag.settings import get_rag_settings
+    from app.voice_live import LiveVoiceService
+    from app.voice_stt import DEFAULT_CUSTOM_VOCABULARY, SttResult
+
+    assert "алло" in DEFAULT_CUSTOM_VOCABULARY
+    assert "алё" in DEFAULT_CUSTOM_VOCABULARY
+
+    monkeypatch.setenv("MEMORY_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_ROUTES", "kilo:nvidia/nemotron-3.5-super-vl:free")
+    monkeypatch.setenv("DREAM_ENABLED", "false")
+    monkeypatch.setenv("AUTO_FACT_EXTRACTION", "false")
+    monkeypatch.setenv("VOICE_ENABLED", "false")
+    monkeypatch.delenv("EVENTS_API_KEY", raising=False)
+
+    get_rag_settings.cache_clear()
+    get_pipeline.cache_clear()
+
+    from types import SimpleNamespace as _NS
+
+    c1 = b"\x11\x22" * 500
+    c2 = b"\x33\x44" * 500
+
+    class FakeWsSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return None
+
+        async def send_realtime_input(self, *, text: str):
+            return None
+
+        async def receive(self):
+            yield _NS(
+                server_content=_NS(
+                    model_turn=_NS(parts=[_NS(inline_data=_NS(data=c1))]),
+                    turn_complete=False,
+                )
+            )
+            yield _NS(
+                server_content=_NS(
+                    model_turn=_NS(parts=[_NS(inline_data=_NS(data=c2))]),
+                    turn_complete=True,
+                )
+            )
+
+    class FakeWsClient:
+        def __init__(self) -> None:
+            self.aio = _NS(live=_NS(connect=lambda **kw: FakeWsSession()))
+
+    with TestClient(main_mod.app) as client:
+        assert main_mod.bog_arthur is not None
+        monkeypatch.setattr(
+            main_mod.get_voice_stt(),
+            "transcribe",
+            lambda wav: SttResult(text="алло артур где скуфит?", model="gemini-transcribe-1", latency_ms=15),
+        )
+        monkeypatch.setattr(
+            main_mod.bog_arthur.router,
+            "stream_route",
+            lambda route, messages, **kwargs: iter(
+                ["тильду жми\n", "в грязном дворе копай\n", "не тупи додик"]
+            ),
+        )
+        main_mod.live_voice = LiveVoiceService(
+            api_key="test-key",
+            enabled=True,
+            models=("gemini-4-live",),
+            client_factory=lambda _k: FakeWsClient(),
+        )
+
+        wav_b64 = base64.b64encode(_make_wav_bytes()).decode("ascii")
+        resp = client.post(
+            "/voice/input/stream",
+            json={"player": "Dev", "wav_b64": wav_b64, "whispering": True, "mic_mode": "wake"},
+        )
+        assert resp.status_code == 200
+        events = [json.loads(line) for line in resp.text.splitlines() if line.strip()]
+        types_seq = [e["type"] for e in events]
+        assert types_seq[0] == "meta"
+        assert events[0]["triggered"] is True
+        assert events[0]["private"] is True
+        assert events[0]["transcript"] == "алло артур где скуфит?"
+        assert "text" in types_seq
+        assert "audio" in types_seq
+        assert types_seq[-1] == "done"
+        audio_events = [e for e in events if e["type"] == "audio"]
+        assert len(audio_events) >= 2
+        assert base64.b64decode(audio_events[0]["pcm_b64"]) == c1
+
+    get_pipeline.cache_clear()
+    get_rag_settings.cache_clear()
+
+
+def test_voice_stt_gigaam_and_groq_routing_with_fallback() -> None:
+    from app.voice_stt import VoiceSttService
+
+    state = {"fail_gigaam": False, "groq_status": 200}
+    http_calls: list[dict] = []
+
+    class FakeHttpResp:
+        def __init__(self, status: int, body: dict) -> None:
+            self.status_code = status
+            self._body = body
+            self.text = str(body)
+
+        def json(self) -> dict:
+            return self._body
+
+    class FakeHttpClient:
+        def post(self, url: str, **kwargs):
+            http_calls.append({"url": url, **kwargs})
+            if "groq.com" in url:
+                if state["groq_status"] != 200:
+                    return FakeHttpResp(state["groq_status"], {"error": "rate_limit"})
+                return FakeHttpResp(200, {"text": " Алло, Артур!"})
+            return FakeHttpResp(200, {"output_text": "Артур, где скуфит?"})
+
+    def fake_gigaam(wav_bytes: bytes, rev: str) -> str:
+        assert rev == "ctc"
+        if state["fail_gigaam"]:
+            raise RuntimeError("gigaam oops")
+        return "алло артур"
+
+    svc = VoiceSttService(
+        api_key="gem-key",
+        groq_api_key="groq-key",
+        gigaam_device="cpu",
+        models=("gigaam:ctc", "groq:whisper-large-v3-turbo", "gemini:gemini-transcribe-1"),
+        http_client_factory=lambda: FakeHttpClient(),
+        gigaam_transcriber=fake_gigaam,
+    )
+    assert svc.configured() is True
+    assert svc.snapshot()["groq_configured"] is True
+    assert svc.snapshot()["gigaam_device"] == "cpu"
+
+    wav = _make_wav_bytes()
+
+    # 1. GigaAM local runs first
+    r1 = svc.transcribe(wav)
+    assert r1.model == "gigaam:ctc"
+    assert r1.text == "алло артур"
+    assert http_calls == []
+
+    # 2. GigaAM fails -> Groq Whisper Turbo runs via HTTP multipart
+    state["fail_gigaam"] = True
+    r2 = svc.transcribe(wav)
+    assert r2.model == "groq:whisper-large-v3-turbo"
+    assert r2.text == "Алло, Артур!"
+    assert "groq.com" in http_calls[0]["url"]
+    assert http_calls[0]["data"]["language"] == "ru"
+    assert "скуфит" in http_calls[0]["data"]["prompt"]
+    assert "file" in http_calls[0]["files"]
+
+    # 3. Groq hits 429 -> falls back to Gemini transcribe-1
+    state["groq_status"] = 429
+    r3 = svc.transcribe(wav)
+    assert r3.model == "gemini:gemini-transcribe-1"
+    assert r3.text == "Артур, где скуфит?"
