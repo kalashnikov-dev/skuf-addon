@@ -84,7 +84,8 @@ public final class ObserverV25GameTest {
         });
         mock.createContext("/boga/dream", ex -> {
             ex.getRequestBody().readAllBytes();
-            byte[] resp = "{\"ok\":true,\"promoted\":1,\"archived\":0}".getBytes(StandardCharsets.UTF_8);
+            byte[] resp = "{\"ok\":true,\"dream_id\":\"dream_test_1\",\"promoted\":[\"база у болота\"],\"invalidated\":[{\"text\":\"старая база\",\"reason\":\"superseded\"}]}"
+                    .getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("Content-Type", "application/json");
             ex.sendResponseHeaders(200, resp.length);
             ex.getResponseBody().write(resp);

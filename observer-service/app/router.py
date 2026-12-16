@@ -2,7 +2,8 @@
 
 Zero hardcoded model chains in application logic:
 - Set LLM_ROUTES="kilo:nvidia/nemotron-3.5-super-vl:free,openrouter:nvidia/nemotron-3.5-super-vl:free,gemini:gemini-3.1-flash-lite"
-- Set DREAM_ROUTES="kilo:upstage/solar-mini-4-5-free,gemini:gemini-3.8-flash"
+- Set EXTRACT_ROUTES="kilo:nvidia/nemotron-3.5-super-vl:free,gemini:gemini-3.1-flash-lite"
+- Set DREAM_ROUTES="gemini:gemini-4-hydrogen,gemini:gemini-3.8-flash,kilo:nvidia/nemotron-3.5-super-vl:free"
 - Add any future OpenAI-compatible provider without code changes via LLM_PROVIDERS_JSON, e.g.:
   {"groq": {"base_url": "https://api.groq.com/openai/v1", "api_key_env": "GROQ_API_KEY"}}
 """
@@ -29,9 +30,10 @@ class ProviderConfig:
     api_key_env: str
     requires_api_key: bool = True
     anonymous_key: str = "sk-noauth"
+    supports_reasoning_effort: bool = False
     supports_reasoning_body: bool = False
     default_reasoning_effort: str = ""
-    default_max_tokens: int = 800
+    default_max_tokens: int | None = 800
     timeout_sec: float = 35.0
     extra_headers: dict[str, str] = field(default_factory=dict)
 
@@ -81,9 +83,11 @@ DEFAULT_PROVIDERS: dict[str, ProviderConfig] = {
         name="gemini",
         base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
         api_key_env="GEMINI_API_KEY",
+        supports_reasoning_effort=True,
         supports_reasoning_body=False,
-        default_max_tokens=500,
-        timeout_sec=30.0,
+        default_reasoning_effort="low",
+        default_max_tokens=2048,
+        timeout_sec=45.0,
     ),
     "groq": ProviderConfig(
         name="groq",
@@ -310,6 +314,20 @@ class LLMRouter:
             timeout_sec=float(_strip(os.getenv("OPENROUTER_HTTP_TIMEOUT")) or "40"),
         )
 
+        # Gemini OpenAI-compat reasoning effort & timeout override
+        gem_effort = _strip(os.getenv("GEMINI_REASONING_EFFORT")) or "low"
+        gem_mt_raw = _strip(os.getenv("GEMINI_MAX_TOKENS")) or "2048"
+        providers["gemini"] = ProviderConfig(
+            name="gemini",
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            api_key_env="GEMINI_API_KEY",
+            supports_reasoning_effort=True,
+            supports_reasoning_body=False,
+            default_reasoning_effort=gem_effort,
+            default_max_tokens=int(gem_mt_raw) if int(gem_mt_raw) > 0 else None,
+            timeout_sec=float(_strip(os.getenv("GEMINI_HTTP_TIMEOUT")) or "45"),
+        )
+
         # Dynamic custom providers via JSON: {"myprov": {"base_url": "...", "api_key_env": "..."}}
         custom_raw = _strip(os.getenv("LLM_PROVIDERS_JSON"))
         if custom_raw:
@@ -324,6 +342,7 @@ class LLMRouter:
                                 api_key_env=str(pcfg.get("api_key_env") or f"{pname.upper()}_API_KEY"),
                                 requires_api_key=bool(pcfg.get("requires_api_key", True)),
                                 anonymous_key=str(pcfg.get("anonymous_key") or "sk-noauth"),
+                                supports_reasoning_effort=bool(pcfg.get("supports_reasoning_effort", False)),
                                 supports_reasoning_body=bool(pcfg.get("supports_reasoning_body", False)),
                                 default_reasoning_effort=str(pcfg.get("default_reasoning_effort") or ""),
                                 default_max_tokens=int(pcfg.get("default_max_tokens") or 800),
@@ -405,21 +424,33 @@ class LLMRouter:
             "model": route.model_id,
             "messages": messages,
         }
-        eff_max = max_tokens or cfg.default_max_tokens
+        effort = reasoning_effort or cfg.default_reasoning_effort
         mid_low = route.model_id.lower()
 
         if "gpt-5" in mid_low:
-            kwargs["max_completion_tokens"] = max(eff_max, 800)
-            effort = reasoning_effort or _strip(os.getenv("AZURE_REASONING_EFFORT")) or "minimal"
-            if effort and route.key not in self._reasoning_unsupported:
-                kwargs["reasoning_effort"] = effort
+            if not (max_tokens is not None and max_tokens <= 0) and not (max_tokens is None and effort in {"high", "xhigh"}):
+                eff_max = max_tokens or cfg.default_max_tokens or 800
+                kwargs["max_completion_tokens"] = max(eff_max, 800)
+            gpt_effort = reasoning_effort or _strip(os.getenv("AZURE_REASONING_EFFORT")) or "minimal"
+            if gpt_effort and route.key not in self._reasoning_unsupported:
+                kwargs["reasoning_effort"] = gpt_effort
         else:
             kwargs["temperature"] = temperature
-            kwargs["max_tokens"] = max(eff_max, cfg.default_max_tokens) if cfg.supports_reasoning_body else eff_max
-            if cfg.supports_reasoning_body:
-                effort = reasoning_effort or cfg.default_reasoning_effort
-                if effort and route.key not in self._reasoning_unsupported:
-                    kwargs["extra_body"] = {"reasoning": {"effort": effort}}
+            if max_tokens is not None and max_tokens <= 0:
+                pass
+            elif max_tokens is None and effort in {"high", "xhigh"}:
+                pass
+            else:
+                eff_max = max_tokens or cfg.default_max_tokens
+                if eff_max:
+                    if (cfg.supports_reasoning_body or cfg.supports_reasoning_effort) and cfg.default_max_tokens:
+                        eff_max = max(eff_max, cfg.default_max_tokens)
+                    kwargs["max_tokens"] = eff_max
+
+            if cfg.supports_reasoning_effort and effort and route.key not in self._reasoning_unsupported:
+                kwargs["reasoning_effort"] = effort
+            elif cfg.supports_reasoning_body and effort and route.key not in self._reasoning_unsupported:
+                kwargs["extra_body"] = {"reasoning": {"effort": effort}}
 
         if response_format is not None:
             kwargs["response_format"] = response_format
@@ -454,10 +485,11 @@ class LLMRouter:
         if not content and finish_reason in {"length", "stop", ""}:
             if finish_reason == "length":
                 retry_key = "max_completion_tokens" if "max_completion_tokens" in kwargs else "max_tokens"
-                cur_budget = int(kwargs.get(retry_key) or eff_max)
-                bumped = min(max(cur_budget * 2, 3200), 4096)
-                if bumped > cur_budget:
-                    kwargs[retry_key] = bumped
+                if retry_key in kwargs:
+                    cur_budget = int(kwargs[retry_key] or 800)
+                    bumped = min(max(cur_budget * 2, 3200), 4096)
+                    if bumped > cur_budget:
+                        kwargs[retry_key] = bumped
             logger.info(
                 "Route %s returned empty content (finish_reason=%s) -> retrying once",
                 route.key,

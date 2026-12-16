@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import secrets
 import time
@@ -21,10 +22,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from app.rag.facts import FactStore
+from app.rag.facts import FactStore, _normalize
 from app.security import strip_think_and_html
 
 logger = logging.getLogger("observer.rag.dream")
+
+_DREAM_T2_MERGE_SYSTEM = (
+    "Ты — ночной консолидатор памяти (Dreaming) для ИИ-наблюдателя.\n"
+    "Тебе передан список активных T2-фактов (кандидатов из чата).\n"
+    "Найди и сгруппируй ТОЛЬКО семантически эквивалентные или взаимоподтверждающие перефразы "
+    "ОДНОГО И ТОГО ЖЕ факта (например, про одну роль человека или одно место/событие).\n"
+    "СТРОГО ЗАПРЕЩЕНО объединять:\n"
+    "- факты с разными/конфликтующими числами или координатами;\n"
+    "- разные, не связанные между собой факты об одном и том же человеке.\n"
+    "Верни СТРОГО JSON:\n"
+    '{"clusters": [{"source_texts": ["точный текст 1", "точный текст 2"], '
+    '"canonical": "короткая чистая формулировка", "subject": "имя или null", "tag": "Факт|Мем"}]}\n'
+    'Если объединять нечего — верни {"clusters": []}.'
+)
 
 _DREAM_CONTRADICTION_SYSTEM = (
     "Ты — ночной консолидатор памяти (Dreaming) для ИИ-наблюдателя.\n"
@@ -42,6 +57,7 @@ class DreamReport:
     dream_id: str
     dry_run: bool
     promoted: list[str] = field(default_factory=list)
+    merged: list[dict[str, Any]] = field(default_factory=list)
     invalidated: list[dict[str, str]] = field(default_factory=list)
     t1_after: int = 0
     t2_after: int = 0
@@ -63,6 +79,75 @@ class DreamEngine:
         self.history_dir = Path(history_dir)
         self.router = router
 
+    def _consolidate_t2_llm(self) -> list[dict[str, Any]]:
+        if self.router is None or not getattr(self.router, "ready", False):
+            return []
+        t2 = self.facts.by_tier("T2")
+        if len(t2) < 2:
+            return []
+        active_by_norm = {_normalize(f.text): f.text for f in t2}
+        payload = [
+            {
+                "text": f.text,
+                "tag": f.tag,
+                "subject": f.subject,
+                "player": f.source_player,
+                "confirmations": f.confirmations,
+                "ts": int(f.ts),
+            }
+            for f in t2[-50:]
+        ]
+        try:
+            effort = (os.getenv("DREAM_REASONING_EFFORT") or "high").strip().lower()
+            res = self.router.complete(
+                [
+                    {"role": "system", "content": _DREAM_T2_MERGE_SYSTEM},
+                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                ],
+                temperature=0.0,
+                max_tokens=None,
+                reasoning_effort=effort,
+                response_format={"type": "json_object"},
+            )
+            cleaned = strip_think_and_html(res.content)
+            m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+            if not m:
+                return []
+            parsed = json.loads(m.group(0))
+            raw_clusters = parsed.get("clusters") or []
+            out: list[dict[str, Any]] = []
+            used_norms: set[str] = set()
+            for cl in raw_clusters:
+                if not isinstance(cl, dict):
+                    continue
+                canonical = str(cl.get("canonical") or "").strip()
+                raw_sources = cl.get("source_texts")
+                if not canonical or not isinstance(raw_sources, list):
+                    continue
+                valid_sources: list[str] = []
+                cluster_norms: set[str] = set()
+                for s in raw_sources:
+                    sn = _normalize(str(s or ""))
+                    if sn in active_by_norm and sn not in used_norms and sn not in cluster_norms:
+                        valid_sources.append(active_by_norm[sn])
+                        cluster_norms.add(sn)
+                if len(valid_sources) < 2:
+                    continue
+                used_norms.update(cluster_norms)
+                subj = cl.get("subject")
+                out.append(
+                    {
+                        "source_texts": valid_sources,
+                        "canonical": canonical,
+                        "subject": str(subj).strip() if subj else None,
+                        "tag": str(cl.get("tag") or "Факт").strip() or "Факт",
+                    }
+                )
+            return out
+        except Exception:
+            logger.exception("Dream LLM T2 consolidation check failed — continuing")
+            return []
+
     def _find_contradictions_llm(self) -> list[dict[str, str]]:
         if self.router is None or not getattr(self.router, "ready", False):
             return []
@@ -74,14 +159,15 @@ class DreamEngine:
             for f in t1[-60:]
         ]
         try:
+            effort = (os.getenv("DREAM_REASONING_EFFORT") or "high").strip().lower()
             res = self.router.complete(
                 [
                     {"role": "system", "content": _DREAM_CONTRADICTION_SYSTEM},
                     {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                 ],
                 temperature=0.0,
-                max_tokens=800,
-                reasoning_effort="low",
+                max_tokens=None,
+                reasoning_effort=effort,
                 response_format={"type": "json_object"},
             )
             cleaned = strip_think_and_html(res.content)
@@ -116,21 +202,24 @@ class DreamEngine:
         dream_id = f"dream_{stamp}_{secrets.token_hex(3)}"
 
         pre_snapshot = self.facts.snapshot()
-        candidates = [
-            f.text
-            for f in self.facts.by_tier("T2")
-            if f.confirmations >= max(1, min_confirmations)
-        ]
-        contradictions = self._find_contradictions_llm() if (use_llm and self.router is not None) else []
+        t2_clusters = self._consolidate_t2_llm() if (use_llm and self.router is not None) else []
 
         promoted: list[str] = []
+        merged: list[dict[str, Any]] = []
         invalidated: list[dict[str, str]] = []
 
         if dry_run:
+            candidates = [
+                f.text
+                for f in self.facts.by_tier("T2")
+                if f.confirmations >= max(1, min_confirmations)
+            ]
+            contradictions = self._find_contradictions_llm() if (use_llm and self.router is not None) else []
             return DreamReport(
                 dream_id=dream_id,
                 dry_run=True,
                 promoted=candidates,
+                merged=t2_clusters,
                 invalidated=contradictions,
                 t1_after=self.facts.count(tier="T1"),
                 t2_after=self.facts.count(tier="T2"),
@@ -138,10 +227,29 @@ class DreamEngine:
                 ts=now,
             )
 
+        for cl in t2_clusters:
+            merged_ok, promoted_ok = self.facts.merge_t2_cluster(
+                cl["source_texts"],
+                cl["canonical"],
+                tag=cl["tag"],
+                subject=cl["subject"],
+                promote_if_at_least=min_confirmations,
+            )
+            if merged_ok:
+                merged.append(cl)
+                if promoted_ok:
+                    promoted.append(cl["canonical"])
+
+        candidates = [
+            f.text
+            for f in self.facts.by_tier("T2")
+            if f.confirmations >= max(1, min_confirmations)
+        ]
         for text in candidates:
             if self.facts.promote(text):
                 promoted.append(text)
 
+        contradictions = self._find_contradictions_llm() if (use_llm and self.router is not None) else []
         for item in contradictions:
             if self.facts.invalidate(item["text"], reason=item["reason"]):
                 invalidated.append(item)
@@ -150,6 +258,7 @@ class DreamEngine:
             dream_id=dream_id,
             dry_run=False,
             promoted=promoted,
+            merged=merged,
             invalidated=invalidated,
             t1_after=self.facts.count(tier="T1"),
             t2_after=self.facts.count(tier="T2"),
@@ -158,7 +267,7 @@ class DreamEngine:
         )
 
         # Persist rollback diff whenever something changed (or always for audit trail)
-        if promoted or invalidated:
+        if promoted or invalidated or merged:
             self.history_dir.mkdir(parents=True, exist_ok=True)
             diff_file = self.history_dir / f"{dream_id}.json"
             diff_file.write_text(

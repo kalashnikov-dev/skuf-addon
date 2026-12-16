@@ -53,6 +53,7 @@ install_log_buffer("observer", maxlen=500)
 
 bog_arthur: BogA | None = None
 dream_router: LLMRouter | None = None
+extract_router: LLMRouter | None = None
 trajectory_logger: TrajectoryLogger | None = None
 _dream_daemon: IdleDreamDaemon | None = None
 anti_repeat: AntiRepeatTracker | None = None
@@ -236,10 +237,12 @@ def get_dossier_store() -> PlayerDossierStore:
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
     """Startup: инициализируем роутер, корпус, Бог А, память T1/T2 и IdleDreamDaemon."""
-    global bog_arthur, dream_router, trajectory_logger, _dream_daemon
+    global bog_arthur, dream_router, extract_router, trajectory_logger, _dream_daemon
     global anti_repeat, mood_engine, proactive_arbiter, dossier_store
 
     main_router = LLMRouter.from_env(routes_env="LLM_ROUTES", fallback_default=True)
+    e_router = LLMRouter.from_env(routes_env="EXTRACT_ROUTES", fallback_default=False)
+    extract_router = e_router if e_router.ready else main_router
     d_router = LLMRouter.from_env(routes_env="DREAM_ROUTES", fallback_default=False)
     dream_router = d_router if d_router.ready else main_router
 
@@ -699,7 +702,7 @@ async def receive_events(body: EventsRequest):
             logger.exception("remember_events failed")
 
     if chat_entries and auto_extraction_enabled() and bog_arthur is not None:
-        ext_router = dream_router if (dream_router and dream_router.ready) else bog_arthur.router
+        ext_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
         for pl, text in chat_entries:
             asyncio.create_task(_auto_extract_core(ext_router, pl, text))
 

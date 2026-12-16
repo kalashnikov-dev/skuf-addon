@@ -186,6 +186,16 @@ def test_router_parse_custom_provider_and_circuit_breaker(monkeypatch: pytest.Mo
     assert r_kilo.providers["kilo"].requires_api_key is False
     assert r_kilo.providers["kilo"].anonymous_key == "anonymous"
 
+    # EXTRACT_ROUTES and DREAM_ROUTES resolve independently without fallback crossover
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem")
+    monkeypatch.setenv("EXTRACT_ROUTES", "kilo:nvidia/nemotron-3.5-super-vl:free")
+    monkeypatch.setenv("DREAM_ROUTES", "gemini:gemini-4-hydrogen,gemini:gemini-3.8-flash")
+    r_ext = LLMRouter.from_env(routes_env="EXTRACT_ROUTES", fallback_default=False)
+    r_drm = LLMRouter.from_env(routes_env="DREAM_ROUTES", fallback_default=False)
+    assert r_ext.primary_route == RouteSpec("kilo", "nvidia/nemotron-3.5-super-vl:free")
+    assert r_drm.primary_route == RouteSpec("gemini", "gemini-4-hydrogen")
+    assert [r.key for r in r_drm.routes] == ["gemini:gemini-4-hydrogen", "gemini:gemini-3.8-flash"]
+
     # Circuit breaker + silent empty HTTP 200 failover
     calls: list[str] = []
 
@@ -250,6 +260,31 @@ def test_router_parse_custom_provider_and_circuit_breaker(monkeypatch: pytest.Mo
     res_retry = r_retry.complete([{"role": "user", "content": "hi"}])
     assert res_retry.content == "ваще пох\nарсен сдох"
     assert len(seen_budgets) == 2 and seen_budgets[1] > seen_budgets[0]
+
+    # Gemini supports native top-level reasoning_effort; high effort omits max_tokens when uncapped
+    seen_gem_kwargs: list[dict[str, Any]] = []
+
+    class GemCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            seen_gem_kwargs.append(kwargs)
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'), finish_reason="stop")],
+                model=kwargs["model"],
+            )
+
+    r_gem = LLMRouter(
+        [RouteSpec("gemini", "gemini-4-hydrogen")],
+        client_factory=lambda cfg, key: SimpleNamespace(
+            chat=SimpleNamespace(completions=GemCompletions())
+        ),
+    )
+    r_gem.complete([{"role": "user", "content": "hi"}])
+    assert seen_gem_kwargs[0]["reasoning_effort"] == "low"
+    assert seen_gem_kwargs[0]["max_tokens"] == 2048
+
+    r_gem.complete([{"role": "user", "content": "hi"}], reasoning_effort="high", max_tokens=None)
+    assert seen_gem_kwargs[1]["reasoning_effort"] == "high"
+    assert "max_tokens" not in seen_gem_kwargs[1]
 
 
 def test_boga_reactive_403_degradation_and_adaptive_temp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -366,6 +401,68 @@ def test_core_extraction_and_dream_consolidation_with_rollback(tmp_path: Path) -
     assert rb["ok"] is True
     assert store.count(tier="T2") == 1
     assert "старом городе" in store.as_prompt_block()
+
+
+def test_t2_two_layer_dedup_numeric_guard_and_llm_cluster_merge(tmp_path: Path) -> None:
+    store = FactStore(tmp_path / "facts_dedup.json")
+
+    # Layer 1: near-duplicate paraphrases with matching coords -> 1 T2 fact with confirmations=2
+    assert store.remember("Костян построил основную базу в снежной тайге на координатах 120 -340", origin="auto", tier="T2") is True
+    assert store.remember("База в снежной тайге на координатах 120, -340; сундуки уже размещены.", origin="auto", tier="T2") is False
+    assert store.count(tier="T2") == 1
+    assert store.by_tier("T2")[0].confirmations == 2
+
+    # Layer 1 numeric guard: different coords MUST NOT merge even if stems match
+    assert store.remember("База в снежной тайге на координатах 500 200", origin="auto", tier="T2") is True
+    assert store.count(tier="T2") == 2
+
+    # Layer 2: pure synonyms with zero lexical overlap merged by Dream LLM and promoted to T1
+    store2 = FactStore(tmp_path / "facts_cluster.json")
+    f_syn1 = "Арсен отвечает за нефтянку на заводе"
+    f_syn2 = "Арсен рулит перегонкой и трубами"
+    f_other = "Димас обещал зайти в пятницу"
+    assert store2.remember(f_syn1, origin="auto", tier="T2", player="Арсен", subject="Арсен") is True
+    assert store2.remember(f_syn2, origin="auto", tier="T2", player="Костян", subject="Арсен") is True
+    assert store2.remember(f_other, origin="auto", tier="T2", player="Димас", subject="Димас") is True
+    assert store2.count(tier="T2") == 3
+
+    class MockClusterRouter:
+        ready = True
+
+        def complete(self, messages: list[dict[str, str]], **kwargs: Any) -> Any:
+            sys_msg = messages[0]["content"]
+            if "T2-фактов" in sys_msg:
+                return SimpleNamespace(
+                    content=json.dumps(
+                        {
+                            "clusters": [
+                                {
+                                    "source_texts": [f_syn1, f_syn2],
+                                    "canonical": "Арсен отвечает за нефтянку, перегонку и трубы на заводе",
+                                    "subject": "Арсен",
+                                    "tag": "Факт",
+                                }
+                            ]
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+            return SimpleNamespace(content='{"invalidate": []}')
+
+    engine = DreamEngine(store2, tmp_path / "dream_hist2", router=MockClusterRouter())
+    rep = engine.run(dry_run=False, min_confirmations=2, use_llm=True)
+    assert len(rep.merged) == 1
+    assert rep.promoted == ["Арсен отвечает за нефтянку, перегонку и трубы на заводе"]
+    assert store2.count(tier="T1") == 1
+    assert store2.count(tier="T2") == 1
+    assert store2.by_tier("T2")[0].text == f_other
+
+    # Rollback restores the original 3 unmerged T2 fragments
+    rb = engine.rollback(rep.dream_id)
+    assert rb["ok"] is True
+    assert store2.count(tier="T1") == 0
+    assert store2.count(tier="T2") == 3
+    assert {f.text for f in store2.by_tier("T2")} == {f_syn1, f_syn2, f_other}
 
 
 # --- 6. TrajectoryLogger + Ratings + /events Auth ---------------------------

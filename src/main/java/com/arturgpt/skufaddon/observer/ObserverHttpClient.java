@@ -583,10 +583,29 @@ public final class ObserverHttpClient {
                 onResult.accept("[Бог А] Dream ошибка: " + err);
                 return;
             }
-            int promoted = resp.has("promoted") ? resp.get("promoted").getAsInt() : 0;
-            int archived = resp.has("archived") ? resp.get("archived").getAsInt() : 0;
-            onResult.accept("[Бог А] Dream завершён: перенесено в T1=" + promoted + ", архивировано=" + archived);
+            int promoted = countJsonArrayOrInt(resp, "promoted");
+            int invalidated = resp.has("invalidated") ?
+                    countJsonArrayOrInt(resp, "invalidated") :
+                    countJsonArrayOrInt(resp, "archived");
+            String dreamId = resp.has("dream_id") && !resp.get("dream_id").isJsonNull() ?
+                    resp.get("dream_id").getAsString() : "";
+            String suffix = dreamId.isEmpty() ? "" : " [" + dreamId + "]";
+            onResult.accept("[Бог А] Dream завершён" + suffix + ": в T1=" + promoted + ", устарело=" + invalidated);
         });
+    }
+
+    private static int countJsonArrayOrInt(JsonObject obj, String key) {
+        if (!obj.has(key) || obj.get(key).isJsonNull()) {
+            return 0;
+        }
+        var el = obj.get(key);
+        if (el.isJsonArray()) {
+            return el.getAsJsonArray().size();
+        }
+        if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber()) {
+            return el.getAsInt();
+        }
+        return 0;
     }
 
     /**

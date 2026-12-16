@@ -129,7 +129,7 @@ def extract_core_candidates(
             res = router_or_client.complete(
                 messages,
                 temperature=0.0,
-                max_tokens=400,
+                max_tokens=None,
                 reasoning_effort="low",
                 response_format={"type": "json_object"},
             )
