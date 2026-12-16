@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
 import os
 import re
@@ -563,6 +565,40 @@ async def send_chat_http(body: SendChatRequest):
     return await send_to_game_chat(body.text)
 
 
+_MAX_VISION_BYTES = 250_000
+
+
+def _extract_valid_image(events: list[GameEvent]) -> tuple[str | None, str]:
+    """Validate optional image_b64 payload (JPEG/PNG <= 250 KB) without trusting raw client input."""
+    for ev in events:
+        payload = ev.payload or {}
+        if not isinstance(payload, dict):
+            continue
+        raw_b64 = payload.get("image_b64")
+        if not isinstance(raw_b64, str) or not raw_b64.strip():
+            continue
+        cleaned_b64 = raw_b64.strip()
+        if len(cleaned_b64) > 360_000:
+            logger.warning("Rejected oversized image_b64 (%s chars) from %s", len(cleaned_b64), ev.player)
+            continue
+        try:
+            decoded = base64.b64decode(cleaned_b64, validate=True)
+        except (binascii.Error, ValueError):
+            logger.warning("Rejected invalid base64 image from %s", ev.player)
+            continue
+        if not decoded or len(decoded) > _MAX_VISION_BYTES:
+            logger.warning("Rejected decoded image size %s bytes from %s", len(decoded), ev.player)
+            continue
+        is_jpeg = decoded.startswith(b"\xff\xd8\xff")
+        is_png = decoded.startswith(b"\x89PNG\r\n\x1a\n")
+        if not (is_jpeg or is_png):
+            logger.warning("Rejected non-JPEG/PNG magic bytes from %s", ev.player)
+            continue
+        mime = "image/jpeg" if is_jpeg else "image/png"
+        return base64.b64encode(decoded).decode("ascii"), mime
+    return None, "image/jpeg"
+
+
 @app.post("/events", response_model=EventsResponse, dependencies=[Depends(require_events_auth)])
 async def receive_events(body: EventsRequest):
     kinds = ", ".join(f"{e.player}:{e.type}" for e in body.events) or "(empty)"
@@ -581,18 +617,26 @@ async def receive_events(body: EventsRequest):
         _safe_print(f"[observer] stub: {stub}", flush=True)
         return EventsResponse(comment=stub)
 
-    events_dicts = [
-        {
-            "event_id": e.event_id,
-            "timestamp": e.timestamp,
-            "player": e.player,
-            "type": e.type,
-            "payload": e.payload,
-            "dimension": e.dimension,
-            "pos": e.pos,
-        }
-        for e in body.events
-    ]
+    vision_b64, vision_mime = _extract_valid_image(body.events)
+
+    # Strip raw base64 payloads from event dicts before passing into memory/dossier/logging
+    events_dicts = []
+    for e in body.events:
+        p = dict(e.payload) if isinstance(e.payload, dict) else {}
+        if "image_b64" in p:
+            p.pop("image_b64", None)
+            p["has_image"] = vision_b64 is not None
+        events_dicts.append(
+            {
+                "event_id": e.event_id,
+                "timestamp": e.timestamp,
+                "player": e.player,
+                "type": e.type,
+                "payload": p,
+                "dimension": e.dimension,
+                "pos": e.pos,
+            }
+        )
 
     pipe = get_pipeline()
     resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
@@ -635,21 +679,30 @@ async def receive_events(body: EventsRequest):
         logger.exception("mood_engine on_events failed")
 
     chat_entries: list[tuple[str, str]] = []
+    vision_captions: list[str] = []
     guide_snapshot: dict | None = None
     for e in body.events:
+        payload_d = e.payload or {}
+        if isinstance(payload_d, dict) and isinstance(payload_d.get("guide_snapshot"), dict):
+            guide_snapshot = payload_d["guide_snapshot"]
         if e.type == "chat":
-            payload_d = e.payload or {}
-            msg = payload_d.get("message", "")
-            if isinstance(payload_d.get("guide_snapshot"), dict):
-                guide_snapshot = payload_d["guide_snapshot"]
+            msg = payload_d.get("message", "") if isinstance(payload_d, dict) else ""
             if msg:
                 chat_entries.append((e.player, msg))
                 remembered = parse_memory_command(msg)
                 if remembered:
                     added = pipe.remember_fact(remembered, player=e.player, origin="explicit", tier="T1")
                     _safe_print(f"[observer] remember_fact('{remembered[:60]}') added={added}", flush=True)
+        elif e.type == "vision" and isinstance(payload_d, dict):
+            cap = str(payload_d.get("caption") or payload_d.get("message") or "").strip()
+            if cap:
+                vision_captions.append(cap)
 
-    query_text = " ".join(m for _, m in chat_entries) or " ".join(f"{e.player} {e.type}" for e in body.events)
+    query_text = (
+        " ".join(m for _, m in chat_entries)
+        or " ".join(vision_captions)
+        or " ".join(f"{e.player} {e.type}" for e in body.events)
+    )
     guide_context = ""
     if guide_snapshot is not None or any(is_guide_query(m) for _, m in chat_entries):
         try:
@@ -689,6 +742,8 @@ async def receive_events(body: EventsRequest):
             guide_context=guide_context,
             dynamic_hints=dynamic_hints,
             temp_delta=get_mood_engine().temperature_delta(),
+            image_b64=vision_b64,
+            image_mime=vision_mime,
         )
     except Exception as exc:
         logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)

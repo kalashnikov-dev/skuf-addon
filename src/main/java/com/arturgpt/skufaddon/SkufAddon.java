@@ -11,6 +11,7 @@ import com.arturgpt.skufaddon.common.data.SkufSingleblockMachines;
 import com.arturgpt.skufaddon.common.data.SkufSounds;
 import com.arturgpt.skufaddon.observer.ObserverConfig;
 import com.arturgpt.skufaddon.observer.ObserverEvents;
+import com.arturgpt.skufaddon.observer.VisionNetwork;
 import com.arturgpt.skufaddon.reports.ReportNetwork;
 
 import com.gregtechceu.gtceu.api.GTCEuAPI;
@@ -42,6 +43,7 @@ public class SkufAddon {
 
     public SkufAddon() {
         ReportNetwork.init();
+        VisionNetwork.init();
         ModLoadingContext.get().registerConfig(
                 ModConfig.Type.COMMON,
                 ObserverConfig.SPEC,

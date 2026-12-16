@@ -3,12 +3,14 @@ package com.arturgpt.skufaddon.observer;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.RegisterCommandsEvent;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 
 /**
  * Серверная команда /boga (приватный вывод вызвавшему, не засоряет общий чат):
+ * - /boga look [комментарий]
  * - /boga rate good
  * - /boga rate bad [как надо было ответить]
  * - /boga status
@@ -33,6 +35,12 @@ public final class ObserverCommand {
                                                         ctx.getSource(),
                                                         "bad",
                                                         StringArgumentType.getString(ctx, "rewrite"))))))
+                        .then(Commands.literal("look")
+                                .executes(ctx -> requestVisionLook(ctx.getSource(), null))
+                                .then(Commands.argument("comment", StringArgumentType.greedyString())
+                                        .executes(ctx -> requestVisionLook(
+                                                ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "comment")))))
                         .then(Commands.literal("status")
                                 .executes(ctx -> fetchStatus(ctx.getSource())))
                         .then(Commands.literal("mood")
@@ -73,6 +81,15 @@ public final class ObserverCommand {
                 src.getServer(),
                 moodCode,
                 msg -> src.sendSuccess(() -> Component.literal(msg), false));
+        return 1;
+    }
+
+    private static int requestVisionLook(CommandSourceStack src, String comment) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendFailure(Component.literal("[Бог А] Команда /boga look доступна только игроку."));
+            return 0;
+        }
+        ServerVisionAssembler.requestFromCommand(player, comment);
         return 1;
     }
 

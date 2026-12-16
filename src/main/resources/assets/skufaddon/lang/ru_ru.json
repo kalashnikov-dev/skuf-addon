@@ -274,5 +274,6 @@
 
   "skufaddon.tooltip.eut_with_tilt": "EU/t (с УТ): %sA %s EU/t (x%s)",
   "skufaddon.tooltip.eut": "EU/t: %sA %s EU/t",
-  "skufaddon.tooltip.voltage": "Напряжение: %s EU/t (%s)"
+  "skufaddon.tooltip.voltage": "Напряжение: %s EU/t (%s)",
+  "key.skufaddon.vision_look": "Показать экран Богу А (Vision)"
 }

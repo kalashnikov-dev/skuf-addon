@@ -1,0 +1,208 @@
+package com.arturgpt.skufaddon.client.observer;
+
+import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.observer.VisionNetwork;
+
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.network.chat.Component;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.NativeImage;
+import org.lwjgl.glfw.GLFW;
+
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.Iterator;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.ImageOutputStream;
+
+/**
+ * Клиентский захват кадра для Vision («Зрение» Бога А):
+ * - Горячая клавиша F9 (переназначаемая) или S2C CaptureRequest;
+ * - Снятие NativeImage строго в RenderTickEvent.Phase.END + немедленное освобождение памяти;
+ * - Ресайз до 640x360 и сжатие JPEG в фоновом потоке -> отправка чанками по 24 КБ на сервер.
+ */
+@Mod.EventBusSubscriber(modid = SkufAddon.MOD_ID, value = Dist.CLIENT)
+public final class VisionClient {
+
+    private static final int MAX_WIDTH = 640;
+    private static final int MAX_HEIGHT = 360;
+    private static final int CHUNK_SIZE = 24_000;
+    private static final int RECOMPRESS_THRESHOLD = 170_000;
+
+    static final KeyMapping LOOK_KEY = new KeyMapping(
+            "key.skufaddon.vision_look",
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_F9,
+            "itemGroup.skufaddon");
+
+    private record PendingCapture(int requestId, String caption) {}
+
+    private static final AtomicReference<PendingCapture> PENDING = new AtomicReference<>(null);
+    private static final ExecutorService ENCODE_POOL = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "skuf-vision-encode");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @Mod.EventBusSubscriber(modid = SkufAddon.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
+    public static final class Keys {
+
+        @SubscribeEvent
+        public static void register(RegisterKeyMappingsEvent event) {
+            event.register(LOOK_KEY);
+        }
+    }
+
+    private VisionClient() {}
+
+    public static void enqueueCapture(int requestId, String caption) {
+        PENDING.set(new PendingCapture(requestId, caption != null ? caption : ""));
+    }
+
+    @SubscribeEvent
+    public static void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        while (LOOK_KEY.consumeClick()) {
+            if (mc.screen == null && mc.player != null) {
+                enqueueCapture(0, "");
+                mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю..."), true);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRenderTick(TickEvent.RenderTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        PendingCapture job = PENDING.getAndSet(null);
+        if (job == null) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || mc.getConnection() == null) {
+            return;
+        }
+
+        BufferedImage captured;
+        try (NativeImage nativeImg = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            captured = toBufferedImageRgb(nativeImg);
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.warn("[Observer/Vision] screenshot capture failed: {}", t.toString());
+            return;
+        }
+
+        ENCODE_POOL.execute(() -> encodeAndSend(captured, job.requestId(), job.caption()));
+    }
+
+    /**
+     * NativeImage.getPixelRGBA(x, y) в MC 1.20.1 возвращает 32-bit ABGR.
+     * Конвертируем в TYPE_INT_RGB (без записи на диск) прямо перед закрытием NativeImage.
+     */
+    private static BufferedImage toBufferedImageRgb(NativeImage img) {
+        int w = img.getWidth();
+        int h = img.getHeight();
+        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int abgr = img.getPixelRGBA(x, y);
+                int r = abgr & 0xFF;
+                int g = (abgr >> 8) & 0xFF;
+                int b = (abgr >> 16) & 0xFF;
+                out.setRGB(x, y, (r << 16) | (g << 8) | b);
+            }
+        }
+        return out;
+    }
+
+    private static void encodeAndSend(BufferedImage src, int requestId, String caption) {
+        try {
+            BufferedImage scaled = downscale(src, MAX_WIDTH, MAX_HEIGHT);
+            byte[] jpeg = encodeJpeg(scaled, 0.72f);
+            if (jpeg.length > RECOMPRESS_THRESHOLD) {
+                jpeg = encodeJpeg(scaled, 0.52f);
+            }
+            if (jpeg.length == 0 || jpeg.length > RECOMPRESS_THRESHOLD + 8_000) {
+                SkufAddon.LOGGER.warn("[Observer/Vision] encoded JPEG too large or empty ({} bytes)", jpeg.length);
+                return;
+            }
+
+            final byte[] payloadBytes = jpeg;
+            int total = (payloadBytes.length + CHUNK_SIZE - 1) / CHUNK_SIZE;
+            Minecraft mc = Minecraft.getInstance();
+            mc.execute(() -> {
+                if (mc.getConnection() == null) {
+                    return;
+                }
+                for (int i = 0; i < total; i++) {
+                    int start = i * CHUNK_SIZE;
+                    int len = Math.min(CHUNK_SIZE, payloadBytes.length - start);
+                    byte[] slice = new byte[len];
+                    System.arraycopy(payloadBytes, start, slice, 0, len);
+                    VisionNetwork.sendChunkToServer(requestId, i, total, slice, i == 0 ? caption : "");
+                }
+            });
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.warn("[Observer/Vision] encode/send failed: {}", t.toString());
+        }
+    }
+
+    private static BufferedImage downscale(BufferedImage src, int maxW, int maxH) {
+        int sw = src.getWidth();
+        int sh = src.getHeight();
+        if (sw <= maxW && sh <= maxH) {
+            return src;
+        }
+        double scale = Math.min((double) maxW / sw, (double) maxH / sh);
+        int dw = Math.max(1, (int) Math.round(sw * scale));
+        int dh = Math.max(1, (int) Math.round(sh * scale));
+        BufferedImage dst = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g2 = dst.createGraphics();
+        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g2.drawImage(src, 0, 0, dw, dh, null);
+        g2.dispose();
+        return dst;
+    }
+
+    private static byte[] encodeJpeg(BufferedImage image, float quality) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(32_768);
+        Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpg");
+        if (!writers.hasNext()) {
+            throw new IOException("No JPEG ImageWriter available");
+        }
+        ImageWriter writer = writers.next();
+        try (ImageOutputStream ios = ImageIO.createImageOutputStream(baos)) {
+            writer.setOutput(ios);
+            ImageWriteParam param = writer.getDefaultWriteParam();
+            if (param.canWriteCompressed()) {
+                param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+                param.setCompressionQuality(quality);
+            }
+            writer.write(null, new IIOImage(image, null, null), param);
+        } finally {
+            writer.dispose();
+        }
+        return baos.toByteArray();
+    }
+}

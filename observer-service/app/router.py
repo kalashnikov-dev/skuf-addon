@@ -411,7 +411,7 @@ class LLMRouter:
     def call_route(
         self,
         route: RouteSpec,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         temperature: float = 1.0,
         max_tokens: int | None = None,
@@ -516,7 +516,7 @@ class LLMRouter:
 
     def complete(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         temperature: float = 1.0,
         max_tokens: int | None = None,

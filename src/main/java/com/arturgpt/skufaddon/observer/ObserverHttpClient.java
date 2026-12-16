@@ -19,6 +19,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -185,6 +186,31 @@ public final class ObserverHttpClient {
         events.add(event);
 
         postEventsAsync(server, CHAT_WORKER, events, online, "chat");
+    }
+
+    /**
+     * Отправить кадр экрана (Vision) + серверный снимок looking_at без буферизации.
+     */
+    public static void sendVisionEvent(
+                                       MinecraftServer server,
+                                       ServerPlayer player,
+                                       @Nullable String caption,
+                                       byte[] jpegBytes,
+                                       @Nullable JsonObject guideSnapshot) {
+        if (!ObserverConfig.ENABLED.get() || server == null || player == null ||
+                jpegBytes == null || jpegBytes.length == 0) {
+            return;
+        }
+        JsonObject payload = new JsonObject();
+        if (caption != null && !caption.isBlank()) {
+            payload.addProperty("caption", caption.trim());
+        }
+        payload.addProperty("image_mime", "image/jpeg");
+        payload.addProperty("image_b64", Base64.getEncoder().encodeToString(jpegBytes));
+        if (guideSnapshot != null) {
+            payload.add("guide_snapshot", guideSnapshot);
+        }
+        sendEventAndAnnounce(server, player, "vision", payload, false, true);
     }
 
     /**

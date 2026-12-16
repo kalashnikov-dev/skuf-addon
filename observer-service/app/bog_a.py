@@ -103,6 +103,12 @@ def format_game_event(
         msg = sanitize_input(str(data["message"]), max_len=600)
         return f"{who}: {msg}", mentioned
 
+    if etype == "vision":
+        caption = sanitize_input(str(data.get("caption") or data.get("message") or ""), max_len=240)
+        if caption:
+            return f"{who} показывает экран: {caption}", mentioned
+        return f"{who} показывает что у него на экране", mentioned
+
     if etype == "player_report":
         reporter = res(str(data.get("reporter") or raw_who))
         target = res(str(data.get("target") or "кого-то"))
@@ -331,6 +337,8 @@ class BogA:
         guide_context: str,
         dynamic_hints: list[str] | None = None,
         temperature: float,
+        image_b64: str | None = None,
+        image_mime: str = "image/jpeg",
     ) -> tuple[str | None, str | None, str, int]:
         """Run healthy routes with reactive 403 degradation (full -> no_reticl -> zero_fewshots -> next route)."""
         if not self.router.ready:
@@ -339,6 +347,13 @@ class BogA:
         healthy = [r for r in self.router.routes if not self.router.breaker.is_open(r.key)]
         ordered = healthy if healthy else list(self.router.routes)
         nonce = secrets.token_hex(3)
+        eff_hints = list(dynamic_hints or [])
+        if image_b64:
+            eff_hints.append(
+                "[ЗРЕНИЕ] тебе прислали скрин из игры — прокомментируй что реально видишь на картинке "
+                "(постройки, машины, кабели, рельеф) своим голосом; если дан блок под прицелом, "
+                "опирайся на его точное название, не выдумывай лишнего."
+            )
 
         last_exc: Exception | None = None
         for route in ordered:
@@ -358,10 +373,22 @@ class BogA:
                     reticl_hits=hits,
                     memory_block=memory_block,
                     guide_context=guide_context,
-                    dynamic_hints=dynamic_hints,
+                    dynamic_hints=eff_hints,
                     nonce=nonce,
                 )
-                messages = [{"role": "system", "content": self.system}] + fs_msgs + [{"role": "user", "content": user_prompt}]
+                user_content: str | list[dict[str, Any]]
+                if image_b64:
+                    user_content = [
+                        {"type": "text", "text": user_prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:{image_mime};base64,{image_b64}"}},
+                    ]
+                else:
+                    user_content = user_prompt
+                messages: list[dict[str, Any]] = (
+                    [{"role": "system", "content": self.system}]
+                    + fs_msgs
+                    + [{"role": "user", "content": user_content}]
+                )
                 try:
                     res = self.router.call_route(
                         route,
@@ -398,6 +425,8 @@ class BogA:
         guide_context: str = "",
         dynamic_hints: list[str] | None = None,
         temp_delta: float = 0.0,
+        image_b64: str | None = None,
+        image_mime: str = "image/jpeg",
     ) -> ObserveResult:
         if not events:
             return ObserveResult(reply=None, model_used=None, stage="empty", latency_ms=0)
@@ -420,6 +449,8 @@ class BogA:
             guide_context=merged_guide,
             dynamic_hints=dynamic_hints,
             temperature=temp,
+            image_b64=image_b64,
+            image_mime=image_mime,
         )
         return ObserveResult(
             reply=reply,

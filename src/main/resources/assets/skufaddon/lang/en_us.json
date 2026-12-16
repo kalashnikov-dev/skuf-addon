@@ -274,5 +274,6 @@
 
   "skufaddon.tooltip.eut_with_tilt": "EU/t (with Tilt): %sA %s EU/t (x%s)",
   "skufaddon.tooltip.eut": "EU/t: %sA %s EU/t",
-  "skufaddon.tooltip.voltage": "Voltage: %s EU/t (%s)"
+  "skufaddon.tooltip.voltage": "Voltage: %s EU/t (%s)",
+  "key.skufaddon.vision_look": "Show Screen to Bog A (Vision)"
 }

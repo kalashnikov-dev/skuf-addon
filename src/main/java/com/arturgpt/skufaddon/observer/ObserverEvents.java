@@ -103,6 +103,7 @@ public final class ObserverEvents {
     public void onServerStopping(ServerStoppingEvent event) {
         ObserverInboundHttp.stop();
         ObserverHttpClient.clearPendingOnShutdown();
+        ServerVisionAssembler.clearAll();
         PLAYER_ACTIVITY.clear();
     }
 
@@ -211,6 +212,7 @@ public final class ObserverEvents {
             return;
         }
 
+        ServerVisionAssembler.onPlayerLogout(event.getEntity().getUUID());
         String name = event.getEntity().getGameProfile().getName();
         SkufAddon.LOGGER.info("[Observer] player left: {}", name);
     }
@@ -238,6 +240,11 @@ public final class ObserverEvents {
         PLAYER_ACTIVITY.put(player.getUUID(), new PlayerActivity(player.blockPosition(), lastChatActivityMs));
         SkufAddon.LOGGER.info(
                 "[Observer] chat: {} -> '{}'", player.getGameProfile().getName(), raw);
+
+        if (ServerVisionAssembler.isVisionTrigger(raw) && player.getServer() != null) {
+            player.getServer().execute(() -> ServerVisionAssembler.requestFromChat(player, raw));
+            return;
+        }
 
         if (ObserverGuideContext.isGuideQuery(raw) && player.getServer() != null) {
             // ServerChatEvent может выполняться в async chat-потоке, где Level.getBlockEntity() возвращает null.
