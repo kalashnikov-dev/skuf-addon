@@ -17,6 +17,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
  * - /boga mood <ugar|pot|no_sweat|pohui> (OP)
  * - /boga dream (OP)
  * - /boga voice <status|on|off|test [текст]>
+ * - /boga peek <status|on|off|now>
  */
 public final class ObserverCommand {
 
@@ -72,7 +73,17 @@ public final class ObserverCommand {
                                         .then(Commands.argument("text", StringArgumentType.greedyString())
                                                 .executes(ctx -> triggerVoiceTest(
                                                         ctx.getSource(),
-                                                        StringArgumentType.getString(ctx, "text")))))));
+                                                        StringArgumentType.getString(ctx, "text"))))))
+                        .then(Commands.literal("peek")
+                                .then(Commands.literal("status")
+                                        .executes(ctx -> reportPeekStatus(ctx.getSource())))
+                                .then(Commands.literal("on")
+                                        .executes(ctx -> setPeekEnabled(ctx.getSource(), true)))
+                                .then(Commands.literal("off")
+                                        .executes(ctx -> setPeekEnabled(ctx.getSource(), false)))
+                                .then(Commands.literal("now")
+                                        .requires(src -> src.hasPermission(2))
+                                        .executes(ctx -> triggerPeekNow(ctx.getSource())))));
     }
 
     private static int submitRating(CommandSourceStack src, String rating, String rewrite) {
@@ -139,5 +150,46 @@ public final class ObserverCommand {
                 text,
                 msg -> src.sendSuccess(() -> Component.literal(msg), false));
         return 1;
+    }
+
+    private static int reportPeekStatus(CommandSourceStack src) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendSuccess(
+                    () -> Component.literal("[Бог А] Серверный auto-peek: " +
+                            (ObserverConfig.AUTO_PEEK_ENABLED.get() ? "ВКЛ" : "ВЫКЛ")),
+                    false);
+            return 1;
+        }
+        boolean on = ServerVisionAssembler.isPeekEnabled(player.getUUID());
+        src.sendSuccess(() -> Component.literal("[Бог А] Авто-подглядывание для тебя: " + (on ? "ВКЛ" : "ВЫКЛ")),
+                false);
+        return 1;
+    }
+
+    private static int setPeekEnabled(CommandSourceStack src, boolean enabled) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendFailure(Component.literal("[Бог А] Команда /boga peek on|off доступна только игроку."));
+            return 0;
+        }
+        ServerVisionAssembler.setPeekEnabled(player.getUUID(), enabled);
+        src.sendSuccess(
+                () -> Component.literal("[Бог А] Авто-подглядывание для тебя: " + (enabled ? "ВКЛ" : "ВЫКЛ")),
+                false);
+        return 1;
+    }
+
+    private static int triggerPeekNow(CommandSourceStack src) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendFailure(Component.literal("[Бог А] Команда /boga peek now доступна только игроку."));
+            return 0;
+        }
+        boolean sent = ServerVisionAssembler.requestAutoPeek(player, "ручная проверка", true);
+        if (sent) {
+            src.sendSuccess(() -> Component.literal("[Бог А] Тихий авто-кадр запрошен..."), false);
+            return 1;
+        }
+        src.sendFailure(
+                Component.literal("[Бог А] Не удалось запросить авто-кадр (Observer выключен или идёт загрузка)."));
+        return 0;
     }
 }

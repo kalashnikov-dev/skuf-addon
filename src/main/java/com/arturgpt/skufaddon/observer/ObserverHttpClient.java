@@ -214,6 +214,34 @@ public final class ObserverHttpClient {
     }
 
     /**
+     * Тихий авто-скрин игрока: просит Бога А подколоть игрока публично в общий чат.
+     */
+    public static void sendAutoPeekVisionEvent(
+                                               MinecraftServer server,
+                                               ServerPlayer player,
+                                               @Nullable String reason,
+                                               boolean force,
+                                               byte[] jpegBytes,
+                                               @Nullable JsonObject guideSnapshot) {
+        if (!ObserverConfig.ENABLED.get() || server == null || player == null ||
+                jpegBytes == null || jpegBytes.length == 0) {
+            return;
+        }
+        JsonObject payload = new JsonObject();
+        payload.addProperty("auto_peek", true);
+        payload.addProperty("force_peek", force);
+        if (reason != null && !reason.isBlank()) {
+            payload.addProperty("peek_reason", reason.trim());
+        }
+        payload.addProperty("image_mime", "image/jpeg");
+        payload.addProperty("image_b64", Base64.getEncoder().encodeToString(jpegBytes));
+        if (guideSnapshot != null) {
+            payload.add("guide_snapshot", guideSnapshot);
+        }
+        sendEventAndAnnounce(server, player, "vision", payload, false, true);
+    }
+
+    /**
      * Отправить игровое событие с 2.5-секундным батчингом и per-category кулдауном.
      * Допускает {@code player == null} (например, взрыв машины вдали от игроков).
      */

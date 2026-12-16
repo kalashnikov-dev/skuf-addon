@@ -30,6 +30,10 @@ public final class ObserverConfig {
     /** Воспроизведение голоса Бога А (24 kHz OpenAL PCM) при ответах /events. */
     public static final ForgeConfigSpec.BooleanValue VOICE_ENABLED;
 
+    /** Авто-подглядывание Бога А за экраном игроков (opt-out: /boga peek off). */
+    public static final ForgeConfigSpec.BooleanValue AUTO_PEEK_ENABLED;
+    public static final ForgeConfigSpec.IntValue AUTO_PEEK_COOLDOWN_MINUTES;
+
     /**
      * Входящий HTTP (Claude/MCP → игровой чат). Только bind localhost.
      * Python sidecar шлёт сюда при SEND_CHAT_BACKEND=mod.
@@ -75,6 +79,15 @@ public final class ObserverConfig {
         VOICE_ENABLED = builder
                 .comment("Enable Bog A OpenAL voice playback (24 kHz mono PCM streamed from observer-service).")
                 .define("voiceEnabled", true);
+
+        AUTO_PEEK_ENABLED = builder
+                .comment(
+                        "Allow Bog A to quietly request a periodic screen capture during silence/AFK (players can opt out via /boga peek off).")
+                .define("autoPeekEnabled", true);
+
+        AUTO_PEEK_COOLDOWN_MINUTES = builder
+                .comment("Minimum minutes between automatic quiet auto-peek captures.")
+                .defineInRange("autoPeekCooldownMinutes", 20, 1, 180);
 
         INBOUND_HTTP_ENABLED = builder
                 .comment("Localhost HTTP for external agents (Claude MCP) to write to game chat.")

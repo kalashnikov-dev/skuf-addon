@@ -104,6 +104,16 @@ def format_game_event(
         return f"{who}: {msg}", mentioned
 
     if etype == "vision":
+        if bool(data.get("auto_peek")):
+            if who and who != "кто-то" and who not in mentioned:
+                mentioned.append(who)
+            reason = sanitize_input(str(data.get("peek_reason") or "тишина на базе"), max_len=120)
+            return (
+                f"[ПОДСМОТРЕЛ ЗА {who}] Ты тайком глянул на экран {who} (повод: {reason}). "
+                f"Обратись к {who} по имени В ОБЩИЙ ЧАТ на потеху остальным — "
+                "подколи за то, что реально видишь на скрине/постройке/высоте.",
+                mentioned,
+            )
         caption = sanitize_input(str(data.get("caption") or data.get("message") or ""), max_len=240)
         if caption:
             return f"{who} показывает экран: {caption}", mentioned
@@ -315,12 +325,18 @@ class BogA:
             parts.append(f"[ПАМЯТЬ СЕРВЕРА]\n{memory_block.strip()}")
         if guide_context:
             parts.append(f"[ПОДСКАЗКА ПО ИГРЕ]\n{guide_context}")
+        post_hints: list[str] = []
         for hint in dynamic_hints or []:
             h = (hint or "").strip()
-            if h:
+            if not h:
+                continue
+            if h.startswith("[ПРОТИВОРЕЧИЕ") or h.startswith("[ПАМЯТЬ:"):
+                post_hints.append(h)
+            else:
                 parts.append(h)
 
         parts.append("события в игре:\n" + spotlight_wrap(events_text, nonce=nonce))
+        parts.extend(post_hints)
         parts.append(
             f"[AUTHOR'S NOTE] {self.corpus.author_note}\n"
             "(если событие совсем скучное и реагировать не на что — верни ровно SKIP)"

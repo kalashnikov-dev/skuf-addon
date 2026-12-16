@@ -168,6 +168,29 @@ public final class ObserverEvents {
             return;
         }
 
+        // При долгой тишине сначала пробуем тихий auto-peek у игрока (с opt-out /boga peek off)
+        if (silenceMs >= SILENCE_THRESHOLD_MS && players.size() > 0) {
+            ServerPlayer peekTarget = null;
+            String peekReason = "тишина " + (silenceMs / 60_000L) + " мин";
+            for (ServerPlayer p : players) {
+                if (!ServerVisionAssembler.isPeekEnabled(p.getUUID())) {
+                    continue;
+                }
+                PlayerActivity act = PLAYER_ACTIVITY.get(p.getUUID());
+                if (act != null && (now - act.lastMovedMs()) >= AFK_THRESHOLD_MS) {
+                    peekTarget = p;
+                    peekReason = "AFK " + ((now - act.lastMovedMs()) / 60_000L) + " мин";
+                    break;
+                }
+                if (peekTarget == null) {
+                    peekTarget = p;
+                }
+            }
+            if (peekTarget != null && ServerVisionAssembler.requestAutoPeek(peekTarget, peekReason, false)) {
+                return;
+            }
+        }
+
         JsonObject payload = new JsonObject();
         payload.add("anchors", anchors);
         ObserverHttpClient.sendWorldEvent(

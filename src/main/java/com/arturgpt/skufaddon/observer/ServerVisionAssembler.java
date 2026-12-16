@@ -9,6 +9,7 @@ import net.minecraft.server.level.ServerPlayer;
 import com.google.gson.JsonObject;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -38,7 +39,12 @@ public final class ServerVisionAssembler {
     private static final long DEFAULT_COOLDOWN_MS = 20_000L;
     private static final long CHAT_FALLBACK_TIMEOUT_MS = 4_000L;
 
+    public static final String AUTO_PEEK_PREFIX = "__AUTO_PEEK__:";
+    public static final String FORCE_PEEK_PREFIX = "__FORCE_PEEK__:";
+
     private static volatile long cooldownMs = DEFAULT_COOLDOWN_MS;
+    private static volatile long testAutoPeekCooldownMs = -1L;
+    private static volatile long lastAutoPeekMs = 0L;
 
     private static final Pattern BOGA_ADDRESSED_VISION = Pattern.compile(
             "(?:бог\\s*а|артур)[\\s\\S]{0,64}(?:зацен|посмотр|глян|оцен|видиш|скрин)" +
@@ -59,6 +65,9 @@ public final class ServerVisionAssembler {
     private static final Map<Integer, PendingRequest> PENDING_REQUESTS = new ConcurrentHashMap<>();
     private static final Map<UUID, PendingUpload> UPLOADS = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_VISION_MS = new ConcurrentHashMap<>();
+    private static final Set<UUID> PEEK_DISABLED_PLAYERS = ConcurrentHashMap.newKeySet();
+
+    public record PeekDirective(boolean autoPeek, boolean forcePeek, String reason) {}
 
     public enum Status {
         INCOMPLETE,
@@ -100,9 +109,55 @@ public final class ServerVisionAssembler {
         cooldownMs = Math.max(0L, ms);
     }
 
+    static void setAutoPeekCooldownMsForTest(long ms) {
+        testAutoPeekCooldownMs = ms;
+    }
+
     static void resetForTest() {
         clearAll();
+        PEEK_DISABLED_PLAYERS.clear();
         cooldownMs = DEFAULT_COOLDOWN_MS;
+        testAutoPeekCooldownMs = -1L;
+        lastAutoPeekMs = 0L;
+    }
+
+    public static boolean isPeekEnabled(@Nullable UUID playerId) {
+        if (playerId == null || !ObserverConfig.AUTO_PEEK_ENABLED.get()) {
+            return false;
+        }
+        return !PEEK_DISABLED_PLAYERS.contains(playerId);
+    }
+
+    public static void setPeekEnabled(@Nullable UUID playerId, boolean enabled) {
+        if (playerId == null) {
+            return;
+        }
+        if (enabled) {
+            PEEK_DISABLED_PLAYERS.remove(playerId);
+        } else {
+            PEEK_DISABLED_PLAYERS.add(playerId);
+        }
+    }
+
+    @Nullable
+    public static PeekDirective parsePeekCaption(@Nullable String caption) {
+        if (caption == null) {
+            return null;
+        }
+        if (caption.startsWith(FORCE_PEEK_PREFIX)) {
+            return new PeekDirective(true, true, caption.substring(FORCE_PEEK_PREFIX.length()).trim());
+        }
+        if (caption.startsWith(AUTO_PEEK_PREFIX)) {
+            return new PeekDirective(true, false, caption.substring(AUTO_PEEK_PREFIX.length()).trim());
+        }
+        return null;
+    }
+
+    private static long effectiveAutoPeekCooldownMs() {
+        if (testAutoPeekCooldownMs >= 0L) {
+            return testAutoPeekCooldownMs;
+        }
+        return ObserverConfig.AUTO_PEEK_COOLDOWN_MINUTES.get() * 60_000L;
     }
 
     public static void clearAll() {
@@ -212,6 +267,40 @@ public final class ServerVisionAssembler {
         player.sendSystemMessage(Component.literal("[Бог А] Смотрю..."));
     }
 
+    /** Тихий авто-запрос скрина игрока (без сообщения [Бог А] Смотрю...). */
+    public static boolean requestAutoPeek(@Nullable ServerPlayer player, @Nullable String reason, boolean force) {
+        if (player == null || player.getServer() == null || !ObserverConfig.ENABLED.get()) {
+            return false;
+        }
+        UUID pid = player.getUUID();
+        if (!force && !isPeekEnabled(pid)) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && lastAutoPeekMs > 0L && (now - lastAutoPeekMs) < effectiveAutoPeekCooldownMs()) {
+            return false;
+        }
+        if (UPLOADS.containsKey(pid)) {
+            return false;
+        }
+        int reqId = NEXT_REQUEST_ID.getAndIncrement();
+        if (reqId <= 0) {
+            NEXT_REQUEST_ID.set(1);
+            reqId = NEXT_REQUEST_ID.getAndIncrement();
+        }
+        String safeReason = (reason != null && !reason.isBlank()) ? reason.trim() : "тишина на базе";
+        String sentinel = (force ? FORCE_PEEK_PREFIX : AUTO_PEEK_PREFIX) + safeReason;
+        PENDING_REQUESTS.put(reqId, new PendingRequest(pid, sentinel, null));
+        lastAutoPeekMs = now;
+        VisionNetwork.sendCaptureRequest(player, reqId, sentinel);
+        SkufAddon.LOGGER.info(
+                "[Observer/Vision] Silent auto-peek dispatched for {} (force={}, reason={})",
+                player.getGameProfile().getName(),
+                force,
+                safeReason);
+        return true;
+    }
+
     /** Приём чанка от клиента на сервере. */
     public static void handleChunkFromPlayer(
                                              @Nullable ServerPlayer player,
@@ -241,8 +330,20 @@ public final class ServerVisionAssembler {
         MinecraftServer server = player.getServer();
         String effCaption = res.caption();
         byte[] jpeg = res.jpegBytes();
+        PeekDirective peek = parsePeekCaption(effCaption);
         server.execute(() -> {
             if (!server.isRunning()) {
+                return;
+            }
+            if (peek != null) {
+                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, peek.reason());
+                ObserverHttpClient.sendAutoPeekVisionEvent(
+                        server,
+                        player,
+                        peek.reason(),
+                        peek.forcePeek(),
+                        jpeg,
+                        snapshot);
                 return;
             }
             JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, effCaption);
@@ -308,12 +409,6 @@ public final class ServerVisionAssembler {
                 return new AssemblyResult(Status.REJECTED, null, "", requestId, "invalid_jpeg_magic");
             }
 
-            Long last = LAST_VISION_MS.get(playerId);
-            if (last != null && (now - last) < cooldownMs) {
-                return new AssemblyResult(Status.REJECTED, null, "", requestId, "cooldown");
-            }
-            LAST_VISION_MS.put(playerId, now);
-
             String finalCaption = cur.caption;
             if (requestId > 0) {
                 PendingRequest req = PENDING_REQUESTS.remove(requestId);
@@ -326,6 +421,13 @@ public final class ServerVisionAssembler {
                     }
                 }
             }
+
+            boolean forcePeek = finalCaption.startsWith(FORCE_PEEK_PREFIX);
+            Long last = LAST_VISION_MS.get(playerId);
+            if (!forcePeek && last != null && (now - last) < cooldownMs) {
+                return new AssemblyResult(Status.REJECTED, null, "", requestId, "cooldown");
+            }
+            LAST_VISION_MS.put(playerId, now);
             return new AssemblyResult(Status.COMPLETE, full, finalCaption, requestId, null);
         }
     }

@@ -33,7 +33,7 @@ load_dotenv(_SERVICE_ROOT / ".env")
 
 from app.azure_client import azure_configured  # noqa: E402
 from app.bog_a import BogA  # noqa: E402
-from app.dossier import PlayerDossierStore  # noqa: E402
+from app.dossier import PlayerDossierStore, RecentEventLedger  # noqa: E402
 from app.foundry import strip_quotes  # noqa: E402
 from app.guide import get_game_guide, is_guide_query  # noqa: E402
 from app.logbuf import get_log_lines, install_log_buffer  # noqa: E402
@@ -64,6 +64,7 @@ anti_repeat: AntiRepeatTracker | None = None
 mood_engine: MoodEngine | None = None
 proactive_arbiter: ProactiveArbiter | None = None
 dossier_store: PlayerDossierStore | None = None
+event_ledger: RecentEventLedger | None = None
 live_voice: LiveVoiceService | None = None
 
 # «запомни X», «запомни: X», «запомни, что X» — ci. Группа 1 = что запоминать.
@@ -255,6 +256,13 @@ def get_dossier_store() -> PlayerDossierStore:
     return dossier_store
 
 
+def get_event_ledger() -> RecentEventLedger:
+    global event_ledger
+    if event_ledger is None:
+        event_ledger = RecentEventLedger()
+    return event_ledger
+
+
 def get_live_voice() -> LiveVoiceService:
     global live_voice
     if live_voice is None:
@@ -266,8 +274,10 @@ def get_live_voice() -> LiveVoiceService:
 async def app_lifespan(app: FastAPI):
     """Startup: инициализируем роутер, корпус, Бог А, память T1/T2 и IdleDreamDaemon."""
     global bog_arthur, dream_router, extract_router, trajectory_logger, _dream_daemon
-    global anti_repeat, mood_engine, proactive_arbiter, dossier_store, live_voice
+    global anti_repeat, mood_engine, proactive_arbiter, dossier_store, event_ledger, live_voice
 
+    event_ledger = RecentEventLedger()
+    proactive_arbiter = None
     live_voice = LiveVoiceService.from_env()
 
     main_router = LLMRouter.from_env(routes_env="LLM_ROUTES", fallback_default=True)
@@ -670,8 +680,12 @@ async def receive_events(body: EventsRequest):
     pipe = get_pipeline()
     resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
 
-    # Signal-first ProactiveArbiter gate for pure server_pulse batches
+    # Signal-first ProactiveArbiter gate for pure server_pulse OR unforced auto_peek vision batches
     is_proactive_turn = all(e.type == "server_pulse" for e in body.events)
+    is_auto_peek_turn = bool(body.events) and all(
+        e.type == "vision" and bool((e.payload or {}).get("auto_peek")) for e in body.events
+    )
+    is_force_peek = any(bool((e.payload or {}).get("force_peek")) for e in body.events)
     proactive_kind = ""
     if is_proactive_turn:
         anchors: list[dict] = []
@@ -695,12 +709,26 @@ async def receive_events(body: EventsRequest):
                 "payload": {"anchor": decision.anchor},
             }
         ]
+    elif is_auto_peek_turn:
+        proactive_kind = "auto_peek"
+        if not is_force_peek:
+            decision = get_proactive_arbiter().evaluate(
+                anchors=[{"kind": "auto_peek", "player": body.events[0].player}],
+                online_players=body.online_players,
+            )
+            if not decision.allowed:
+                logger.info("Auto-peek gated out: %s", decision.reason)
+                return EventsResponse(comment=None)
     else:
         get_proactive_arbiter().record_activity()
         try:
             get_dossier_store().record_events(events_dicts, resolve_name=resolve_fn)
         except Exception:
             logger.exception("dossier record_events failed")
+        try:
+            get_event_ledger().record_events(events_dicts, resolve_name=resolve_fn)
+        except Exception:
+            logger.exception("event_ledger record_events failed")
 
     try:
         get_mood_engine().on_events(events_dicts)
@@ -789,11 +817,30 @@ async def receive_events(body: EventsRequest):
         ):
             if isinstance(cand, str) and cand.strip() and cand not in active_players:
                 active_players.append(cand)
+    known_names: list[str] = [
+        str(d.get("name") or "") for d in get_dossier_store().summary(limit=20) if d.get("name")
+    ]
+    for fallback_name in ("Арсен", "Костян", "Егор", "Димас", "Артур"):
+        if fallback_name not in known_names:
+            known_names.append(fallback_name)
+    for ent in getattr(bog_arthur.corpus.lorebook, "entities", {}).values() if isinstance(getattr(bog_arthur.corpus.lorebook, "entities", None), dict) else []:
+        if isinstance(ent, dict) and ent.get("name") and str(ent["name"]) not in known_names:
+            known_names.append(str(ent["name"]))
+
+    contradiction_hint = get_event_ledger().detect_contradictions(
+        events_dicts,
+        body.online_players,
+        known_players=known_names,
+        resolve_name=resolve_fn,
+    )
+
     dynamic_hints: list[str] = [
         get_mood_engine().prompt_hint(),
         get_anti_repeat().build_hint(),
         get_dossier_store().format_for_players(active_players or body.online_players, resolve_name=resolve_fn),
+        get_event_ledger().format_factcheck_hint(body.online_players, resolve_name=resolve_fn),
         *memory_gate_hints,
+        contradiction_hint,
     ]
 
     try:
@@ -813,7 +860,7 @@ async def receive_events(body: EventsRequest):
         _safe_print(f"[observer] BogA.observe error: {exc}", flush=True)
         return EventsResponse(comment=None)
 
-    if not is_proactive_turn:
+    if not (is_proactive_turn or is_auto_peek_turn):
         try:
             pipe.remember_events(body.events)
         except Exception:
@@ -839,7 +886,7 @@ async def receive_events(body: EventsRequest):
 
     if reply:
         get_anti_repeat().record(reply)
-        if is_proactive_turn:
+        if is_proactive_turn or is_auto_peek_turn:
             get_proactive_arbiter().record_proactive_sent(proactive_kind)
         try:
             pipe.remember_observer_reply(reply)
@@ -913,6 +960,7 @@ async def boga_status():
         "dream_history_count": mem["dream_history_count"],
         "last_reply_id": get_trajectory_logger().last_reply_id,
         "dossiers": get_dossier_store().summary(limit=6),
+        "recent_ledger": get_event_ledger().snapshot(),
         "voice": get_live_voice().snapshot(),
     }
 

@@ -10,13 +10,52 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 from typing import Any, Callable
 
 logger = logging.getLogger("observer.dossier")
+
+_CABLE_CLAIM_RE = re.compile(
+    r"(?:(?:кабел\w*|провод\w*|станок|станк\w*|машин\w*|энергоблок\w*)\S*\s+(?:\S+\s+){0,3}"
+    r"(?:спал\w*|сгор\w*|поплав\w*|расплав\w*|взорв\w*|рван\w*|бабах\w*)"
+    r"|(?:спал\w*|сгор\w*|поплав\w*|расплав\w*|взорв\w*|рван\w*|бабах\w*)\s+(?:\S+\s+){0,3}"
+    r"(?:кабел\w*|провод\w*|станок|станк\w*|машин\w*|энергоблок\w*))",
+    re.IGNORECASE | re.UNICODE,
+)
+_DEATH_CLAIM_RE = re.compile(
+    r"\b(?:сдох\w*|умер\w*|помер\w*|погиб\w*|упал\w*\s+в\s+лав\w*|сгорел\w*\s+в\s+лав\w*)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_F8_CLAIM_RE = re.compile(
+    r"(?:(?:кинул\w*|подал\w*|вкатил\w*|накатал\w*|настучал\w*)\s+(?:\S+\s+){0,4}(?:рапорт\w*|f8|ф8)"
+    r"|(?:рапорт\w*|f8|ф8)\s+(?:\S+\s+){0,3}(?:кинул\w*|подал\w*|вкатил\w*|накатал\w*|настучал\w*))",
+    re.IGNORECASE | re.UNICODE,
+)
+_OUT_OF_WORLD_RE = re.compile(
+    r"\b(?:в\s+реал\w*|в\s+жизн\w*|ирл|irl|вчера\w*|позавчера|на\s+прошлой\s+недел\w*"
+    r"|в\s+дот\w*|в\s+валорант\w*|в\s+кс|в\s+cs|в\s+танк\w*|в\s+пабг\w*"
+    r"|на\s+работ\w*|в\s+универ\w*|в\s+школ\w*|на\s+пар\w*|на\s+дач\w*|дома"
+    r"|в\s+дискорд\w*|в\s+тг|в\s+телеге)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_IN_GAME_ANCHOR_RE = re.compile(
+    r"\b(?:тут|здесь|рядом|в\s+игре|на\s+сервер\w*|на\s+базе|в\s+шахт\w*"
+    r"|в\s+незер\w*|в\s+аду|в\s+энде|в\s+майн\w*|в\s+чанке"
+    r"|блок\w*|сундук\w*|печк\w*|верстак\w*|руд\w*|кирк\w*"
+    r"|крипер\w*|зомб\w*|скелет\w*|эндерм\w*|жител\w*|пиглин\w*|гаст\w*|визер\w*"
+    r"|скуфит\w*|тильт\w*|реактор\w*|турбин\w*|генератор\w*|бойлер\w*|дробилк\w*|грег\w*|квест\w*)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_ABSENCE_OR_HYPOTHETICAL_RE = re.compile(
+    r"\b(?:нет|нету|не\s+в\s+игре|не\s+на\s+сервер\w*|не\s+онлайн|оффлайн|офлайн"
+    r"|вышел|ушел|ушёл|ливнул\w*|кикнул\w*|не\s+заш[её]л\w*|не\s+заход\w*"
+    r"|где|когда|если|бы|позови\w*|прид[её]т|зайд[её]т)\b",
+    re.IGNORECASE | re.UNICODE,
+)
 
 
 def _empty_entry(name: str) -> dict[str, Any]:
@@ -230,3 +269,269 @@ class PlayerDossierStore:
                 }
                 for e in ordered[:limit]
             ]
+
+
+def _short_dim(raw: str | None) -> str:
+    d = (raw or "").strip()
+    if ":" in d:
+        d = d.split(":", 1)[1]
+    return d
+
+
+class RecentEventLedger:
+    """Authoritative 15-min sliding-window log of real server events (0 extra LLM tokens).
+
+    Injected into the dynamic user tail so Bog A immediately catches players lying in chat
+    (e.g. claiming cables melted or someone died when server telemetry shows 0).
+    """
+
+    def __init__(self, window_sec: float = 900.0, max_items: int = 120) -> None:
+        self.window_sec = max(60.0, float(window_sec))
+        self.max_items = max(10, int(max_items))
+        self._lock = threading.Lock()
+        self._entries: deque[dict[str, Any]] = deque()
+        self._locations: dict[str, tuple[str, int | None, float]] = {}
+
+    def _prune_locked(self, now: float) -> None:
+        cutoff = now - self.window_sec
+        while self._entries and float(self._entries[0].get("ts", 0.0)) < cutoff:
+            self._entries.popleft()
+        stale = [k for k, v in self._locations.items() if v[2] < cutoff]
+        for k in stale:
+            self._locations.pop(k, None)
+
+    def record_events(
+        self,
+        events: list[dict[str, Any]],
+        *,
+        resolve_name: Callable[[str], str] | None = None,
+        now: float | None = None,
+    ) -> None:
+        resolve = resolve_name or (lambda s: s)
+        ts = now if now is not None else time.time()
+
+        with self._lock:
+            self._prune_locked(ts)
+            for ev in events:
+                etype = str(ev.get("type") or "")
+                raw_player = str(ev.get("player") or "").strip()
+                payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                actor = resolve(raw_player).strip() or raw_player
+                if actor and actor.lower() not in {"кто-то", "кого-то", "server", "claude", "none"}:
+                    dim = _short_dim(ev.get("dimension"))
+                    pos = ev.get("pos")
+                    y_val: int | None = None
+                    if isinstance(pos, list) and len(pos) >= 2:
+                        try:
+                            y_val = int(pos[1])
+                        except (TypeError, ValueError):
+                            y_val = None
+                    if dim or y_val is not None:
+                        prev_dim, prev_y, _ = self._locations.get(actor.lower(), ("", None, 0.0))
+                        self._locations[actor.lower()] = (dim or prev_dim, y_val if y_val is not None else prev_y, ts)
+
+                if etype == "death":
+                    self._entries.append(
+                        {
+                            "ts": ts,
+                            "type": "death",
+                            "player": actor,
+                            "cause": str(payload.get("cause") or "?"),
+                        }
+                    )
+                elif etype == "tilt_discharge":
+                    near_raw = str(payload.get("nearest_player") or "").strip()
+                    near = (resolve(near_raw).strip() or near_raw) if near_raw else ""
+                    self._entries.append(
+                        {
+                            "ts": ts,
+                            "type": "tilt_discharge",
+                            "cables": int(payload.get("cables_melted") or 0),
+                            "gear": int(payload.get("gear_exploded") or 0),
+                            "machine": str(payload.get("machine") or "машина"),
+                            "player": near,
+                        }
+                    )
+                elif etype == "player_report":
+                    rep = resolve(str(payload.get("reporter") or raw_player)).strip() or raw_player
+                    tgt = resolve(str(payload.get("target") or "кого-то")).strip()
+                    self._entries.append(
+                        {
+                            "ts": ts,
+                            "type": "player_report",
+                            "reporter": rep,
+                            "target": tgt,
+                        }
+                    )
+                elif etype == "quest_milestone":
+                    title = str(payload.get("quest_title") or payload.get("chapter_title") or "квест").strip()
+                    self._entries.append({"ts": ts, "type": "quest_milestone", "player": actor, "title": title})
+                elif etype in {"advancement", "dimension", "join", "leave"}:
+                    self._entries.append({"ts": ts, "type": etype, "player": actor})
+
+            while len(self._entries) > self.max_items:
+                self._entries.popleft()
+
+    def _stats_locked(self, now: float) -> dict[str, Any]:
+        self._prune_locked(now)
+        cables = 0
+        gear = 0
+        deaths = 0
+        reports = 0
+        quests = 0
+        notes: list[str] = []
+        for e in self._entries:
+            t = e.get("type")
+            if t == "tilt_discharge":
+                c = int(e.get("cables") or 0)
+                g = int(e.get("gear") or 0)
+                cables += c
+                gear += g
+                who = e.get("player") or "?"
+                notes.append(f"УТ({who}: к={c},б={g})")
+            elif t == "death":
+                deaths += 1
+                notes.append(f"смерть({e.get('player', '?')}:{e.get('cause', '?')})")
+            elif t == "player_report":
+                reports += 1
+                notes.append(f"F8({e.get('reporter', '?')}->{e.get('target', '?')})")
+            elif t == "quest_milestone":
+                quests += 1
+        return {
+            "window_min": int(self.window_sec // 60),
+            "cables": cables,
+            "gear": gear,
+            "deaths": deaths,
+            "reports": reports,
+            "quests": quests,
+            "notes": notes[-4:],
+        }
+
+    def format_factcheck_hint(
+        self,
+        online_players: list[str],
+        *,
+        resolve_name: Callable[[str], str] | None = None,
+        now: float | None = None,
+    ) -> str:
+        resolve = resolve_name or (lambda s: s)
+        ts = now if now is not None else time.time()
+        with self._lock:
+            st = self._stats_locked(ts)
+            online_bits: list[str] = []
+            seen: set[str] = set()
+            for raw in online_players:
+                canon = resolve(raw or "").strip() or (raw or "").strip()
+                key = canon.lower()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                loc = self._locations.get(key)
+                if loc and (loc[0] or loc[1] is not None):
+                    loc_parts = []
+                    if loc[0]:
+                        loc_parts.append(loc[0])
+                    if loc[1] is not None:
+                        loc_parts.append(f"y={loc[1]}")
+                    online_bits.append(f"{canon}({','.join(loc_parts)})")
+                else:
+                    online_bits.append(canon)
+
+        online_txt = ", ".join(online_bits) if online_bits else "никого"
+        tail = f"; инциденты: {'; '.join(st['notes'])}" if st["notes"] else ""
+        hint = (
+            f"[ФАКТЧЕК {st['window_min']}мин: онлайн={online_txt}; "
+            f"кабели={st['cables']}, блоки={st['gear']}, смерти={st['deaths']}, "
+            f"F8={st['reports']}, квесты={st['quests']}{tail}. "
+            "Если в чате врут про аварию/смерть/F8/онлайн, чего тут нет — пали пиздёж.]"
+        )
+        return hint[:390]
+
+    def snapshot(self, now: float | None = None) -> dict[str, Any]:
+        ts = now if now is not None else time.time()
+        with self._lock:
+            return self._stats_locked(ts)
+
+    def detect_contradictions(
+        self,
+        events: list[dict[str, Any]],
+        online_players: list[str],
+        *,
+        known_players: list[str] | None = None,
+        resolve_name: Callable[[str], str] | None = None,
+        now: float | None = None,
+    ) -> str:
+        """Adjudicate concrete factual claims in player chat against the 15-min server ledger."""
+        resolve = resolve_name or (lambda s: s)
+        ts = now if now is not None else time.time()
+
+        online_canon: list[str] = []
+        online_keys: set[str] = set()
+        for raw in online_players:
+            canon = resolve(raw or "").strip() or (raw or "").strip()
+            if canon and canon.lower() not in online_keys:
+                online_keys.add(canon.lower())
+                online_canon.append(canon)
+        online_txt = ", ".join(online_canon) if online_canon else "никого"
+
+        known_clean: list[str] = []
+        seen_known: set[str] = set()
+        for kp in known_players or []:
+            c = resolve(kp or "").strip() or (kp or "").strip()
+            if c and len(c) >= 3 and c.lower() not in seen_known:
+                seen_known.add(c.lower())
+                known_clean.append(c)
+
+        with self._lock:
+            st = self._stats_locked(ts)
+
+        alerts: list[str] = []
+        for ev in events:
+            if str(ev.get("type") or "") != "chat":
+                continue
+            payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+            msg = str(payload.get("message") or "").strip()
+            if not msg or msg.endswith("?"):
+                continue
+            if _OUT_OF_WORLD_RE.search(msg):
+                continue
+
+            sender = resolve(str(ev.get("player") or "")).strip() or str(ev.get("player") or "игрок")
+            msg_low = msg.lower()
+            offline_mentioned: list[str] = []
+            for kp in known_clean:
+                kl = kp.lower()
+                if kl in online_keys:
+                    continue
+                stem = kl[:-1] if len(kl) >= 5 else kl
+                if re.search(rf"\b{re.escape(stem)}\w*", msg_low, re.UNICODE):
+                    offline_mentioned.append(kp)
+
+            reasons: list[str] = []
+            if _CABLE_CLAIM_RE.search(msg) and st["cables"] == 0 and st["gear"] == 0:
+                reasons.append(
+                    "по логу сервера за 15 мин ни один кабель не сгорел и ничего не взорвалось (кабели=0, блоки=0)"
+                )
+            if _DEATH_CLAIM_RE.search(msg) and st["deaths"] == 0:
+                reasons.append("по логу сервера за 15 мин никто не умирал (смерти=0)")
+            if _F8_CLAIM_RE.search(msg) and st["reports"] == 0:
+                reasons.append("по логу сервера за 15 мин не было ни одного рапорта F8 (F8=0)")
+
+            if reasons:
+                for kp in offline_mentioned:
+                    reasons.append(f"{kp} вообще сейчас НЕ онлайн (на сервере только: {online_txt})")
+            elif offline_mentioned and _IN_GAME_ANCHOR_RE.search(msg) and not _ABSENCE_OR_HYPOTHETICAL_RE.search(msg):
+                for kp in offline_mentioned:
+                    reasons.append(
+                        f"{kp} вообще сейчас НЕ онлайн (на сервере только: {online_txt}), "
+                        "так что он физически не может делать это сейчас в игре"
+                    )
+
+            if reasons:
+                alerts.append(
+                    f"[ПРОТИВОРЕЧИЕ — ПОЙМАН НА ВРАНЬЕ] Игрок {sender} ПИЗДИТ в чате: "
+                    f"{'; '.join(reasons)}. ЗАПРЕЩЕНО подыгрывать этой выдумке! "
+                    f"Вместо этого прямо спали {sender} на вранье, опираясь строго на факты сервера."
+                )
+
+        return "\n".join(alerts[:2])
