@@ -31,9 +31,11 @@ load_dotenv(_SERVICE_ROOT / ".env")
 
 from app.azure_client import azure_configured  # noqa: E402
 from app.bog_a import BogA  # noqa: E402
+from app.dossier import PlayerDossierStore  # noqa: E402
 from app.foundry import strip_quotes  # noqa: E402
 from app.guide import get_game_guide, is_guide_query  # noqa: E402
 from app.logbuf import get_log_lines, install_log_buffer  # noqa: E402
+from app.persona_state import AntiRepeatTracker, MoodEngine, ProactiveArbiter  # noqa: E402
 from app.rag import (  # noqa: E402
     IdleDreamDaemon,
     auto_extraction_enabled,
@@ -53,6 +55,10 @@ bog_arthur: BogA | None = None
 dream_router: LLMRouter | None = None
 trajectory_logger: TrajectoryLogger | None = None
 _dream_daemon: IdleDreamDaemon | None = None
+anti_repeat: AntiRepeatTracker | None = None
+mood_engine: MoodEngine | None = None
+proactive_arbiter: ProactiveArbiter | None = None
+dossier_store: PlayerDossierStore | None = None
 
 # «запомни X», «запомни: X», «запомни, что X» — ci. Группа 1 = что запоминать.
 _REMEMBER_RE = re.compile(r"^\s*запомни\b[\s,:\-—]*(?:что\b[\s,]*)?(.*)$", re.IGNORECASE | re.DOTALL)
@@ -164,6 +170,23 @@ class SendChatRequest(BaseModel):
     text: str
 
 
+class FeedbackRequest(BaseModel):
+    rating: str
+    ideal_rewrite: str | None = None
+    note: str | None = None
+    rated_by: str | None = None
+    reply_id: str = "latest"
+
+
+class DreamTriggerRequest(BaseModel):
+    dry_run: bool = False
+    rollback_id: str | None = None
+
+
+class MoodSetRequest(BaseModel):
+    mood: str
+
+
 def _generic_openai_configured() -> bool:
     base_url = strip_quotes(os.getenv("OPENAI_BASE_URL") or "")
     model = strip_quotes(os.getenv("OPENAI_MODEL") or "")
@@ -177,10 +200,44 @@ def get_trajectory_logger() -> TrajectoryLogger:
     return trajectory_logger
 
 
+def get_anti_repeat() -> AntiRepeatTracker:
+    global anti_repeat
+    if anti_repeat is None:
+        anti_repeat = AntiRepeatTracker()
+    return anti_repeat
+
+
+def get_mood_engine() -> MoodEngine:
+    global mood_engine
+    if mood_engine is None:
+        mood_engine = MoodEngine(persist_path=get_rag_settings().memory_dir / "mood.json")
+    return mood_engine
+
+
+def get_proactive_arbiter() -> ProactiveArbiter:
+    global proactive_arbiter
+    if proactive_arbiter is None:
+        min_silence = float(strip_quotes(os.getenv("PROACTIVE_MIN_SILENCE_SEC") or "") or "900")
+        min_interval = float(strip_quotes(os.getenv("PROACTIVE_MIN_INTERVAL_SEC") or "") or "1080")
+        proactive_arbiter = ProactiveArbiter(
+            min_silence_sec=min_silence,
+            min_proactive_interval_sec=min_interval,
+        )
+    return proactive_arbiter
+
+
+def get_dossier_store() -> PlayerDossierStore:
+    global dossier_store
+    if dossier_store is None:
+        dossier_store = PlayerDossierStore(persist_path=get_rag_settings().memory_dir / "dossiers.json")
+    return dossier_store
+
+
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
     """Startup: инициализируем роутер, корпус, Бог А, память T1/T2 и IdleDreamDaemon."""
     global bog_arthur, dream_router, trajectory_logger, _dream_daemon
+    global anti_repeat, mood_engine, proactive_arbiter, dossier_store
 
     main_router = LLMRouter.from_env(routes_env="LLM_ROUTES", fallback_default=True)
     d_router = LLMRouter.from_env(routes_env="DREAM_ROUTES", fallback_default=False)
@@ -207,6 +264,13 @@ async def app_lifespan(app: FastAPI):
 
     settings = get_rag_settings()
     trajectory_logger = TrajectoryLogger(settings.memory_dir)
+    anti_repeat = AntiRepeatTracker()
+    mood_engine = MoodEngine(persist_path=settings.memory_dir / "mood.json")
+    proactive_arbiter = ProactiveArbiter(
+        min_silence_sec=float(strip_quotes(os.getenv("PROACTIVE_MIN_SILENCE_SEC") or "") or "900"),
+        min_proactive_interval_sec=float(strip_quotes(os.getenv("PROACTIVE_MIN_INTERVAL_SEC") or "") or "1080"),
+    )
+    dossier_store = PlayerDossierStore(persist_path=settings.memory_dir / "dossiers.json")
 
     try:
         pipe = get_pipeline()
@@ -528,6 +592,44 @@ async def receive_events(body: EventsRequest):
     ]
 
     pipe = get_pipeline()
+    resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
+
+    # Signal-first ProactiveArbiter gate for pure server_pulse batches
+    is_proactive_turn = all(e.type == "server_pulse" for e in body.events)
+    proactive_kind = ""
+    if is_proactive_turn:
+        anchors: list[dict] = []
+        for ev in events_dicts:
+            p = ev.get("payload") or {}
+            if isinstance(p.get("anchors"), list):
+                anchors.extend(a for a in p["anchors"] if isinstance(a, dict))
+            elif isinstance(p.get("anchor"), dict):
+                anchors.append(p["anchor"])
+        decision = get_proactive_arbiter().evaluate(
+            anchors=anchors,
+            online_players=body.online_players,
+        )
+        if not decision.allowed or decision.anchor is None:
+            logger.info("Proactive pulse gated out: %s", decision.reason)
+            return EventsResponse(comment=None)
+        proactive_kind = str(decision.anchor.get("kind") or "pulse")
+        events_dicts = [
+            {
+                **events_dicts[0],
+                "payload": {"anchor": decision.anchor},
+            }
+        ]
+    else:
+        get_proactive_arbiter().record_activity()
+        try:
+            get_dossier_store().record_events(events_dicts, resolve_name=resolve_fn)
+        except Exception:
+            logger.exception("dossier record_events failed")
+
+    try:
+        get_mood_engine().on_events(events_dicts)
+    except Exception:
+        logger.exception("mood_engine on_events failed")
 
     chat_entries: list[tuple[str, str]] = []
     guide_snapshot: dict | None = None
@@ -558,6 +660,23 @@ async def receive_events(body: EventsRequest):
     except Exception:
         logger.exception("build_context failed — continuing without memory block")
 
+    # Dynamic user-tail cues (static system prompt prefix remains 100% cacheable!)
+    active_players: list[str] = []
+    for ev in events_dicts:
+        for cand in (
+            ev.get("player"),
+            (ev.get("payload") or {}).get("target"),
+            (ev.get("payload") or {}).get("nearest_player"),
+            ((ev.get("payload") or {}).get("anchor") or {}).get("player"),
+        ):
+            if isinstance(cand, str) and cand.strip() and cand not in active_players:
+                active_players.append(cand)
+    dynamic_hints: list[str] = [
+        get_mood_engine().prompt_hint(),
+        get_anti_repeat().build_hint(),
+        get_dossier_store().format_for_players(active_players or body.online_players, resolve_name=resolve_fn),
+    ]
+
     try:
         obs = await asyncio.to_thread(
             bog_arthur.observe_detailed,
@@ -565,16 +684,19 @@ async def receive_events(body: EventsRequest):
             body.online_players,
             memory_block or None,
             guide_context=guide_context,
+            dynamic_hints=dynamic_hints,
+            temp_delta=get_mood_engine().temperature_delta(),
         )
     except Exception as exc:
         logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)
         _safe_print(f"[observer] BogA.observe error: {exc}", flush=True)
         return EventsResponse(comment=None)
 
-    try:
-        pipe.remember_events(body.events)
-    except Exception:
-        logger.exception("remember_events failed")
+    if not is_proactive_turn:
+        try:
+            pipe.remember_events(body.events)
+        except Exception:
+            logger.exception("remember_events failed")
 
     if chat_entries and auto_extraction_enabled() and bog_arthur is not None:
         ext_router = dream_router if (dream_router and dream_router.ready) else bog_arthur.router
@@ -595,6 +717,9 @@ async def receive_events(body: EventsRequest):
     )
 
     if reply:
+        get_anti_repeat().record(reply)
+        if is_proactive_turn:
+            get_proactive_arbiter().record_proactive_sent(proactive_kind)
         try:
             pipe.remember_observer_reply(reply)
         except Exception:
@@ -606,6 +731,61 @@ async def receive_events(body: EventsRequest):
     _safe_print("[observer] BogA returned no comment; staying silent", flush=True)
     logger.warning("BogA returned no comment; staying silent")
     return EventsResponse(comment=None)
+
+
+@app.post("/feedback", dependencies=[Depends(require_events_auth)])
+async def submit_feedback(body: FeedbackRequest):
+    """Offline human rating for trajectories.jsonl (used by in-game /boga rate; never injected into live prompt)."""
+    try:
+        rec = get_trajectory_logger().rate_reply(
+            body.reply_id,
+            body.rating,
+            ideal_rewrite=body.ideal_rewrite,
+            note=body.note,
+            rated_by=body.rated_by,
+        )
+        return {"ok": True, **rec}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/boga/status", dependencies=[Depends(require_events_auth)])
+async def boga_status():
+    """Compact runtime snapshot for in-game /boga status command."""
+    mem = rag_status()
+    return {
+        "ok": True,
+        "model_id": getattr(bog_arthur, "model_id", None) if bog_arthur else None,
+        "mood": get_mood_engine().snapshot(),
+        "anti_repeat": get_anti_repeat().snapshot(),
+        "proactive": get_proactive_arbiter().snapshot(),
+        "t1_count": mem["t1_count"],
+        "t2_count": mem["t2_count"],
+        "dream_enabled": mem["dream_enabled"],
+        "dream_history_count": mem["dream_history_count"],
+        "last_reply_id": get_trajectory_logger().last_reply_id,
+        "dossiers": get_dossier_store().summary(limit=6),
+    }
+
+
+@app.post("/boga/dream", dependencies=[Depends(require_events_auth)])
+async def trigger_boga_dream(body: DreamTriggerRequest):
+    """Manual DreamEngine trigger for in-game /boga dream (OP)."""
+    return await asyncio.to_thread(
+        run_dream_action,
+        dry_run=body.dry_run,
+        rollback_id=body.rollback_id,
+    )
+
+
+@app.post("/boga/mood", dependencies=[Depends(require_events_auth)])
+async def set_boga_mood(body: MoodSetRequest):
+    """Manual canonical mode override for in-game /boga mood <ugar|pot|no_sweat|pohui> (OP)."""
+    try:
+        shift = get_mood_engine().set_mood(body.mood)
+        return {"ok": True, "shift": shift, "mood": get_mood_engine().snapshot()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 async def _auto_extract_core(router: LLMRouter, player: str, text: str) -> None:

@@ -157,6 +157,24 @@ def format_game_event(
         ch_txt = f" (глава «{chapter_title}»)" if chapter_title else ""
         return f"{who} закрыл ключевой квест «{qt}»{ch_txt}", mentioned
 
+    if etype == "server_pulse":
+        anchor = data.get("anchor")
+        if not isinstance(anchor, dict):
+            anchors = data.get("anchors")
+            anchor = anchors[0] if isinstance(anchors, list) and anchors and isinstance(anchors[0], dict) else {}
+        kind = str(anchor.get("kind") or "chat_silence")
+        if kind == "player_afk":
+            afk_who = res(str(anchor.get("player") or raw_who))
+            if afk_who and afk_who not in {"кто-то", "server"} and afk_who not in mentioned:
+                mentioned.append(afk_who)
+            mins = int(anchor.get("minutes") or 10)
+            return f"пульс сервера: {afk_who} стоит AFK уже {mins} мин", mentioned
+        if kind == "mishap_spree":
+            cnt = int(anchor.get("count") or 2)
+            return f"пульс сервера: за последние 10 мин уже {cnt} косяков (смерти/кабели)", mentioned
+        mins = int(anchor.get("minutes") or 15)
+        return f"пульс сервера: в чате тишина {mins} мин, можно коротко подколоть игроков", mentioned
+
     safe_payload = {k: v for k, v in data.items() if k not in {"guide_context", "guide_snapshot"}}
     extra = f" ({json.dumps(safe_payload, ensure_ascii=False)})" if safe_payload else ""
     return f"{who} -> {etype}{extra}", mentioned
@@ -279,6 +297,7 @@ class BogA:
         reticl_hits: list[RetICLHit] | None = None,
         memory_block: str | None = None,
         guide_context: str = "",
+        dynamic_hints: list[str] | None = None,
         nonce: str | None = None,
     ) -> str:
         parts: list[str] = []
@@ -291,6 +310,10 @@ class BogA:
             parts.append(f"[ПАМЯТЬ СЕРВЕРА]\n{memory_block.strip()}")
         if guide_context:
             parts.append(f"[ПОДСКАЗКА ПО ИГРЕ]\n{guide_context}")
+        for hint in dynamic_hints or []:
+            h = (hint or "").strip()
+            if h:
+                parts.append(h)
 
         parts.append("события в игре:\n" + spotlight_wrap(events_text, nonce=nonce))
         parts.append(
@@ -307,6 +330,7 @@ class BogA:
         reticl_hits: list[RetICLHit],
         memory_block: str | None,
         guide_context: str,
+        dynamic_hints: list[str] | None = None,
         temperature: float,
     ) -> tuple[str | None, str | None, str, int]:
         """Run healthy routes with reactive 403 degradation (full -> no_reticl -> zero_fewshots -> next route)."""
@@ -335,6 +359,7 @@ class BogA:
                     reticl_hits=hits,
                     memory_block=memory_block,
                     guide_context=guide_context,
+                    dynamic_hints=dynamic_hints,
                     nonce=nonce,
                 )
                 messages = [{"role": "system", "content": self.system}] + fs_msgs + [{"role": "user", "content": user_prompt}]
@@ -372,6 +397,8 @@ class BogA:
         memory_block: str | None = None,
         *,
         guide_context: str = "",
+        dynamic_hints: list[str] | None = None,
+        temp_delta: float = 0.0,
     ) -> ObserveResult:
         if not events:
             return ObserveResult(reply=None, model_used=None, stage="empty", latency_ms=0)
@@ -384,13 +411,15 @@ class BogA:
         if self.corpus.reticl is not None and self.corpus.reticl_k > 0:
             reticl_hits = self.corpus.reticl.search(events_text, top_k=self.corpus.reticl_k)
 
-        temp = choose_temperature(events_text, has_guide=bool(merged_guide), default_banter=self.temperature)
+        base_temp = choose_temperature(events_text, has_guide=bool(merged_guide), default_banter=self.temperature)
+        temp = base_temp if merged_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
         reply, model_used, stage, latency_ms = self._call_with_reactive_degradation(
             events_text,
             lorebook_block=lore_block,
             reticl_hits=reticl_hits,
             memory_block=memory_block,
             guide_context=merged_guide,
+            dynamic_hints=dynamic_hints,
             temperature=temp,
         )
         return ObserveResult(

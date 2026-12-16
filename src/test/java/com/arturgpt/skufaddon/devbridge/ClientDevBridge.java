@@ -185,13 +185,15 @@ public final class ClientDevBridge {
             }
 
             JsonArray saves = new JsonArray();
-            try {
-                List<LevelSummary> levels = mc.getLevelSource().loadLevelSummaries(
-                        mc.getLevelSource().findLevelCandidates()).getNow(List.of());
-                for (LevelSummary lvl : levels) {
-                    saves.add(lvl.getLevelId());
-                }
-            } catch (Throwable ignored) {}
+            if (mc.level == null) {
+                try {
+                    List<LevelSummary> levels = mc.getLevelSource().loadLevelSummaries(
+                            mc.getLevelSource().findLevelCandidates()).getNow(List.of());
+                    for (LevelSummary lvl : levels) {
+                        saves.add(lvl.getLevelId());
+                    }
+                } catch (Throwable ignored) {}
+            }
             out.add("saves", saves);
 
             JsonArray chat = new JsonArray();

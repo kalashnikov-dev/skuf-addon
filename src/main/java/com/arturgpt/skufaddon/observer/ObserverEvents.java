@@ -4,13 +4,16 @@ import com.arturgpt.skufaddon.SkufAddon;
 
 import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.DisplayInfo;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.ServerChatEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.AdvancementEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -19,7 +22,15 @@ import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModList;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * «Уши» наблюдателя.
@@ -30,27 +41,142 @@ import com.google.gson.JsonObject;
  */
 public final class ObserverEvents {
 
+    private static final int PULSE_INTERVAL_TICKS = 2400; // 2 минуты
+    private static final long AFK_THRESHOLD_MS = 10 * 60_000L;
+    private static final long SILENCE_THRESHOLD_MS = 15 * 60_000L;
+    private static final long MISHAP_WINDOW_MS = 10 * 60_000L;
+
+    private record PlayerActivity(BlockPos pos, long lastMovedMs) {}
+
+    private static final Map<UUID, PlayerActivity> PLAYER_ACTIVITY = new HashMap<>();
+    private static final Deque<Long> RECENT_MISHAPS = new ArrayDeque<>();
+    private static volatile long lastChatActivityMs = System.currentTimeMillis();
+    private int pulseTickCounter = 0;
+
     private ObserverEvents() {}
 
     public static void init() {
         MinecraftForge.EVENT_BUS.register(new ObserverEvents());
+        MinecraftForge.EVENT_BUS.addListener(ObserverCommand::onRegisterCommands);
         if (ModList.get().isLoaded("ftbquests")) {
             FtbQuestsBridge.registerMilestoneListeners();
         }
         SkufAddon.LOGGER.info(
                 "Observer events registered " +
-                        "(join=ordinary; death/report/tilt=critical; advancement/dimension/quests=notable; chat=always-analyze)");
+                        "(join=ordinary; death/report/tilt=critical; advancement/dimension/quests=notable; chat=always-analyze; /boga + server_pulse)");
+    }
+
+    /** Учитывает игровой косяк (смерть / плавка кабеля УТ) для якоря mishap_spree. */
+    public static void recordServerMishap() {
+        long now = System.currentTimeMillis();
+        synchronized (RECENT_MISHAPS) {
+            RECENT_MISHAPS.addLast(now);
+            pruneMishapsLocked(now);
+        }
+    }
+
+    private static int pruneAndCountMishaps(long now) {
+        synchronized (RECENT_MISHAPS) {
+            pruneMishapsLocked(now);
+            return RECENT_MISHAPS.size();
+        }
+    }
+
+    private static void pruneMishapsLocked(long now) {
+        while (!RECENT_MISHAPS.isEmpty() && (now - RECENT_MISHAPS.peekFirst()) > MISHAP_WINDOW_MS) {
+            RECENT_MISHAPS.removeFirst();
+        }
     }
 
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         ObserverInboundHttp.start(event.getServer());
+        lastChatActivityMs = System.currentTimeMillis();
+        PLAYER_ACTIVITY.clear();
+        synchronized (RECENT_MISHAPS) {
+            RECENT_MISHAPS.clear();
+        }
+        pulseTickCounter = 0;
     }
 
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
         ObserverInboundHttp.stop();
         ObserverHttpClient.clearPendingOnShutdown();
+        PLAYER_ACTIVITY.clear();
+    }
+
+    /**
+     * Лёгкий Signal-first пульс раз в 2 минуты (0 нагрузки):
+     * шлёт server_pulse только если есть реальный якорь (AFK > 10м, тишина > 15м, серия косяков >= 2).
+     */
+    @SubscribeEvent
+    public void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || !ObserverConfig.ENABLED.get()) {
+            return;
+        }
+        if (++pulseTickCounter < PULSE_INTERVAL_TICKS) {
+            return;
+        }
+        pulseTickCounter = 0;
+
+        MinecraftServer server = event.getServer();
+        if (server == null) {
+            return;
+        }
+        List<ServerPlayer> players = server.getPlayerList().getPlayers();
+        if (players.isEmpty()) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        JsonArray anchors = new JsonArray();
+
+        for (ServerPlayer p : players) {
+            UUID id = p.getUUID();
+            BlockPos pos = p.blockPosition();
+            PlayerActivity prev = PLAYER_ACTIVITY.get(id);
+            if (prev == null || !prev.pos().equals(pos)) {
+                PLAYER_ACTIVITY.put(id, new PlayerActivity(pos, now));
+            } else if ((now - prev.lastMovedMs()) >= AFK_THRESHOLD_MS) {
+                JsonObject afk = new JsonObject();
+                afk.addProperty("kind", "player_afk");
+                afk.addProperty("player", p.getGameProfile().getName());
+                afk.addProperty("minutes", (now - prev.lastMovedMs()) / 60_000L);
+                anchors.add(afk);
+            }
+        }
+
+        int mishaps = pruneAndCountMishaps(now);
+        if (mishaps >= 2) {
+            JsonObject spree = new JsonObject();
+            spree.addProperty("kind", "mishap_spree");
+            spree.addProperty("count", mishaps);
+            anchors.add(spree);
+        }
+
+        long silenceMs = now - lastChatActivityMs;
+        if (silenceMs >= SILENCE_THRESHOLD_MS) {
+            JsonObject silent = new JsonObject();
+            silent.addProperty("kind", "chat_silence");
+            silent.addProperty("minutes", silenceMs / 60_000L);
+            anchors.add(silent);
+        }
+
+        if (anchors.isEmpty()) {
+            return;
+        }
+
+        JsonObject payload = new JsonObject();
+        payload.add("anchors", anchors);
+        ObserverHttpClient.sendWorldEvent(
+                server,
+                null,
+                "server_pulse",
+                payload,
+                ObserverHttpClient.EventPriority.ORDINARY,
+                null,
+                null);
     }
 
     @SubscribeEvent
@@ -108,6 +234,8 @@ public final class ObserverEvents {
         }
 
         ServerPlayer player = event.getPlayer();
+        lastChatActivityMs = System.currentTimeMillis();
+        PLAYER_ACTIVITY.put(player.getUUID(), new PlayerActivity(player.blockPosition(), lastChatActivityMs));
         SkufAddon.LOGGER.info(
                 "[Observer] chat: {} -> '{}'", player.getGameProfile().getName(), raw);
 
@@ -159,6 +287,7 @@ public final class ObserverEvents {
         payload.addProperty("cause", cause);
 
         SkufAddon.LOGGER.info("[Observer] player died: {} ({})", player.getGameProfile().getName(), cause);
+        recordServerMishap();
 
         ObserverHttpClient.sendWorldEvent(
                 player.getServer(),

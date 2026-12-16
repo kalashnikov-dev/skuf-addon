@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * Тонкий HTTP-клиент: мод → Python sidecar.
@@ -481,6 +482,176 @@ public final class ObserverHttpClient {
                 server.execute(() -> broadcast(server, text));
             } catch (Exception e) {
                 SkufAddon.LOGGER.warn("[Observer] external chat failed: {}", e.toString());
+            }
+        });
+    }
+
+    /**
+     * Отправить оффлайн-оценку последней реплики Бога А (/boga rate good|bad [rewrite]).
+     */
+    public static void sendFeedbackAsync(
+                                         MinecraftServer server,
+                                         String rating,
+                                         @Nullable String idealRewrite,
+                                         String ratedBy,
+                                         Consumer<String> onResult) {
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            onResult.accept("[Бог А] Observer выключен в конфиге.");
+            return;
+        }
+        JsonObject body = new JsonObject();
+        body.addProperty("rating", rating);
+        body.addProperty("reply_id", "latest");
+        if (ratedBy != null && !ratedBy.isBlank()) {
+            body.addProperty("rated_by", ratedBy);
+        }
+        if (idealRewrite != null && !idealRewrite.isBlank()) {
+            body.addProperty("ideal_rewrite", idealRewrite.trim());
+        }
+        callJsonEndpointAsync(server, "POST", "/feedback", body, resp -> {
+            if (resp == null) {
+                onResult.accept("[Бог А] Не удалось достучаться до observer-service.");
+                return;
+            }
+            if (!resp.has("ok") || !resp.get("ok").getAsBoolean()) {
+                String err = resp.has("detail") ? resp.get("detail").getAsString() : resp.toString();
+                onResult.accept("[Бог А] Оценка не принята: " + err);
+                return;
+            }
+            String rid = resp.has("reply_id") ? resp.get("reply_id").getAsString() : "?";
+            onResult.accept("[Бог А] Оценка '" + rating + "' сохранена (reply_id=" + rid + ").");
+        });
+    }
+
+    /**
+     * Запросить сводку настроения, памяти T1/T2 и досье игроков (/boga status).
+     */
+    public static void fetchBogaStatusAsync(MinecraftServer server, Consumer<String> onResult) {
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            onResult.accept("[Бог А] Observer выключен в конфиге.");
+            return;
+        }
+        callJsonEndpointAsync(server, "GET", "/boga/status", null, resp -> {
+            if (resp == null) {
+                onResult.accept("[Бог А] observer-service недоступен.");
+                return;
+            }
+            String moodLabel = resp.has("mood") && resp.get("mood").isJsonObject() &&
+                    resp.getAsJsonObject("mood").has("label") ?
+                            resp.getAsJsonObject("mood").get("label").getAsString() : "?";
+            int t1 = resp.has("t1_count") ? resp.get("t1_count").getAsInt() : 0;
+            int t2 = resp.has("t2_count") ? resp.get("t2_count").getAsInt() : 0;
+            boolean dream = resp.has("dream_enabled") && resp.get("dream_enabled").getAsBoolean();
+            StringBuilder sb = new StringBuilder();
+            sb.append("[Бог А] Режим: ").append(moodLabel)
+                    .append(" | Память T1=").append(t1).append(" T2=").append(t2)
+                    .append(" | Dream=").append(dream ? "on" : "off");
+            if (resp.has("dossiers") && resp.get("dossiers").isJsonArray()) {
+                JsonArray arr = resp.getAsJsonArray("dossiers");
+                if (!arr.isEmpty()) {
+                    sb.append("\nДосье:");
+                    for (int i = 0; i < Math.min(arr.size(), 4); i++) {
+                        JsonObject d = arr.get(i).getAsJsonObject();
+                        sb.append("\n - ").append(d.get("name").getAsString())
+                                .append(": смертей=").append(d.get("deaths").getAsInt())
+                                .append(", рапортов=").append(d.get("reports_received").getAsInt())
+                                .append(", кабелей=").append(d.get("cables_melted").getAsInt());
+                    }
+                }
+            }
+            onResult.accept(sb.toString());
+        });
+    }
+
+    /**
+     * Ручной запуск цикла DreamEngine (/boga dream).
+     */
+    public static void triggerDreamAsync(MinecraftServer server, boolean dryRun, Consumer<String> onResult) {
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            onResult.accept("[Бог А] Observer выключен в конфиге.");
+            return;
+        }
+        JsonObject body = new JsonObject();
+        body.addProperty("dry_run", dryRun);
+        callJsonEndpointAsync(server, "POST", "/boga/dream", body, resp -> {
+            if (resp == null) {
+                onResult.accept("[Бог А] observer-service недоступен.");
+                return;
+            }
+            if (!resp.has("ok") || !resp.get("ok").getAsBoolean()) {
+                String err = resp.has("error") ? resp.get("error").getAsString() : resp.toString();
+                onResult.accept("[Бог А] Dream ошибка: " + err);
+                return;
+            }
+            int promoted = resp.has("promoted") ? resp.get("promoted").getAsInt() : 0;
+            int archived = resp.has("archived") ? resp.get("archived").getAsInt() : 0;
+            onResult.accept("[Бог А] Dream завершён: перенесено в T1=" + promoted + ", архивировано=" + archived);
+        });
+    }
+
+    /**
+     * Ручное переключение каноничного режима Бога А (/boga mood ugar|pot|no_sweat|pohui).
+     */
+    public static void setMoodAsync(MinecraftServer server, String moodCode, Consumer<String> onResult) {
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            onResult.accept("[Бог А] Observer выключен в конфиге.");
+            return;
+        }
+        JsonObject body = new JsonObject();
+        body.addProperty("mood", moodCode);
+        callJsonEndpointAsync(server, "POST", "/boga/mood", body, resp -> {
+            if (resp == null) {
+                onResult.accept("[Бог А] observer-service недоступен.");
+                return;
+            }
+            if (!resp.has("ok") || !resp.get("ok").getAsBoolean()) {
+                String err = resp.has("detail") ? resp.get("detail").getAsString() : resp.toString();
+                onResult.accept("[Бог А] Режим не переключён: " + err);
+                return;
+            }
+            String label = resp.has("mood") && resp.get("mood").isJsonObject() &&
+                    resp.getAsJsonObject("mood").has("label") ?
+                            resp.getAsJsonObject("mood").get("label").getAsString() : moodCode;
+            onResult.accept("[Бог А] Режим переключён: " + label);
+        });
+    }
+
+    private static void callJsonEndpointAsync(
+                                              MinecraftServer server,
+                                              String method,
+                                              String path,
+                                              @Nullable JsonObject body,
+                                              Consumer<@Nullable JsonObject> onJson) {
+        String baseUrl = ObserverConfig.BASE_URL.get();
+        String apiKey = ObserverConfig.API_KEY.get();
+        int timeoutSec = ObserverConfig.REQUEST_TIMEOUT_SECONDS.get();
+        byte[] bytes = body != null ? body.toString().getBytes(StandardCharsets.UTF_8) : new byte[0];
+
+        WORKER.execute(() -> {
+            JsonObject parsed = null;
+            try {
+                HttpRequest.Builder req = HttpRequest.newBuilder()
+                        .uri(URI.create(trimSlash(baseUrl) + path))
+                        .timeout(Duration.ofSeconds(timeoutSec))
+                        .header("Content-Type", "application/json; charset=utf-8");
+                if ("GET".equalsIgnoreCase(method)) {
+                    req.GET();
+                } else {
+                    req.POST(HttpRequest.BodyPublishers.ofByteArray(bytes));
+                }
+                if (apiKey != null && !apiKey.isBlank()) {
+                    req.header("Authorization", "Bearer " + apiKey);
+                }
+                HttpResponse<String> response = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString());
+                if (response.body() != null && !response.body().isBlank()) {
+                    parsed = JsonParser.parseString(response.body()).getAsJsonObject();
+                }
+            } catch (Exception e) {
+                SkufAddon.LOGGER.warn("[Observer] {} {} failed: {}", method, path, e.toString());
+            }
+            final JsonObject finalParsed = parsed;
+            if (server.isRunning()) {
+                server.execute(() -> onJson.accept(finalParsed));
             }
         });
     }

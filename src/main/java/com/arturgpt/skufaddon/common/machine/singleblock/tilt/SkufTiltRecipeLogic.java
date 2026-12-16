@@ -364,6 +364,7 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
                 gearExploded,
                 nearestSp != null ? nearestSp.getGameProfile().getName() : "none");
 
+        com.arturgpt.skufaddon.observer.ObserverEvents.recordServerMishap();
         ObserverHttpClient.sendWorldEvent(
                 sl.getServer(),
                 nearestSp,

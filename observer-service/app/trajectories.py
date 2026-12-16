@@ -24,6 +24,7 @@ class TrajectoryLogger:
         self.trajectories_path = self.memory_dir / "trajectories.jsonl"
         self.ratings_path = self.memory_dir / "ratings.jsonl"
         self._lock = threading.Lock()
+        self.last_reply_id: str | None = None
 
     def _append(self, path: Path, record: dict[str, Any]) -> None:
         with self._lock:
@@ -62,6 +63,8 @@ class TrajectoryLogger:
         }
         try:
             self._append(self.trajectories_path, record)
+            if reply and str(reply).strip():
+                self.last_reply_id = rid
         except Exception:
             logger.exception("Failed to append trajectory record")
         return rid
@@ -73,11 +76,14 @@ class TrajectoryLogger:
         *,
         ideal_rewrite: str | None = None,
         note: str | None = None,
+        rated_by: str | None = None,
     ) -> dict[str, Any]:
         rid = (reply_id or "").strip()
+        if rid.lower() in {"", "latest", "last"}:
+            rid = (self.last_reply_id or "").strip()
         rate = (rating or "").strip().lower()
         if not rid:
-            raise ValueError("reply_id is required")
+            raise ValueError("reply_id is required (no recent Bog A reply yet)")
         if rate not in VALID_RATINGS:
             raise ValueError(f"rating must be one of {sorted(VALID_RATINGS)}")
         record = {
@@ -85,6 +91,7 @@ class TrajectoryLogger:
             "rating": rate,
             "ideal_rewrite": (ideal_rewrite or "").strip() or None,
             "note": (note or "").strip() or None,
+            "rated_by": (rated_by or "").strip() or None,
             "ts": time.time(),
             "iso": datetime.now(timezone.utc).isoformat(),
         }

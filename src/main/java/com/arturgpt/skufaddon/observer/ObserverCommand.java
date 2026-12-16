@@ -1,0 +1,86 @@
+package com.arturgpt.skufaddon.observer;
+
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraftforge.event.RegisterCommandsEvent;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+
+/**
+ * Серверная команда /boga (приватный вывод вызвавшему, не засоряет общий чат):
+ * - /boga rate good
+ * - /boga rate bad [как надо было ответить]
+ * - /boga status
+ * - /boga mood <ugar|pot|no_sweat|pohui> (OP)
+ * - /boga dream (OP)
+ */
+public final class ObserverCommand {
+
+    private ObserverCommand() {}
+
+    public static void onRegisterCommands(RegisterCommandsEvent event) {
+        event.getDispatcher().register(
+                Commands.literal("boga")
+                        .then(Commands.literal("rate")
+                                .requires(src -> src.hasPermission(2))
+                                .then(Commands.literal("good")
+                                        .executes(ctx -> submitRating(ctx.getSource(), "good", null)))
+                                .then(Commands.literal("bad")
+                                        .executes(ctx -> submitRating(ctx.getSource(), "bad", null))
+                                        .then(Commands.argument("rewrite", StringArgumentType.greedyString())
+                                                .executes(ctx -> submitRating(
+                                                        ctx.getSource(),
+                                                        "bad",
+                                                        StringArgumentType.getString(ctx, "rewrite"))))))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> fetchStatus(ctx.getSource())))
+                        .then(Commands.literal("mood")
+                                .requires(src -> src.hasPermission(2))
+                                .then(Commands.literal("ugar")
+                                        .executes(ctx -> setMood(ctx.getSource(), "ugar")))
+                                .then(Commands.literal("pot")
+                                        .executes(ctx -> setMood(ctx.getSource(), "pot")))
+                                .then(Commands.literal("no_sweat")
+                                        .executes(ctx -> setMood(ctx.getSource(), "no_sweat")))
+                                .then(Commands.literal("pohui")
+                                        .executes(ctx -> setMood(ctx.getSource(), "pohui"))))
+                        .then(Commands.literal("dream")
+                                .requires(src -> src.hasPermission(2))
+                                .executes(ctx -> triggerDream(ctx.getSource(), false))));
+    }
+
+    private static int submitRating(CommandSourceStack src, String rating, String rewrite) {
+        String caller = src.getTextName();
+        ObserverHttpClient.sendFeedbackAsync(
+                src.getServer(),
+                rating,
+                rewrite,
+                caller,
+                msg -> src.sendSuccess(() -> Component.literal(msg), false));
+        return 1;
+    }
+
+    private static int fetchStatus(CommandSourceStack src) {
+        ObserverHttpClient.fetchBogaStatusAsync(
+                src.getServer(),
+                msg -> src.sendSuccess(() -> Component.literal(msg), false));
+        return 1;
+    }
+
+    private static int setMood(CommandSourceStack src, String moodCode) {
+        ObserverHttpClient.setMoodAsync(
+                src.getServer(),
+                moodCode,
+                msg -> src.sendSuccess(() -> Component.literal(msg), false));
+        return 1;
+    }
+
+    private static int triggerDream(CommandSourceStack src, boolean dryRun) {
+        ObserverHttpClient.triggerDreamAsync(
+                src.getServer(),
+                dryRun,
+                msg -> src.sendSuccess(() -> Component.literal(msg), false));
+        return 1;
+    }
+}

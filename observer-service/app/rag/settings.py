@@ -81,8 +81,8 @@ def get_rag_settings() -> RagSettings:
         corpus_dir=Path(corpus_raw).expanduser() if corpus_raw else None,
         reticl_k=int(_strip(os.getenv("RETICL_K")) or "0"),
         reticl_use_vectors=_bool("RETICL_USE_VECTORS", False),
-        dream_enabled=_bool("DREAM_ENABLED", False),
-        dream_idle_minutes=float(_strip(os.getenv("DREAM_IDLE_MINUTES")) or "60"),
+        dream_enabled=_bool("DREAM_ENABLED", True),
+        dream_idle_minutes=float(_strip(os.getenv("DREAM_IDLE_MINUTES")) or "45"),
         dream_min_interval_hours=float(_strip(os.getenv("DREAM_MIN_INTERVAL_HOURS")) or "6"),
     )
 
