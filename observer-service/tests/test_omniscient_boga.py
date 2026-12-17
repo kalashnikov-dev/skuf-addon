@@ -99,6 +99,7 @@ def test_events_factcheck_ledger_and_auto_peek_gating(monkeypatch, tmp_path) -> 
     monkeypatch.setenv("DREAM_ENABLED", "false")
     monkeypatch.setenv("AUTO_FACT_EXTRACTION", "false")
     monkeypatch.setenv("VOICE_ENABLED", "false")
+    monkeypatch.setenv("VISION_MEMORY_CAPTION", "false")
     monkeypatch.delenv("EVENTS_API_KEY", raising=False)
 
     get_rag_settings.cache_clear()
@@ -348,3 +349,34 @@ def test_recent_event_ledger_distinguishes_ingame_anchors_from_out_of_scope() ->
 
     # 4. When Arsen IS online -> NO contradiction
     assert check("арсен уебище ломает блоки тут рядом специально", online=["Dev", "Арсен"]) == ""
+
+
+def test_recent_event_ledger_disambiguates_vocative_vs_live_arthur() -> None:
+    from app.dossier import RecentEventLedger
+
+    ledger = RecentEventLedger(window_sec=900.0)
+    t0 = 1000.0
+    known = ["Dev", "Арсен", "Артур"]
+
+    def check(msg: str, online: list[str] | None = None) -> str:
+        return ledger.detect_contradictions(
+            [{"player": "Dev", "type": "chat", "payload": {"message": msg}}],
+            online if online is not None else ["Dev"],
+            known_players=known,
+            now=t0,
+        )
+
+    # Vocative questions to Bog A without '?' must NEVER trigger offline-Arthur contradiction
+    for msg in (
+        "артур ты в последний раз видел овцу или крипера",
+        "артур в последний раз ты видел крипера",
+        "артур, а ты крипера видел",
+    ):
+        assert check(msg) == "", msg
+
+    # 3rd-person assertions about live player Arthur while offline DO trigger contradiction
+    assert "[ПРОТИВОРЕЧИЕ" in check("артур убил крипера в пещере")
+    assert "[ПРОТИВОРЕЧИЕ" in check("артур, артур убил крипера в пещере")
+
+    # Once live player Arthur joins, 3rd-person statements about him are not contradictions
+    assert check("артур убил крипера в пещере", online=["Dev", "Артур"]) == ""

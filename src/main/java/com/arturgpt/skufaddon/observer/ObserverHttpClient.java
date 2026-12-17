@@ -413,6 +413,17 @@ public final class ObserverHttpClient {
                             announceTranscriptOnly(server, transcript.trim(), playerName, playerUuid,
                                     isPrivateHolder[0]);
                         }
+                        boolean visionReq = obj.has("vision_request") && !obj.get("vision_request").isJsonNull() &&
+                                obj.get("vision_request").getAsBoolean();
+                        if (visionReq && transcript != null && !transcript.isBlank()) {
+                            final String visionMsg = transcript.trim();
+                            server.execute(() -> {
+                                ServerPlayer sp = server.getPlayerList().getPlayer(playerUuid);
+                                if (sp != null && !sp.hasDisconnected()) {
+                                    ServerVisionAssembler.requestFromChat(sp, visionMsg);
+                                }
+                            });
+                        }
                     }
                     case "text" -> {
                         String comment = extractNullableString(obj, "comment");
@@ -548,6 +559,21 @@ public final class ObserverHttpClient {
             return;
         }
         String transcript = extractNullableString(parsed, "transcript");
+        boolean visionReq = parsed.has("vision_request") && !parsed.get("vision_request").isJsonNull() &&
+                parsed.get("vision_request").getAsBoolean();
+        if (visionReq && transcript != null && !transcript.isBlank()) {
+            final String visionMsg = transcript.trim();
+            final boolean privFlag = parsed.has("private") && !parsed.get("private").isJsonNull() &&
+                    parsed.get("private").getAsBoolean();
+            announceTranscriptOnly(server, visionMsg, playerName, playerUuid, privFlag);
+            server.execute(() -> {
+                ServerPlayer sp = server.getPlayerList().getPlayer(playerUuid);
+                if (sp != null && !sp.hasDisconnected()) {
+                    ServerVisionAssembler.requestFromChat(sp, visionMsg);
+                }
+            });
+            return;
+        }
         String comment = extractNullableString(parsed, "comment");
         boolean isPrivate = parsed.has("private") && !parsed.get("private").isJsonNull() &&
                 parsed.get("private").getAsBoolean();

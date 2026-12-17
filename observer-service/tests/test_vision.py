@@ -104,6 +104,8 @@ def test_fastapi_events_vision_with_guide_snapshot_no_base64_leak(
     monkeypatch.setenv("LLM_ROUTES", "kilo:nvidia/nemotron-3.5-super-vl:free")
     monkeypatch.setenv("DREAM_ENABLED", "false")
     monkeypatch.setenv("AUTO_FACT_EXTRACTION", "false")
+    monkeypatch.setenv("VOICE_ENABLED", "false")
+    monkeypatch.setenv("VISION_MEMORY_CAPTION", "false")
     monkeypatch.delenv("EVENTS_API_KEY", raising=False)
 
     from app import main as main_mod

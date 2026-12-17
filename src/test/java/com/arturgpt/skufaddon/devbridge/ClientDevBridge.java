@@ -3,6 +3,7 @@ package com.arturgpt.skufaddon.devbridge;
 import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.client.observer.VoiceClient;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
+import com.arturgpt.skufaddon.observer.VoiceCallManager;
 import com.arturgpt.skufaddon.observer.VoiceMicManager;
 
 import net.minecraft.client.KeyMapping;
@@ -512,6 +513,118 @@ public final class ClientDevBridge {
             res.addProperty("mic_mode", mode.code());
             return res;
         });
+    }
+
+    /** Injects a 16 kHz mono WAV file directly into the active /boga call WebSocket stream (dev-only). */
+    static JsonObject injectCallWav(String wavPath) throws Exception {
+        if (!isWriteAllowed()) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "Refusing write op on non-localhost multiplayer server");
+            return err;
+        }
+        if (wavPath == null || wavPath.isBlank()) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "Missing wav_path");
+            return err;
+        }
+        Path p = Path.of(wavPath);
+        if (!Files.isRegularFile(p)) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "WAV file not found: " + p);
+            return err;
+        }
+        byte[] pcmBytes;
+        try (var ais = javax.sound.sampled.AudioSystem.getAudioInputStream(p.toFile())) {
+            pcmBytes = ais.readAllBytes();
+        } catch (Exception ignored) {
+            byte[] wavBytes = Files.readAllBytes(p);
+            int dataOffset = findWavDataOffset(wavBytes);
+            if (dataOffset < 0 || dataOffset >= wavBytes.length) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Invalid/empty WAV file");
+                return err;
+            }
+            pcmBytes = java.util.Arrays.copyOfRange(wavBytes, dataOffset, wavBytes.length);
+        }
+        if (pcmBytes.length < 2) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "Invalid/empty WAV PCM payload");
+            return err;
+        }
+        short[] samples = new short[pcmBytes.length / 2];
+        java.nio.ByteBuffer.wrap(pcmBytes, 0, samples.length * 2)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .asShortBuffer()
+                .get(samples);
+
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            MinecraftServer server = mc.getSingleplayerServer();
+            if (server == null || mc.player == null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Not inside an active singleplayer world");
+                return err;
+            }
+            var uuid = mc.player.getUUID();
+            boolean inCall = VoiceCallManager.isPlayerInActiveCall(uuid);
+            Thread tx = new Thread(() -> {
+                int chunk = 960;
+                for (int off = 0; off < samples.length; off += chunk) {
+                    int end = Math.min(samples.length, off + chunk);
+                    short[] slice = java.util.Arrays.copyOfRange(samples, off, end);
+                    ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                    if (sp == null || sp.hasDisconnected()) {
+                        return;
+                    }
+                    VoiceCallManager.onAudioFrame(sp, slice);
+                    try {
+                        Thread.sleep(40L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                if (sp != null && !sp.hasDisconnected()) {
+                    VoiceCallManager.onAudioEnd(sp);
+                }
+            }, "skuf-devbridge-callwav");
+            tx.setDaemon(true);
+            tx.start();
+
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("samples", samples.length);
+            res.addProperty("in_call", inCall);
+            return res;
+        });
+    }
+
+    private static int findWavDataOffset(byte[] wav) {
+        if (wav.length < 44 || wav[0] != 'R' || wav[1] != 'I' || wav[2] != 'F' || wav[3] != 'F') {
+            return -1;
+        }
+        int pos = 12;
+        while (pos + 8 <= wav.length) {
+            int size = (wav[pos + 4] & 0xFF) |
+                    ((wav[pos + 5] & 0xFF) << 8) |
+                    ((wav[pos + 6] & 0xFF) << 16) |
+                    ((wav[pos + 7] & 0xFF) << 24);
+            if (wav[pos] == 'd' && wav[pos + 1] == 'a' && wav[pos + 2] == 't' && wav[pos + 3] == 'a') {
+                return pos + 8;
+            }
+            if (size < 0) {
+                break;
+            }
+            pos += 8 + size + (size & 1);
+        }
+        return -1;
     }
 
     private static String sanitizeLabel(String raw) {

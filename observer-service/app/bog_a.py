@@ -367,7 +367,7 @@ class BogA:
         ordered = healthy if healthy else list(self.router.routes)
         nonce = secrets.token_hex(3)
         eff_hints = list(dynamic_hints or [])
-        if image_b64:
+        if image_b64 and not any("[ВОПРОС ПО НЕДАВНЕМУ СКРИНШОТУ]" in h for h in eff_hints):
             eff_hints.append(
                 "[ЗРЕНИЕ] тебе прислали скрин из игры — прокомментируй что реально видишь на картинке "
                 "(постройки, машины, кабели, рельеф) своим голосом; если дан блок под прицелом, "
@@ -512,7 +512,7 @@ class BogA:
         temp = base_temp if merged_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
 
         eff_hints = list(dynamic_hints) if dynamic_hints else []
-        if image_b64:
+        if image_b64 and not any("[ВОПРОС ПО НЕДАВНЕМУ СКРИНШОТУ]" in h for h in eff_hints):
             eff_hints.append(
                 "[ЗРЕНИЕ] тебе прислали скрин из игры — прокомментируй что реально видишь на картинке "
                 "(постройки, машины, кабели, рельеф) своим голосом; если дан блок под прицелом, "

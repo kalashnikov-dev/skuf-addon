@@ -76,6 +76,43 @@ WAKE_WORD_RE = re.compile(
     r"\b(?:артур\w*|arthur\w*|artur\w*|бог\s*а|бога|богу|артурчик\w*|артюх\w*)\b",
     re.IGNORECASE | re.UNICODE,
 )
+_VOICE_ADDRESSED_VISION_RE = re.compile(
+    r"(?:бог\s*а|артур\w*|arthur\w*)\b[\s\S]{0,48}\b(?:зацен\w*|посмотр\w*|смотр\w*|глян\w*|оцен\w*|видиш\w*|скрин\w*)"
+    r"|\b(?:зацен\w*|посмотр\w*|смотр\w*|глян\w*|оцен\w*|видиш\w*|скрин\w*)[\s\S]{0,48}\b(?:бог\s*а|артур\w*|arthur\w*)",
+    re.IGNORECASE | re.UNICODE,
+)
+_VOICE_ADDRESSED_POINT_RE = re.compile(
+    r"(?:бог\s*а|артур\w*|arthur\w*)\b[\s\S]{0,36}\b(?:(?:а\s+)?(?:это\s+(?:ч[её]|что)(?:\s+такое)?|(?:что|ч[её])\s+это(?:\s+такое)?|что\s+передо\s+мной|ч[её]\s+тут))\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_VOICE_DIRECT_VISION_RE = re.compile(
+    r"\b(?:зацени|глянь|посмотри|смотри|оцени)\s+"
+    r"(?:сюда|на\s+это|базу|цех|постройк\w*|дом|машин\w*|кабел\w*|че\s+тут|что\s+тут|чё\s+тут|че\s+построил|что\s+построил)",
+    re.IGNORECASE | re.UNICODE,
+)
+_VOICE_FOLLOWUP_IMPERATIVE_RE = re.compile(
+    r"\b(?:посмотр\w*|смотр\w*|глян\w*|зацен\w*|оцен\w*)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_VOICE_PAST_VISUAL_RE = re.compile(
+    r"(?:\b(?:видел|увидел\w*|был[оаи]?|в\s+последний\s+раз|до\s+этого|только\s+что|какого\s+цвета|цветом)\b)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def is_voice_vision_trigger(text: str, *, is_followup: bool = False) -> bool:
+    """Return True if a spoken phrase asks Bog A to look at the player's screen."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    if _VOICE_ADDRESSED_VISION_RE.search(s) or _VOICE_DIRECT_VISION_RE.search(s):
+        return True
+    has_past_recall = bool(_VOICE_PAST_VISUAL_RE.search(s))
+    if is_followup and _VOICE_FOLLOWUP_IMPERATIVE_RE.search(s) and not has_past_recall:
+        return True
+    if _VOICE_ADDRESSED_POINT_RE.search(s) and not has_past_recall:
+        return True
+    return False
 
 
 def _parse_models(raw: str | None) -> tuple[str, ...]:
@@ -303,11 +340,21 @@ class VoiceSttService:
                 lambda self: getattr(self, "_all_tied_weights_keys", {})
             )
 
-            model = AutoModel.from_pretrained(
-                GIGAAM_MODEL_NAME,
-                revision=revision,
-                trust_remote_code=True,
-            )
+            try:
+                model = AutoModel.from_pretrained(
+                    GIGAAM_MODEL_NAME,
+                    revision=revision,
+                    trust_remote_code=True,
+                    local_files_only=True,
+                )
+            except OSError:
+                logger.info("GigaAM-v3 (%s) not in local cache — downloading once from HuggingFace", revision)
+                model = AutoModel.from_pretrained(
+                    GIGAAM_MODEL_NAME,
+                    revision=revision,
+                    trust_remote_code=True,
+                    local_files_only=False,
+                )
             use_cuda = (
                 self.gigaam_device == "cuda" or (self.gigaam_device == "auto" and torch.cuda.is_available())
             ) and torch.cuda.is_available()
@@ -315,6 +362,22 @@ class VoiceSttService:
                 model = model.to("cuda")
             self._gigaam_models[revision] = model
             return model
+
+    def warmup(self) -> list[str]:
+        """Preload configured local GigaAM models (zero Hub network calls when cached)."""
+        if not self.is_active() or not self._has_gigaam_deps():
+            return []
+        loaded: list[str] = []
+        for spec in self.models:
+            if not spec.lower().startswith("gigaam"):
+                continue
+            revision = (spec.split(":", 1)[1].strip() if ":" in spec else "") or "ctc"
+            t0 = time.perf_counter()
+            self._load_gigaam_model(revision)
+            ms = int((time.perf_counter() - t0) * 1000)
+            logger.info("VoiceSTT warmup ready: %s (%dms)", spec, ms)
+            loaded.append(spec)
+        return loaded
 
     def _transcribe_gigaam(self, wav_bytes: bytes, spec: str) -> str:
         revision = (spec.split(":", 1)[1].strip() if ":" in spec else "") or "ctc"

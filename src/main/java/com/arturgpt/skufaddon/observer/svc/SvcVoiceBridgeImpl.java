@@ -4,6 +4,7 @@ import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.observer.ObserverConfig;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
 import com.arturgpt.skufaddon.observer.SvcVoiceBridge;
+import com.arturgpt.skufaddon.observer.VoiceCallManager;
 import com.arturgpt.skufaddon.observer.VoiceMicManager;
 import com.arturgpt.skufaddon.observer.VoicePcmCodec;
 import com.arturgpt.skufaddon.observer.VoicePcmStreamBuffer;
@@ -98,8 +99,9 @@ public final class SvcVoiceBridgeImpl {
         if (mode == VoiceMicManager.MicMode.OFF) {
             return;
         }
+        boolean inCall = VoiceCallManager.isPlayerInActiveCall(uuid);
         long nowMs = System.currentTimeMillis();
-        if (VoiceMicManager.isEchoMuted(uuid, nowMs)) {
+        if (!inCall && VoiceMicManager.isEchoMuted(uuid, nowMs)) {
             return;
         }
 
@@ -115,6 +117,10 @@ public final class SvcVoiceBridgeImpl {
             try {
                 state.decoder.resetState();
             } catch (Exception ignored) {}
+            if (inCall) {
+                VoiceCallManager.onAudioEnd(player);
+                return;
+            }
             VoiceUtteranceBuffer.Utterance utt = state.buffer.flushIfReady();
             if (utt != null) {
                 dispatchUtterance(player, utt, mode);
@@ -124,6 +130,11 @@ public final class SvcVoiceBridgeImpl {
 
         short[] pcm48k = state.decoder.decode(opus);
         if (pcm48k == null || pcm48k.length == 0) {
+            return;
+        }
+        if (inCall) {
+            short[] pcm16k = VoicePcmCodec.downsample48kTo16k(pcm48k);
+            VoiceCallManager.onAudioFrame(player, pcm16k);
             return;
         }
         boolean whispering = event.getPacket().isWhispering();
@@ -257,7 +268,7 @@ public final class SvcVoiceBridgeImpl {
         if (delivered.isEmpty()) {
             return null;
         }
-        return new SvcStreamHandle(api, channel, delivered);
+        return new SvcStreamHandle(api, channel, delivered, true, 6_000L);
     }
 
     @Nullable
@@ -276,7 +287,42 @@ public final class SvcVoiceBridgeImpl {
         }
         channel.setCategory(SkufVoicechatPlugin.CATEGORY_ID);
         channel.addTarget(conn);
-        return new SvcStreamHandle(api, channel, Collections.singleton(target.getUUID()));
+        return new SvcStreamHandle(api, channel, Collections.singleton(target.getUUID()), true, 6_000L);
+    }
+
+    @Nullable
+    public static SvcVoiceBridge.StreamHandle openCallStream(
+                                                             MinecraftServer server,
+                                                             @Nullable ServerPlayer privateTarget) {
+        VoicechatServerApi api = SkufVoicechatPlugin.getServerApi();
+        if (api == null || server == null) {
+            return null;
+        }
+        StaticAudioChannel channel = api.createStaticAudioChannel(UUID.randomUUID());
+        if (channel == null) {
+            return null;
+        }
+        channel.setCategory(SkufVoicechatPlugin.CATEGORY_ID);
+        Set<UUID> delivered = new HashSet<>();
+        if (privateTarget != null) {
+            VoicechatConnection conn = api.getConnectionOf(privateTarget.getUUID());
+            if (conn != null && conn.isInstalled() && conn.isConnected()) {
+                channel.addTarget(conn);
+                delivered.add(privateTarget.getUUID());
+            }
+        } else {
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                VoicechatConnection conn = api.getConnectionOf(player.getUUID());
+                if (conn != null && conn.isInstalled() && conn.isConnected()) {
+                    channel.addTarget(conn);
+                    delivered.add(player.getUUID());
+                }
+            }
+        }
+        if (delivered.isEmpty()) {
+            return null;
+        }
+        return new SvcStreamHandle(api, channel, delivered, false, 0L);
     }
 
     private static final class SvcStreamHandle implements SvcVoiceBridge.StreamHandle {
@@ -284,15 +330,23 @@ public final class SvcVoiceBridgeImpl {
         private final VoicechatServerApi api;
         private final StaticAudioChannel channel;
         private final Set<UUID> delivered;
-        private final VoicePcmStreamBuffer buffer = new VoicePcmStreamBuffer();
+        private final boolean muteEcho;
+        private final VoicePcmStreamBuffer buffer;
         private volatile boolean started = false;
         @Nullable
         private volatile AudioPlayer audioPlayer;
 
-        SvcStreamHandle(VoicechatServerApi api, StaticAudioChannel channel, Set<UUID> delivered) {
+        SvcStreamHandle(
+                        VoicechatServerApi api,
+                        StaticAudioChannel channel,
+                        Set<UUID> delivered,
+                        boolean muteEcho,
+                        long idleAbortMs) {
             this.api = api;
             this.channel = channel;
             this.delivered = Collections.unmodifiableSet(new HashSet<>(delivered));
+            this.muteEcho = muteEcho;
+            this.buffer = new VoicePcmStreamBuffer(18L, idleAbortMs);
         }
 
         @Override
@@ -300,9 +354,11 @@ public final class SvcVoiceBridgeImpl {
             if (pcmBytes == null || pcmBytes.length < 2) {
                 return;
             }
-            long chunkMs = VoicePcmCodec.estimateDurationMs(pcmBytes.length, sampleRate);
-            for (UUID id : delivered) {
-                VoiceMicManager.muteEchoFor(id, chunkMs);
+            if (muteEcho) {
+                long chunkMs = VoicePcmCodec.estimateDurationMs(pcmBytes.length, sampleRate);
+                for (UUID id : delivered) {
+                    VoiceMicManager.muteEchoFor(id, chunkMs);
+                }
             }
             buffer.pushPcm(pcmBytes, sampleRate);
             if (!started) {
@@ -312,6 +368,11 @@ public final class SvcVoiceBridgeImpl {
                 player.startPlaying();
                 SkufAddon.LOGGER.info("[SVC] Started streaming StaticAudioChannel ({} targets)", delivered.size());
             }
+        }
+
+        @Override
+        public synchronized void flushForBargeIn() {
+            buffer.flushForBargeIn();
         }
 
         @Override

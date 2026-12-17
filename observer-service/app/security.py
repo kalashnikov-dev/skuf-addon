@@ -125,3 +125,88 @@ def check_memory_write_safety(text: str) -> tuple[bool, str]:
     if any(pat.search(s) for pat in _MEMORY_ABUSE_PATTERNS):
         return False, "insult_or_abuse"
     return True, "ok"
+
+
+_BOGA_NAME_PAT = r"(?:артур(?:чик)?|артура|артуру|артюх[аеу]?|arthur|artur|бог\s*а)"
+_LEAD_GREETING_RE = re.compile(
+    rf"^\s*(?:алл[оё]|ал[её]|эй|привет|здарова|слышь)[\s,!.]*(?:{_BOGA_NAME_PAT}[\s,!.]*)?(.*)$",
+    re.IGNORECASE | re.UNICODE,
+)
+_LEAD_VOCATIVE_RE = re.compile(
+    rf"^\s*{_BOGA_NAME_PAT}([\s,:!\.\-—]*)(.*)$",
+    re.IGNORECASE | re.UNICODE,
+)
+_TRAIL_VOCATIVE_RE = re.compile(
+    rf"^(.*?)\s+{_BOGA_NAME_PAT}[,!?\.\s]*$",
+    re.IGNORECASE | re.UNICODE,
+)
+_TRAIL_PREP_RE = re.compile(
+    r"(?:^|\s)(?:к|ко|про|у|с|со|для|от|на|о|об|обо|без|за|по)$",
+    re.IGNORECASE | re.UNICODE,
+)
+_VOCATIVE_STARTER_RE = re.compile(
+    rf"^(?:{_BOGA_NAME_PAT}\b|(?:а|и|но|да|ну|ты|тебе|тебя|твой|вы|вам|я|мне|меня|"
+    r"что|ч[её]|где|когда|куда|откуда|почему|зачем|кто|кого|кому|как|какой|какая|какое|какие|какого|каким|сколько|"
+    r"смотри|посмотри|глянь|зацени|оцени|скажи|помнишь|видишь|слышишь|не|по|в\s+последний\s+раз)\b)",
+    re.IGNORECASE | re.UNICODE,
+)
+_INTERROGATIVE_LEAD_RE = re.compile(
+    r"^\s*(?:(?:а|и|но)\s+)?(?:что|ч[её]|где|когда|куда|откуда|почему|зачем|кто|кого|кому|"
+    r"как|какой|какая|какое|какие|какого|каким|сколько|чей|чья|чь[её]|разве|неужели|может)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_INTERROGATIVE_2P_RE = re.compile(
+    r"(?:\b(?:ты|вы)\b[\s\S]{0,40}\b(?:помнишь|знаешь|видел[аи]?|увидел[аи]?|слышал[аи]?|думаешь|делаешь|можешь)\b"
+    r"|\bне\s+(?:помнишь|знаешь)\b)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def split_boga_address(text: str) -> tuple[bool, str]:
+    """Disambiguate vocative address to Bog A vs 3rd-person mention of a player named Arthur."""
+    cur = (text or "").strip()
+    if not cur:
+        return False, ""
+    addressed = False
+
+    # Bare greeting to Bog A (e.g. 'алло артур' -> '')
+    m_greet = _LEAD_GREETING_RE.match(cur)
+    if m_greet and re.search(_BOGA_NAME_PAT, cur, re.IGNORECASE | re.UNICODE):
+        if not (m_greet.group(1) or "").strip():
+            return True, ""
+
+    for _ in range(2):
+        m = _LEAD_VOCATIVE_RE.match(cur)
+        if not m:
+            break
+        punct, rest = m.group(1) or "", (m.group(2) or "").strip()
+        if not rest:
+            addressed = True
+            cur = ""
+            break
+        has_punct = any(ch in punct for ch in (",", ":", "!", "-", "—", "."))
+        if has_punct or _VOCATIVE_STARTER_RE.match(rest):
+            addressed = True
+            cur = rest
+        else:
+            break
+
+    if cur:
+        m_trail = _TRAIL_VOCATIVE_RE.match(cur)
+        if m_trail:
+            prefix = (m_trail.group(1) or "").strip()
+            if prefix and not _TRAIL_PREP_RE.search(prefix):
+                addressed = True
+                cur = prefix
+
+    return addressed, cur
+
+
+def is_interrogative_utterance(text: str) -> bool:
+    """Detect questions even when streaming CTC ASR omits '?'."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    if "?" in s:
+        return True
+    return bool(_INTERROGATIVE_LEAD_RE.match(s) or _INTERROGATIVE_2P_RE.search(s))

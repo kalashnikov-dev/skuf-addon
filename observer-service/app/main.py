@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -52,8 +52,15 @@ from app.rag.facts import GLOBAL_SCOPE, normalize_scope, private_scope  # noqa: 
 from app.rag.settings import get_rag_settings  # noqa: E402
 from app.router import LLMRouter  # noqa: E402
 from app.trajectories import TrajectoryLogger  # noqa: E402
+from app.voice_call import VoiceCallManager  # noqa: E402
 from app.voice_live import SAMPLE_RATE, ClauseBuffer, LiveVoiceService  # noqa: E402
-from app.voice_stt import VoiceSttService, should_trigger_voice_turn  # noqa: E402
+from app.voice_stt import VoiceSttService, is_voice_vision_trigger, should_trigger_voice_turn  # noqa: E402
+from app.vision_memory import (  # noqa: E402
+    VisionMemoryCache,
+    is_vision_followup_query,
+    select_frame_for_query,
+    summarize_vision_frame,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("observer")
@@ -71,6 +78,8 @@ dossier_store: PlayerDossierStore | None = None
 event_ledger: RecentEventLedger | None = None
 live_voice: LiveVoiceService | None = None
 voice_stt: VoiceSttService | None = None
+voice_call_manager: VoiceCallManager | None = None
+_vision_cache: VisionMemoryCache | None = None
 _last_voice_reply_ts: dict[str, float] = {}
 _turn_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 _voice_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
@@ -131,6 +140,10 @@ def mcp_enabled() -> bool:
     if _env_flag("MCP_ENABLED", "false"):
         return True
     return debug_endpoints_enabled()
+
+
+def vision_caption_enabled() -> bool:
+    return _env_flag("VISION_MEMORY_CAPTION", "true")
 
 
 def _extract_bearer_or_header(authorization: str | None, header_val: str | None) -> str | None:
@@ -194,6 +207,7 @@ class EventsResponse(BaseModel):
     voice_model: str | None = None
     private: bool = False
     recipient: str | None = None
+    vision_request: bool = False
 
 
 class ChatRequest(BaseModel):
@@ -261,6 +275,7 @@ class VoiceInputResponse(BaseModel):
     voice_model: str | None = None
     private: bool = False
     recipient: str | None = None
+    vision_request: bool = False
 
 
 def _generic_openai_configured() -> bool:
@@ -330,16 +345,100 @@ def get_voice_stt() -> VoiceSttService:
     return voice_stt
 
 
+def get_voice_call_manager() -> VoiceCallManager:
+    global voice_call_manager
+    if voice_call_manager is None:
+        voice_call_manager = VoiceCallManager.from_env()
+    return voice_call_manager
+
+
+def get_vision_cache() -> VisionMemoryCache:
+    global _vision_cache
+    if _vision_cache is None:
+        _vision_cache = VisionMemoryCache()
+    return _vision_cache
+
+
+def _resolve_vision_lookback(player: str, scope: str, query_text: str) -> tuple[str | None, str, str]:
+    """Return (image_b64_if_followup, image_mime, dynamic_hint) from recent vision ring buffer."""
+    cache = get_vision_cache()
+    frames = cache.recent(player=player, scope=scope)
+    if not frames:
+        return None, "image/jpeg", ""
+    latest = frames[-1]
+    followup = is_vision_followup_query(query_text)
+    hint_bits: list[str] = []
+    for snap in frames:
+        age = cache.age_sec(snap)
+        desc = snap.caption or snap.reply_hint or (f"под прицелом {snap.looking_at}" if snap.looking_at else "")
+        if desc:
+            when = f"{snap.wall_time}, " if snap.wall_time else ""
+            hint_bits.append(f"[НЕДАВНЕЕ ЗРЕНИЕ ({when}{age}с назад, {snap.player}): {desc}]")
+    attach_b64: str | None = None
+    attach_mime = latest.image_mime
+    if followup:
+        selected = select_frame_for_query(frames, query_text) or latest
+        attach_b64 = selected.image_b64
+        attach_mime = selected.image_mime
+        if attach_b64:
+            hint_bits.append(
+                "[ВОПРОС ПО НЕДАВНЕМУ СКРИНШОТУ] Игрок уточняет, что и когда ты видел до этого — "
+                "опирайся строго на вопрос игрока, приложенный кадр и таймлайн выше."
+            )
+    return attach_b64, attach_mime, "\n".join(hint_bits)
+
+
+async def _record_vision_memory(
+    router: Any,
+    player: str,
+    scope: str,
+    image_b64: str,
+    image_mime: str,
+    looking_at: str = "",
+) -> None:
+    """Background 1-line factual vision captioner (0 ms added to player reply latency)."""
+    try:
+        caption = ""
+        if router is not None and getattr(router, "ready", False):
+            caption = await asyncio.to_thread(
+                summarize_vision_frame,
+                router,
+                image_b64,
+                image_mime=image_mime,
+                looking_at=looking_at,
+            )
+        if not caption and looking_at:
+            caption = f"Под прицелом: {looking_at}"
+        if not caption:
+            return
+        get_vision_cache().set_caption(player=player, scope=scope, caption=caption)
+        pipe = get_pipeline()
+        if pipe.ready and pipe.session is not None:
+            pipe.session.add(
+                "event",
+                f"[ЗРЕНИЕ] Экран {player}: {caption}",
+                player=player,
+                event_type="vision_summary",
+                persist_vector=(pipe.semantic_ready and scope == GLOBAL_SCOPE),
+                scope=scope,
+            )
+        if scope == GLOBAL_SCOPE:
+            get_event_ledger().record_note("vision", f"Экран {player}: {caption}", player=player)
+    except Exception:
+        logger.debug("Background vision memory caption failed", exc_info=True)
+
+
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
     """Startup: инициализируем роутер, корпус, Бог А, память T1/T2 и IdleDreamDaemon."""
     global bog_arthur, dream_router, extract_router, trajectory_logger, _dream_daemon
-    global anti_repeat, mood_engine, proactive_arbiter, dossier_store, event_ledger, live_voice, voice_stt
+    global anti_repeat, mood_engine, proactive_arbiter, dossier_store, event_ledger, live_voice, voice_stt, voice_call_manager
 
     event_ledger = RecentEventLedger()
     proactive_arbiter = None
     live_voice = LiveVoiceService.from_env()
     voice_stt = VoiceSttService.from_env()
+    voice_call_manager = VoiceCallManager.from_env()
     _last_voice_reply_ts.clear()
     if not live_voice.configured() or not voice_stt.configured():
         warn_msg = (
@@ -423,9 +522,25 @@ async def app_lifespan(app: FastAPI):
         bool(strip_quotes(os.getenv("EVENTS_API_KEY") or "")),
         (os.getenv("SEND_CHAT_BACKEND") or "rcon"),
     )
+    stt_warmup_task: asyncio.Task[list[str]] | None = None
+    if _env_flag("VOICE_STT_PRELOAD", "true"):
+        async def _warmup_stt_bg() -> list[str]:
+            try:
+                loaded = await asyncio.to_thread(get_voice_stt().warmup)
+                if loaded:
+                    _safe_print(f"[observer] VoiceSTT warmup ready: {', '.join(loaded)}", flush=True)
+                return loaded
+            except Exception:
+                logger.warning("Background VoiceSTT warmup failed", exc_info=True)
+                return []
+
+        stt_warmup_task = asyncio.create_task(_warmup_stt_bg())
+
     try:
         yield
     finally:
+        if stt_warmup_task is not None and not stt_warmup_task.done():
+            stt_warmup_task.cancel()
         if _dream_daemon is not None:
             await _dream_daemon.stop()
             _dream_daemon = None
@@ -600,6 +715,7 @@ async def health():
         "mcp_enabled": mcp_enabled(),
         "voice": get_live_voice().snapshot(),
         "voice_stt": get_voice_stt().snapshot(),
+        "voice_call": get_voice_call_manager().status(),
     }
 
 
@@ -893,6 +1009,16 @@ async def receive_events(body: EventsRequest):
         return EventsResponse(comment=stub)
 
     vision_b64, vision_mime = _extract_valid_image(body.events)
+    raw_vision_present = vision_b64 is not None
+    vision_player = ""
+    vision_looking_at = ""
+    if raw_vision_present:
+        for e in body.events:
+            p_raw = e.payload if isinstance(e.payload, dict) else {}
+            if isinstance(p_raw.get("image_b64"), str) and p_raw["image_b64"].strip():
+                vision_player = e.player
+                vision_looking_at = str(p_raw.get("looking_at") or "").strip()
+                break
 
     # Strip raw base64 payloads from event dicts before passing into memory/dossier/logging
     events_dicts = []
@@ -999,7 +1125,27 @@ async def receive_events(body: EventsRequest):
         query_text = prep["query_text"]
         guide_context = prep["guide_context"]
         memory_block = prep["memory_block"]
-        dynamic_hints = prep["dynamic_hints"]
+        dynamic_hints = list(prep["dynamic_hints"])
+
+        if raw_vision_present and vision_player:
+            get_vision_cache().store(
+                player=vision_player,
+                scope=turn_scope,
+                image_b64=vision_b64 or "",
+                image_mime=vision_mime,
+                looking_at=vision_looking_at,
+            )
+        elif chat_entries:
+            look_b64, look_mime, look_hint = _resolve_vision_lookback(
+                chat_entries[0][0],
+                turn_scope,
+                query_text,
+            )
+            if look_hint:
+                dynamic_hints.append(look_hint)
+            if look_b64:
+                vision_b64 = look_b64
+                vision_mime = look_mime
 
         try:
             obs = await asyncio.to_thread(
@@ -1043,6 +1189,8 @@ async def receive_events(body: EventsRequest):
                 get_anti_repeat().record(reply)
             if is_proactive_turn or is_auto_peek_turn:
                 get_proactive_arbiter().record_proactive_sent(proactive_kind)
+            if raw_vision_present and vision_player:
+                get_vision_cache().set_reply_hint(player=vision_player, scope=turn_scope, reply_hint=reply)
             try:
                 pipe.remember_observer_reply(reply, scope=turn_scope)
             except Exception:
@@ -1056,10 +1204,23 @@ async def receive_events(body: EventsRequest):
         for pl, text in chat_entries:
             asyncio.create_task(_auto_extract_core(ext_router, pl, text, scope=turn_scope))
 
+    if raw_vision_present and reply and vision_player and vision_caption_enabled() and bog_arthur is not None:
+        asyncio.create_task(
+            _record_vision_memory(
+                bog_arthur.router,
+                vision_player,
+                turn_scope,
+                vision_b64 or "",
+                vision_mime,
+                vision_looking_at,
+            )
+        )
+
     if reply:
         _safe_print(f"[observer] comment ok ({obs.model_used}, {obs.latency_ms}ms): {reply[:120]}", flush=True)
         audio_b64: str | None = None
         audio_sr = 24000
+        audio_duration_s = 0.0
         voice_name: str | None = None
         voice_model: str | None = None
         voice_svc = get_live_voice()
@@ -1081,6 +1242,7 @@ async def receive_events(body: EventsRequest):
                 if vres.pcm:
                     audio_b64 = base64.b64encode(vres.pcm).decode("ascii")
                     audio_sr = vres.sample_rate
+                    audio_duration_s = float(getattr(vres, "duration_s", 0.0) or 0.0)
                     voice_name = vres.voice
                     voice_model = vres.model
                     _safe_print(
@@ -1095,6 +1257,9 @@ async def receive_events(body: EventsRequest):
             finally:
                 if voice_acquired and voice_lock.locked():
                     voice_lock.release()
+
+        if raw_vision_present and not is_auto_peek_turn and vision_player:
+            _last_voice_reply_ts[vision_player.strip().lower()] = time.time() + audio_duration_s
 
         return EventsResponse(
             comment=reply,
@@ -1146,6 +1311,7 @@ async def boga_status():
         "recent_ledger": get_event_ledger().snapshot(),
         "voice": get_live_voice().snapshot(),
         "voice_stt": get_voice_stt().snapshot(),
+        "voice_call": get_voice_call_manager().status(),
     }
 
 
@@ -1284,6 +1450,22 @@ async def receive_voice_input(body: VoiceInputRequest):
         flush=True,
     )
 
+    if is_voice_vision_trigger(stt_res.text, is_followup=(reason == "follow_up")):
+        _safe_print(
+            f"[observer] /voice/input {body.player}: vision_trigger ({stt_res.model}) -> {stt_res.text[:80]!r}",
+            flush=True,
+        )
+        return VoiceInputResponse(
+            transcript=stt_res.text,
+            triggered=True,
+            reason="vision_trigger",
+            stt_model=stt_res.model or None,
+            stt_latency_ms=stt_res.latency_ms,
+            private=bool(body.whispering),
+            recipient=body.player if body.whispering else None,
+            vision_request=True,
+        )
+
     payload: dict[str, Any] = {
         "message": stt_res.text,
         "voice_input": True,
@@ -1393,6 +1575,35 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             )
             return
 
+        if is_voice_vision_trigger(stt_res.text, is_followup=(reason == "follow_up")):
+            _safe_print(
+                f"[observer] /voice/input/stream {body.player}: vision_trigger ({stt_res.model}) -> {stt_res.text[:80]!r}",
+                flush=True,
+            )
+            yield _ndjson_line(
+                {
+                    "type": "meta",
+                    "triggered": True,
+                    "reason": "vision_trigger",
+                    "vision_request": True,
+                    "transcript": stt_res.text,
+                    "private": is_private_turn,
+                    "recipient": private_recipient,
+                    "stt_model": stt_res.model or None,
+                    "stt_latency_ms": stt_res.latency_ms,
+                }
+            )
+            yield _ndjson_line(
+                {
+                    "type": "done",
+                    "ttfa_ms": 0,
+                    "llm_latency_ms": 0,
+                    "total_ms": int((time.perf_counter() - t_req0) * 1000),
+                    "voice_duration_s": 0.0,
+                }
+            )
+            return
+
         _safe_print(
             f"[observer] /voice/input/stream {body.player} (whisper={is_private_turn}): "
             f"triggered ({reason}, {stt_res.model} {stt_res.latency_ms}ms) -> {stt_res.text[:100]!r}",
@@ -1491,6 +1702,14 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 is_private_turn=is_private_turn,
                 canon_sender=canon_sender,
             )
+            stream_hints = list(prep["dynamic_hints"])
+            look_b64, look_mime, look_hint = _resolve_vision_lookback(
+                body.player,
+                turn_scope,
+                stt_res.text,
+            )
+            if look_hint:
+                stream_hints.append(look_hint)
 
             loop = asyncio.get_running_loop()
             delta_q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
@@ -1503,8 +1722,10 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         ev_req.online_players,
                         prep["memory_block"] or None,
                         guide_context=prep["guide_context"],
-                        dynamic_hints=prep["dynamic_hints"],
+                        dynamic_hints=stream_hints,
                         temp_delta=get_mood_engine().temperature_delta(),
+                        image_b64=look_b64,
+                        image_mime=look_mime,
                         result_holder=result_holder,
                     ):
                         loop.call_soon_threadsafe(delta_q.put_nowait, ("delta", delta))
@@ -1698,6 +1919,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             await llm_task
             total_ms = int((time.perf_counter() - t_req0) * 1000)
             dur_s = round(total_audio_bytes / (SAMPLE_RATE * 2), 2)
+            if total_audio_bytes > 0 and player_key:
+                _last_voice_reply_ts[player_key] = max(_last_voice_reply_ts.get(player_key, 0.0), time.time() + dur_s)
             _safe_print(
                 f"[observer] /voice/input/stream done ({dur_s}s audio, chunks={seq}, "
                 f"ttfa={ttfa_ms}ms, total={total_ms}ms)",
@@ -1731,6 +1954,72 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 turn_lock.release()
 
     return StreamingResponse(_stream(), media_type="application/x-ndjson")
+
+
+@app.websocket("/voice/call")
+async def voice_call_websocket(ws: WebSocket):
+    """Direct bidirectional Gemini Live audio-to-audio call (/boga call)."""
+    expected = strip_quotes(os.getenv("EVENTS_API_KEY") or "")
+    auth_error: str | None = None
+    if expected:
+        token = _extract_bearer_or_header(
+            ws.headers.get("authorization"),
+            ws.headers.get("x-api-key"),
+        )
+        if token != expected:
+            auth_error = "Unauthorized"
+
+    mgr = get_voice_call_manager()
+    mood_snap = get_mood_engine().snapshot()
+    mood_code = str(mood_snap.get("current") or "ugar")
+    mood_label = str(mood_snap.get("label") or mood_snap.get("label_ru") or "Угар")
+    base_prompt = bog_arthur.corpus.soul_text if bog_arthur is not None else ""
+    resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname if bog_arthur is not None else None
+    pipe = get_pipeline()
+
+    async def _on_turn(speaker: str, user_text: str, model_text: str, scope: str, is_private: bool) -> None:
+        if model_text and not is_private:
+            get_anti_repeat().record(model_text)
+        if not is_private:
+            get_proactive_arbiter().record_activity()
+        if user_text and auto_extraction_enabled() and bog_arthur is not None:
+            ext_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
+            asyncio.create_task(_auto_extract_core(ext_router, speaker, user_text, scope=scope))
+
+    async def _on_vision_frame(speaker: str, scope: str, jpeg_b64: str, looking_at: str) -> None:
+        get_vision_cache().store(
+            player=speaker,
+            scope=scope,
+            image_b64=jpeg_b64,
+            image_mime="image/jpeg",
+            looking_at=looking_at,
+        )
+        if bog_arthur is not None:
+            asyncio.create_task(
+                _record_vision_memory(
+                    bog_arthur.router,
+                    speaker,
+                    scope,
+                    jpeg_b64,
+                    "image/jpeg",
+                    looking_at,
+                )
+            )
+
+    await mgr.handle_websocket(
+        ws,
+        resolve_name=resolve_fn,
+        base_prompt=base_prompt,
+        mood_code=mood_code,
+        mood_label=mood_label,
+        pipe=pipe,
+        guide=get_game_guide(),
+        ledger=get_event_ledger(),
+        dossier=get_dossier_store(),
+        on_turn_complete=_on_turn,
+        on_vision_frame=_on_vision_frame,
+        auth_error=auth_error,
+    )
 
 
 async def _auto_extract_core(router: LLMRouter, player: str, text: str, *, scope: str = GLOBAL_SCOPE) -> None:

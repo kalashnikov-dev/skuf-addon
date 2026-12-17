@@ -79,6 +79,10 @@ final class DevBridgeHttpServer {
                         body.get("mic_mode").getAsString() : "wake";
                 return ClientDevBridge.injectVoiceWav(wavPath, whispering, micMode);
             }));
+            http.createContext("/call_wav", ex -> handlePostWrite(ex, body -> {
+                String wavPath = body.has("wav_path") ? body.get("wav_path").getAsString() : "";
+                return ClientDevBridge.injectCallWav(wavPath);
+            }));
 
             http.setExecutor(Executors.newCachedThreadPool(r -> {
                 Thread t = new Thread(r, "skuf-client-devbridge");

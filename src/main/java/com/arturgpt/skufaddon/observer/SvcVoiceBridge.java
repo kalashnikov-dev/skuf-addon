@@ -24,6 +24,8 @@ public final class SvcVoiceBridge {
 
         void abort();
 
+        default void flushForBargeIn() {}
+
         Set<UUID> deliveredPlayers();
     }
 
@@ -72,6 +74,15 @@ public final class SvcVoiceBridge {
             return null;
         }
         return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.openPrivateStream(target);
+    }
+
+    /** Opens a long-lived call stream (no idle auto-close and no echo mute so native barge-in works). */
+    @Nullable
+    public static StreamHandle openCallStream(MinecraftServer server, @Nullable ServerPlayer privateTarget) {
+        if (!isSvcLoaded() || server == null) {
+            return null;
+        }
+        return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.openCallStream(server, privateTarget);
     }
 
     public static void onPlayerLogout(UUID playerUuid) {

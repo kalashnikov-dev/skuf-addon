@@ -17,6 +17,8 @@ from collections import Counter, deque
 from pathlib import Path
 from typing import Any, Callable
 
+from app.security import is_interrogative_utterance, split_boga_address
+
 logger = logging.getLogger("observer.dossier")
 
 _CABLE_CLAIM_RE = re.compile(
@@ -44,7 +46,7 @@ _OUT_OF_WORLD_RE = re.compile(
 )
 _IN_GAME_ANCHOR_RE = re.compile(
     r"\b(?:тут|здесь|рядом|в\s+игре|на\s+сервер\w*|на\s+базе|в\s+шахт\w*"
-    r"|в\s+незер\w*|в\s+аду|в\s+энде|в\s+майн\w*|в\s+чанке"
+    r"|в\s+незер\w*|в\s+аду|в\s+энде|в\s+майн\w*|в\s+чанке|в\s+пещер\w*"
     r"|блок\w*|сундук\w*|печк\w*|верстак\w*|руд\w*|кирк\w*"
     r"|крипер\w*|зомб\w*|скелет\w*|эндерм\w*|жител\w*|пиглин\w*|гаст\w*|визер\w*"
     r"|скуфит\w*|тильт\w*|реактор\w*|турбин\w*|генератор\w*|бойлер\w*|дробилк\w*|грег\w*|квест\w*)\b",
@@ -372,6 +374,26 @@ class RecentEventLedger:
             while len(self._entries) > self.max_items:
                 self._entries.popleft()
 
+    def record_note(self, kind: str, text: str, *, player: str = "", now: float | None = None) -> None:
+        """Record a neutral lifecycle or vision summary note into the sliding 15-min window."""
+        cleaned = " ".join((text or "").split()).strip()
+        if not cleaned:
+            return
+        ts = now if now is not None else time.time()
+        with self._lock:
+            self._prune_locked(ts)
+            self._entries.append(
+                {
+                    "ts": ts,
+                    "type": "note",
+                    "kind": (kind or "note").strip(),
+                    "player": (player or "").strip(),
+                    "text": cleaned[:160],
+                }
+            )
+            while len(self._entries) > self.max_items:
+                self._entries.popleft()
+
     def _stats_locked(self, now: float) -> dict[str, Any]:
         self._prune_locked(now)
         cables = 0
@@ -397,6 +419,10 @@ class RecentEventLedger:
                 notes.append(f"F8({e.get('reporter', '?')}->{e.get('target', '?')})")
             elif t == "quest_milestone":
                 quests += 1
+            elif t == "note":
+                txt = str(e.get("text") or "").strip()
+                if txt:
+                    notes.append(txt)
         return {
             "window_min": int(self.window_sec // 60),
             "cables": cables,
@@ -404,7 +430,7 @@ class RecentEventLedger:
             "deaths": deaths,
             "reports": reports,
             "quests": quests,
-            "notes": notes[-4:],
+            "notes": notes[-5:],
         }
 
     def format_factcheck_hint(
@@ -445,7 +471,7 @@ class RecentEventLedger:
             f"F8={st['reports']}, квесты={st['quests']}{tail}. "
             "Если в чате врут про аварию/смерть/F8/онлайн, чего тут нет — пали пиздёж.]"
         )
-        return hint[:390]
+        return hint[:480]
 
     def snapshot(self, now: float | None = None) -> dict[str, Any]:
         ts = now if now is not None else time.time()
@@ -491,13 +517,14 @@ class RecentEventLedger:
                 continue
             payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
             msg = str(payload.get("message") or "").strip()
-            if not msg or msg.endswith("?"):
+            _, claim_text = split_boga_address(msg)
+            if not claim_text or is_interrogative_utterance(claim_text):
                 continue
-            if _OUT_OF_WORLD_RE.search(msg):
+            if _OUT_OF_WORLD_RE.search(claim_text):
                 continue
 
             sender = resolve(str(ev.get("player") or "")).strip() or str(ev.get("player") or "игрок")
-            msg_low = msg.lower()
+            msg_low = claim_text.lower()
             offline_mentioned: list[str] = []
             for kp in known_clean:
                 kl = kp.lower()
@@ -508,19 +535,19 @@ class RecentEventLedger:
                     offline_mentioned.append(kp)
 
             reasons: list[str] = []
-            if _CABLE_CLAIM_RE.search(msg) and st["cables"] == 0 and st["gear"] == 0:
+            if _CABLE_CLAIM_RE.search(claim_text) and st["cables"] == 0 and st["gear"] == 0:
                 reasons.append(
                     "по логу сервера за 15 мин ни один кабель не сгорел и ничего не взорвалось (кабели=0, блоки=0)"
                 )
-            if _DEATH_CLAIM_RE.search(msg) and st["deaths"] == 0:
+            if _DEATH_CLAIM_RE.search(claim_text) and st["deaths"] == 0:
                 reasons.append("по логу сервера за 15 мин никто не умирал (смерти=0)")
-            if _F8_CLAIM_RE.search(msg) and st["reports"] == 0:
+            if _F8_CLAIM_RE.search(claim_text) and st["reports"] == 0:
                 reasons.append("по логу сервера за 15 мин не было ни одного рапорта F8 (F8=0)")
 
             if reasons:
                 for kp in offline_mentioned:
                     reasons.append(f"{kp} вообще сейчас НЕ онлайн (на сервере только: {online_txt})")
-            elif offline_mentioned and _IN_GAME_ANCHOR_RE.search(msg) and not _ABSENCE_OR_HYPOTHETICAL_RE.search(msg):
+            elif offline_mentioned and _IN_GAME_ANCHOR_RE.search(claim_text) and not _ABSENCE_OR_HYPOTHETICAL_RE.search(claim_text):
                 for kp in offline_mentioned:
                     reasons.append(
                         f"{kp} вообще сейчас НЕ онлайн (на сервере только: {online_txt}), "

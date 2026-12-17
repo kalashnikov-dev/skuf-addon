@@ -112,6 +112,7 @@ public final class ObserverEvents {
     public void onServerStopping(ServerStoppingEvent event) {
         ObserverInboundHttp.stop();
         ObserverHttpClient.clearPendingOnShutdown();
+        VoiceCallManager.shutdown();
         ServerVisionAssembler.clearAll();
         SvcVoiceBridge.shutdown();
         PLAYER_ACTIVITY.clear();
@@ -246,6 +247,7 @@ public final class ObserverEvents {
         }
 
         UUID uuid = event.getEntity().getUUID();
+        VoiceCallManager.onPlayerLogout(uuid);
         ServerVisionAssembler.onPlayerLogout(uuid);
         SvcVoiceBridge.onPlayerLogout(uuid);
         VoiceMicManager.clearPlayer(uuid);

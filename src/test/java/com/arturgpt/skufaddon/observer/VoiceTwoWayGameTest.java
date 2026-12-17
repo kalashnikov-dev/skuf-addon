@@ -15,6 +15,7 @@ import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -213,6 +214,134 @@ public final class VoiceTwoWayGameTest {
                     !obj.has("wav_b64")) {
                 helper.fail("Unexpected /voice/input payload (" + ignored + "): " + obj);
             }
+        });
+    }
+
+    @GameTest(batch = "observer_voice_two_way", template = "empty_5x5", timeoutTicks = 60)
+    public static void callBargeInBufferAndWsUriAndCommands(GameTestHelper helper) {
+        // 1. VoicePcmCodec.shortsToLeBytes round-trip
+        short[] samples = new short[] { 1234, -5678, 0, 32000 };
+        byte[] le = VoicePcmCodec.shortsToLeBytes(samples);
+        if (le.length != 8) {
+            helper.fail("Expected 8 LE bytes, got " + le.length);
+            return;
+        }
+        ByteBuffer bb = ByteBuffer.wrap(le).order(ByteOrder.LITTLE_ENDIAN);
+        for (short expected : samples) {
+            if (bb.getShort() != expected) {
+                helper.fail("shortsToLeBytes round-trip mismatch");
+                return;
+            }
+        }
+
+        // 2. VoicePcmStreamBuffer barge-in + infinite idleAbortMs (0L)
+        VoicePcmStreamBuffer callBuf = new VoicePcmStreamBuffer(2L, 0L);
+        byte[] frame24k = new byte[1920];
+        callBuf.pushPcm(frame24k, 24_000);
+        callBuf.pushPcm(frame24k, 24_000);
+        if (callBuf.queuedFrameCount() <= 0) {
+            helper.fail("Expected queued frames before barge-in flush");
+            return;
+        }
+        callBuf.flushForBargeIn();
+        if (callBuf.isClosed() || callBuf.queuedFrameCount() != 0) {
+            helper.fail("flushForBargeIn must clear queue while keeping stream open");
+            return;
+        }
+        short[] idleFrame = callBuf.get();
+        if (idleFrame == null || idleFrame.length != VoicePcmCodec.SVC_FRAME_SAMPLES) {
+            helper.fail("Call buffer with idleAbortMs=0 must return silence instead of null EOF");
+            return;
+        }
+        callBuf.pushPcm(frame24k, 24_000);
+        callBuf.pushPcm(frame24k, 24_000);
+        if (callBuf.queuedFrameCount() <= 0) {
+            helper.fail("Expected call buffer to accept new PCM after barge-in");
+            return;
+        }
+        callBuf.abort();
+
+        // 3. VoiceCallManager WS URI builder & status & commands
+        URI ws1 = VoiceCallManager.buildCallWsUri("http://127.0.0.1:8088/");
+        URI ws2 = VoiceCallManager.buildCallWsUri("https://boga.example.com/api/");
+        if (!"ws://127.0.0.1:8088/voice/call".equals(ws1.toString()) ||
+                !"wss://boga.example.com/api/voice/call".equals(ws2.toString())) {
+            helper.fail("Unexpected WS URIs: " + ws1 + " / " + ws2);
+            return;
+        }
+        if (VoiceCallManager.isPlayerInActiveCall(UUID.randomUUID())) {
+            helper.fail("Unexpected active call when idle");
+            return;
+        }
+        MinecraftServer server = helper.getLevel().getServer();
+        var src = server.createCommandSourceStack();
+        int statusRc = server.getCommands().performPrefixedCommand(src, "/boga call status");
+        int hangupRc = server.getCommands().performPrefixedCommand(src, "/boga hangup");
+        if (statusRc <= 0 && hangupRc <= 0) {
+            helper.fail("Expected /boga call status or /boga hangup command registered");
+            return;
+        }
+
+        // 4. Voice Vision triggers ("вот артур смотри" / "артур зацени")
+        if (!ServerVisionAssembler.isVisionTrigger("вот артур смотри") ||
+                !ServerVisionAssembler.isVisionTrigger("артур зацени")) {
+            helper.fail("Expected voice vision triggers to match 'вот артур смотри' and 'артур зацени'");
+            return;
+        }
+
+        helper.succeed();
+    }
+
+    @GameTest(batch = "observer_voice_two_way", template = "empty_5x5", timeoutTicks = 120)
+    public static void voiceStreamVisionRequestHandledCleanly(GameTestHelper helper) {
+        CopyOnWriteArrayList<JsonObject> captured = new CopyOnWriteArrayList<>();
+        HttpServer mock;
+        try {
+            mock = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (IOException e) {
+            helper.fail("Failed to bind mock HTTP server: " + e);
+            return;
+        }
+        mock.createContext("/voice/input/stream", ex -> {
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            try {
+                captured.add(JsonParser.parseString(body).getAsJsonObject());
+            } catch (Exception ignored) {}
+            String ndjson = "{\"type\":\"meta\",\"triggered\":true,\"reason\":\"vision_trigger\",\"vision_request\":true,\"transcript\":\"артур зацени\",\"private\":false}\n" +
+                    "{\"type\":\"done\",\"ttfa_ms\":0,\"llm_latency_ms\":0,\"total_ms\":5,\"voice_duration_s\":0.0}\n";
+            byte[] resp = ndjson.getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/x-ndjson");
+            ex.sendResponseHeaders(200, resp.length);
+            ex.getResponseBody().write(resp);
+            ex.close();
+        });
+        mock.start();
+
+        boolean prevEnabled = ObserverConfig.ENABLED.get();
+        String prevUrl = ObserverConfig.BASE_URL.get();
+        ObserverConfig.ENABLED.set(true);
+        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + mock.getAddress().getPort());
+
+        MinecraftServer server = helper.getLevel().getServer();
+        byte[] wav = VoicePcmCodec.encodeWav16k(new short[8000]);
+        ObserverHttpClient.sendVoiceInputPayload(
+                server,
+                "Dev",
+                UUID.randomUUID(),
+                wav,
+                false,
+                VoiceMicManager.MicMode.WAKE,
+                "minecraft:overworld",
+                new BlockPos(1, 64, 2));
+
+        helper.succeedWhen(() -> {
+            if (captured.isEmpty()) {
+                helper.fail("Waiting for /voice/input/stream");
+                return;
+            }
+            mock.stop(0);
+            ObserverConfig.ENABLED.set(prevEnabled);
+            ObserverConfig.BASE_URL.set(prevUrl);
         });
     }
 }

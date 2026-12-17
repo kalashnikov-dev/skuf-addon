@@ -137,4 +137,14 @@ public final class VoicePcmCodec {
         long samples = pcmBytes / 2L;
         return Math.max(0L, (samples * 1000L) / sampleRate);
     }
+
+    /** Encode mono PCM16 short samples as little-endian bytes for WebSocket streaming. */
+    public static byte[] shortsToLeBytes(short[] pcm) {
+        if (pcm == null || pcm.length == 0) {
+            return new byte[0];
+        }
+        byte[] out = new byte[pcm.length * 2];
+        ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm);
+        return out;
+    }
 }

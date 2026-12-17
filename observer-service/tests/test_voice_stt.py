@@ -375,3 +375,179 @@ def test_voice_stt_gigaam_and_groq_routing_with_fallback() -> None:
     r3 = svc.transcribe(wav)
     assert r3.model == "gemini:gemini-transcribe-1"
     assert r3.text == "Артур, где скуфит?"
+
+
+def test_is_voice_vision_trigger_and_stream_vision_shortcut(monkeypatch, tmp_path: Path) -> None:
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app import main as main_mod
+    from app.rag.pipeline import get_pipeline
+    from app.rag.settings import get_rag_settings
+    from app.voice_stt import SttResult, is_voice_vision_trigger
+
+    assert is_voice_vision_trigger("артур зацени") is True
+    assert is_voice_vision_trigger("вот артур смотри") is True
+    assert is_voice_vision_trigger("бог а глянь на базу") is True
+    assert is_voice_vision_trigger("зацени что построил") is True
+    assert is_voice_vision_trigger("артур где скуфит") is False
+    assert is_voice_vision_trigger("артур ты долбоёб") is False
+    assert is_voice_vision_trigger("алло артур") is False
+
+    monkeypatch.setenv("MEMORY_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_ROUTES", "kilo:nvidia/nemotron-3.5-super-vl:free")
+    monkeypatch.setenv("DREAM_ENABLED", "false")
+    monkeypatch.setenv("AUTO_FACT_EXTRACTION", "false")
+    monkeypatch.setenv("VOICE_ENABLED", "false")
+    monkeypatch.delenv("EVENTS_API_KEY", raising=False)
+
+    get_rag_settings.cache_clear()
+    get_pipeline.cache_clear()
+
+    wav_b64 = base64.b64encode(_make_wav_bytes()).decode("ascii")
+
+    class FakeStt:
+        def is_active(self) -> bool:
+            return True
+
+        def configured(self) -> bool:
+            return True
+
+        def transcribe(self, wav_bytes: bytes) -> SttResult:
+            return SttResult(text="артур зацени", model="gigaam:ctc", latency_ms=25)
+
+        def snapshot(self) -> dict:
+            return {"active": True, "configured": True}
+
+    with TestClient(main_mod.app) as client:
+        monkeypatch.setattr(main_mod, "voice_stt", FakeStt())
+        with client.stream(
+            "POST",
+            "/voice/input/stream",
+            json={"player": "Dev", "wav_b64": wav_b64, "mic_mode": "wake"},
+        ) as resp:
+            assert resp.status_code == 200
+            events = [json.loads(line) for line in resp.iter_lines() if line.strip()]
+
+        assert events[0]["type"] == "meta"
+        assert events[0]["triggered"] is True
+        assert events[0]["vision_request"] is True
+        assert events[0]["reason"] == "vision_trigger"
+        assert events[-1]["type"] == "done"
+        assert not any(ev["type"] == "text" for ev in events)
+
+    get_pipeline.cache_clear()
+    get_rag_settings.cache_clear()
+
+
+def test_voice_vision_trigger_followup_and_addressed_object_queries(monkeypatch, tmp_path: Path) -> None:
+    import json
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from app import main as main_mod
+    from app.rag.pipeline import get_pipeline
+    from app.rag.settings import get_rag_settings
+    from app.voice_stt import SttResult, is_voice_vision_trigger
+
+    assert is_voice_vision_trigger("смотри", is_followup=True) is True
+    assert is_voice_vision_trigger("по братски ответь что это такое смотри", is_followup=True) is True
+    assert is_voice_vision_trigger("артур а это че такое") is True
+    assert is_voice_vision_trigger("артур что это такое") is True
+    assert is_voice_vision_trigger("артур что это") is True
+    assert is_voice_vision_trigger("артур а что это") is True
+    assert is_voice_vision_trigger("артур че это") is True
+    assert is_voice_vision_trigger("артур что это было") is False
+    assert is_voice_vision_trigger("смотри", is_followup=False) is False
+    assert is_voice_vision_trigger("а что ты увидел только что", is_followup=True) is False
+    assert is_voice_vision_trigger("артура в последний раз ты овцу какого цвета видел", is_followup=False) is False
+
+    monkeypatch.setenv("MEMORY_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_ROUTES", "kilo:nvidia/nemotron-3.5-super-vl:free")
+    monkeypatch.setenv("DREAM_ENABLED", "false")
+    monkeypatch.setenv("AUTO_FACT_EXTRACTION", "false")
+    monkeypatch.setenv("VOICE_ENABLED", "false")
+    monkeypatch.delenv("EVENTS_API_KEY", raising=False)
+    get_rag_settings.cache_clear()
+    get_pipeline.cache_clear()
+
+    wav_b64 = base64.b64encode(_make_wav_bytes()).decode("ascii")
+
+    class FakeStt:
+        def is_active(self) -> bool:
+            return True
+
+        def configured(self) -> bool:
+            return True
+
+        def transcribe(self, wav_bytes: bytes) -> SttResult:
+            return SttResult(text="смотри", model="gigaam:ctc", latency_ms=20)
+
+        def snapshot(self) -> dict:
+            return {"active": True, "configured": True}
+
+    with TestClient(main_mod.app) as client:
+        monkeypatch.setattr(main_mod, "voice_stt", FakeStt())
+        main_mod._last_voice_reply_ts["dev"] = time.time()
+        with client.stream(
+            "POST",
+            "/voice/input/stream",
+            json={"player": "Dev", "wav_b64": wav_b64, "mic_mode": "wake"},
+        ) as resp:
+            assert resp.status_code == 200
+            events = [json.loads(line) for line in resp.iter_lines() if line.strip()]
+
+        assert events[0]["type"] == "meta"
+        assert events[0]["triggered"] is True
+        assert events[0]["vision_request"] is True
+
+
+def test_gigaam_offline_first_cache_and_warmup(monkeypatch) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    from app import voice_stt as vstt
+
+    calls: list[dict] = []
+    fail_local = {"flag": False}
+
+    class FakeAutoModel:
+        @classmethod
+        def from_pretrained(cls, name: str, **kwargs):
+            calls.append({"name": name, **kwargs})
+            if fail_local["flag"] and kwargs.get("local_files_only"):
+                raise OSError("not cached yet")
+            return SimpleNamespace(to=lambda dev: SimpleNamespace(device=dev))
+
+    fake_torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+    fake_modeling_utils = SimpleNamespace(PreTrainedModel=type("PTM", (), {}))
+    fake_transformers = SimpleNamespace(AutoModel=FakeAutoModel, modeling_utils=fake_modeling_utils)
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+    monkeypatch.setitem(sys.modules, "transformers.modeling_utils", fake_modeling_utils)
+    monkeypatch.setattr(vstt.VoiceSttService, "_has_gigaam_deps", staticmethod(lambda: True))
+
+    # 1. Warmup on disabled service or non-gigaam models is a no-op
+    assert vstt.VoiceSttService(enabled=False, models=("gigaam:ctc",)).warmup() == []
+    assert vstt.VoiceSttService(enabled=True, models=("groq:whisper-large-v3-turbo",)).warmup() == []
+    assert calls == []
+
+    # 2. Cached hit: calls from_pretrained ONCE with local_files_only=True (zero network checks!)
+    svc = vstt.VoiceSttService(enabled=True, models=("gigaam:ctc", "gemini-3.5-flash-lite"), gigaam_device="cpu")
+    loaded = svc.warmup()
+    assert loaded == ["gigaam:ctc"]
+    assert len(calls) == 1
+    assert calls[0]["local_files_only"] is True
+    assert calls[0]["revision"] == "ctc"
+
+    # 3. Cache miss: OSError triggers one-time download fallback (local_files_only=False)
+    calls.clear()
+    fail_local["flag"] = True
+    svc2 = vstt.VoiceSttService(enabled=True, models=("gigaam:ctc",), gigaam_device="cpu")
+    assert svc2.warmup() == ["gigaam:ctc"]
+    assert len(calls) == 2
+    assert calls[0]["local_files_only"] is True
+    assert calls[1]["local_files_only"] is False

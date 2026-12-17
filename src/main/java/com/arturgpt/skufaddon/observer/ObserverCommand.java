@@ -20,6 +20,8 @@ import com.mojang.brigadier.arguments.StringArgumentType;
  * - /boga mic <status|wake|always|off>
  * - /boga peek <status|on|off|now>
  * - /boga dm <сообщение> (личка с Богом А)
+ * - /boga call [all|status] (прямой голосовой созвон Live API)
+ * - /boga hangup (завершить звонок)
  */
 public final class ObserverCommand {
 
@@ -99,7 +101,15 @@ public final class ObserverCommand {
                                 .then(Commands.argument("message", StringArgumentType.greedyString())
                                         .executes(ctx -> sendPrivateDm(
                                                 ctx.getSource(),
-                                                StringArgumentType.getString(ctx, "message"))))));
+                                                StringArgumentType.getString(ctx, "message")))))
+                        .then(Commands.literal("call")
+                                .executes(ctx -> startVoiceCall(ctx.getSource(), false))
+                                .then(Commands.literal("all")
+                                        .executes(ctx -> startVoiceCall(ctx.getSource(), true)))
+                                .then(Commands.literal("status")
+                                        .executes(ctx -> reportCallStatus(ctx.getSource()))))
+                        .then(Commands.literal("hangup")
+                                .executes(ctx -> hangupVoiceCall(ctx.getSource()))));
     }
 
     private static int submitRating(CommandSourceStack src, String rating, String rewrite) {
@@ -258,6 +268,27 @@ public final class ObserverCommand {
             return 0;
         }
         ObserverEvents.dispatchPrivateDm(player, clean);
+        return 1;
+    }
+
+    private static int startVoiceCall(CommandSourceStack src, boolean broadcastAll) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendFailure(Component.literal("[Бог А] Команда /boga call доступна только игроку."));
+            return 0;
+        }
+        return VoiceCallManager.startCall(player, broadcastAll) ? 1 : 0;
+    }
+
+    private static int reportCallStatus(CommandSourceStack src) {
+        src.sendSuccess(() -> Component.literal(VoiceCallManager.getStatusText()), false);
+        return 1;
+    }
+
+    private static int hangupVoiceCall(CommandSourceStack src) {
+        ServerPlayer requester = src.getEntity() instanceof ServerPlayer p ? p : null;
+        if (!VoiceCallManager.hangup(requester, "command")) {
+            src.sendSuccess(() -> Component.literal("[Бог А] Сейчас активного звонка нет."), false);
+        }
         return 1;
     }
 }

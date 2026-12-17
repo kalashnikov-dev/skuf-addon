@@ -17,6 +17,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
@@ -41,18 +42,19 @@ public final class ServerVisionAssembler {
 
     public static final String AUTO_PEEK_PREFIX = "__AUTO_PEEK__:";
     public static final String FORCE_PEEK_PREFIX = "__FORCE_PEEK__:";
+    public static final String LIVE_CALL_PREFIX = "__LIVE_CALL__:";
 
     private static volatile long cooldownMs = DEFAULT_COOLDOWN_MS;
     private static volatile long testAutoPeekCooldownMs = -1L;
     private static volatile long lastAutoPeekMs = 0L;
 
     private static final Pattern BOGA_ADDRESSED_VISION = Pattern.compile(
-            "(?:бог\\s*а|артур)[\\s\\S]{0,64}(?:зацен|посмотр|глян|оцен|видиш|скрин)" +
-                    "|(?:зацен|посмотр|глян|оцен|видиш|скрин)[\\s\\S]{0,64}(?:бог\\s*а|артур)",
+            "(?:бог\\s*а|артур)[\\s\\S]{0,64}(?:зацен|посмотр|смотр|глян|оцен|видиш|скрин)" +
+                    "|(?:зацен|посмотр|смотр|глян|оцен|видиш|скрин)[\\s\\S]{0,64}(?:бог\\s*а|артур)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private static final Pattern DIRECT_LOOK_PHRASE = Pattern.compile(
-            "\\b(?:зацени|глянь|посмотри|оцени)\\s+(?:сюда|на\\s+это|базу|цех|постройк\\w*|дом|машин\\w*|кабел\\w*|че\\s+тут|что\\s+тут|чё\\s+тут|че\\s+построил|что\\s+построил)",
+            "\\b(?:зацени|глянь|посмотри|смотри|оцени)\\s+(?:сюда|на\\s+это|базу|цех|постройк\\w*|дом|машин\\w*|кабел\\w*|че\\s+тут|что\\s+тут|чё\\s+тут|че\\s+построил|что\\s+построил)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private static final ScheduledExecutorService FALLBACK_TIMER = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -63,6 +65,7 @@ public final class ServerVisionAssembler {
 
     private static final AtomicInteger NEXT_REQUEST_ID = new AtomicInteger(1);
     private static final Map<Integer, PendingRequest> PENDING_REQUESTS = new ConcurrentHashMap<>();
+    private static final Map<Integer, BiConsumer<byte[], JsonObject>> LIVE_CALL_CALLBACKS = new ConcurrentHashMap<>();
     private static final Map<UUID, PendingUpload> UPLOADS = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_VISION_MS = new ConcurrentHashMap<>();
     private static final Set<UUID> PEEK_DISABLED_PLAYERS = ConcurrentHashMap.newKeySet();
@@ -167,6 +170,7 @@ public final class ServerVisionAssembler {
             }
         }
         PENDING_REQUESTS.clear();
+        LIVE_CALL_CALLBACKS.clear();
         UPLOADS.clear();
         LAST_VISION_MS.clear();
     }
@@ -182,6 +186,7 @@ public final class ServerVisionAssembler {
                 if (task != null) {
                     task.cancel(false);
                 }
+                LIVE_CALL_CALLBACKS.remove(entry.getKey());
                 return true;
             }
             return false;
@@ -301,6 +306,28 @@ public final class ServerVisionAssembler {
         return true;
     }
 
+    /** Запрос свежего кадра для активного Live-звонка (/boga call -> look_at_screen). */
+    public static void requestForLiveCall(
+                                          @Nullable ServerPlayer player,
+                                          BiConsumer<byte[], JsonObject> onComplete) {
+        if (player == null || player.getServer() == null || !ObserverConfig.ENABLED.get() || onComplete == null) {
+            return;
+        }
+        int reqId = NEXT_REQUEST_ID.getAndIncrement();
+        if (reqId <= 0) {
+            NEXT_REQUEST_ID.set(1);
+            reqId = NEXT_REQUEST_ID.getAndIncrement();
+        }
+        final int finalReqId = reqId;
+        ScheduledFuture<?> timeoutTask = FALLBACK_TIMER.schedule(() -> {
+            PENDING_REQUESTS.remove(finalReqId);
+            LIVE_CALL_CALLBACKS.remove(finalReqId);
+        }, 5_000L, TimeUnit.MILLISECONDS);
+        PENDING_REQUESTS.put(finalReqId, new PendingRequest(player.getUUID(), LIVE_CALL_PREFIX, timeoutTask));
+        LIVE_CALL_CALLBACKS.put(finalReqId, onComplete);
+        VisionNetwork.sendCaptureRequest(player, finalReqId, LIVE_CALL_PREFIX);
+    }
+
     /** Приём чанка от клиента на сервере. */
     public static void handleChunkFromPlayer(
                                              @Nullable ServerPlayer player,
@@ -330,6 +357,19 @@ public final class ServerVisionAssembler {
         MinecraftServer server = player.getServer();
         String effCaption = res.caption();
         byte[] jpeg = res.jpegBytes();
+        if (effCaption.startsWith(LIVE_CALL_PREFIX)) {
+            BiConsumer<byte[], JsonObject> cb = LIVE_CALL_CALLBACKS.remove(res.requestId());
+            if (cb != null) {
+                server.execute(() -> {
+                    if (!server.isRunning()) {
+                        return;
+                    }
+                    JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, "live_call");
+                    cb.accept(jpeg, snapshot);
+                });
+            }
+            return;
+        }
         PeekDirective peek = parsePeekCaption(effCaption);
         server.execute(() -> {
             if (!server.isRunning()) {
@@ -422,7 +462,8 @@ public final class ServerVisionAssembler {
                 }
             }
 
-            boolean forcePeek = finalCaption.startsWith(FORCE_PEEK_PREFIX);
+            boolean forcePeek = finalCaption.startsWith(FORCE_PEEK_PREFIX) ||
+                    finalCaption.startsWith(LIVE_CALL_PREFIX);
             Long last = LAST_VISION_MS.get(playerId);
             if (!forcePeek && last != null && (now - last) < cooldownMs) {
                 return new AssemblyResult(Status.REJECTED, null, "", requestId, "cooldown");

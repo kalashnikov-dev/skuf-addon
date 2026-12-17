@@ -31,13 +31,19 @@ public final class VoicePcmStreamBuffer implements Supplier<short[]> {
     private volatile boolean closed = false;
     private volatile long lastActivityMs = System.currentTimeMillis();
     private final long pollTimeoutMs;
+    private final long idleAbortMs;
 
     public VoicePcmStreamBuffer() {
-        this(POLL_TIMEOUT_MS);
+        this(POLL_TIMEOUT_MS, IDLE_ABORT_MS);
     }
 
     VoicePcmStreamBuffer(long pollTimeoutMs) {
+        this(pollTimeoutMs, IDLE_ABORT_MS);
+    }
+
+    public VoicePcmStreamBuffer(long pollTimeoutMs, long idleAbortMs) {
         this.pollTimeoutMs = Math.max(1L, pollTimeoutMs);
+        this.idleAbortMs = idleAbortMs;
     }
 
     public synchronized void pushPcm(@Nullable byte[] pcmBytes, int sampleRate) {
@@ -140,6 +146,15 @@ public final class VoicePcmStreamBuffer implements Supplier<short[]> {
         hasPendingByte = false;
     }
 
+    /** Clears queued audio on barge-in interruption while keeping the call stream open. */
+    public synchronized void flushForBargeIn() {
+        frames.clear();
+        partialCount = 0;
+        hasPending24k = false;
+        hasPendingByte = false;
+        lastActivityMs = System.currentTimeMillis();
+    }
+
     public boolean isClosed() {
         return closed;
     }
@@ -167,7 +182,7 @@ public final class VoicePcmStreamBuffer implements Supplier<short[]> {
             Thread.currentThread().interrupt();
             return null;
         }
-        if (closed || (System.currentTimeMillis() - lastActivityMs) > IDLE_ABORT_MS) {
+        if (closed || (idleAbortMs > 0L && (System.currentTimeMillis() - lastActivityMs) > idleAbortMs)) {
             closed = true;
             return null;
         }
