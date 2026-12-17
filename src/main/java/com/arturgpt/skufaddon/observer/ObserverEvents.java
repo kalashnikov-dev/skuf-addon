@@ -338,6 +338,22 @@ public final class ObserverEvents {
             return;
         }
 
+        if (player.getServer() != null) {
+            player.getServer().execute(() -> {
+                JsonObject payload = new JsonObject();
+                payload.addProperty("message", raw);
+                payload.add("guide_snapshot", ObserverGuideContext.captureSceneTelemetry(player));
+                ObserverHttpClient.sendEventAndAnnounce(
+                        player.getServer(),
+                        player,
+                        "chat",
+                        payload,
+                        false,
+                        true);
+            });
+            return;
+        }
+
         JsonObject payload = new JsonObject();
         payload.addProperty("message", raw);
         ObserverHttpClient.sendEventAndAnnounce(

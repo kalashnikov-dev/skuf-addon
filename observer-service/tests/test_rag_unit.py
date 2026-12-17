@@ -44,7 +44,8 @@ def test_session_persistence(tmp_path: Path) -> None:
     mem = SessionMemory(store=None, persist_path=path)
     mem.add("event", "Kostyan → join", player="Kostyan", event_type="join", persist_vector=False)
     mem.add("observer", "здаров додик", persist_vector=False)
-    assert path.exists()
+    assert (tmp_path / "memory.db").exists()
+    mem.close()
 
     # Новый инстанс с того же файла — история восстановлена (пережила «рестарт»)
     mem2 = SessionMemory(store=None, persist_path=path)

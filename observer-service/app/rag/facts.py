@@ -8,16 +8,15 @@
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import re
 import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+from app.rag.sqlite_store import SqliteMemoryStore
 from app.security import check_memory_write_safety
 
 logger = logging.getLogger("observer.rag.facts")
@@ -128,29 +127,53 @@ def _is_near_duplicate_t2(text_a: str, text_b: str) -> bool:
 
 
 class FactStore:
-    """Список фактов T1/T2 в JSON-файле с дедупом, мягким устареванием и атомарной записью."""
+    """SQLite-backed хранилище фактов T1/T2 с дедупом, мягким устареванием и scoped изоляцией."""
 
-    def __init__(self, path: Path, store=None, settings=None) -> None:
+    def __init__(
+        self,
+        path: Path,
+        store: SqliteMemoryStore | None = None,
+        settings: Any = None,
+        on_vector_write: Callable[[int, str, str], None] | None = None,
+    ) -> None:
         self.path = Path(path)
-        self.store = store          # опциональный QdrantStore для дублирования вектором
+        self._owns_db = store is None
+        if store is not None:
+            self.store = store
+        else:
+            if self.path.suffix == ".db":
+                db_path = self.path
+            elif self.path.name == "facts.json":
+                db_path = self.path.with_name("memory.db")
+            else:
+                db_path = self.path.with_suffix(".db")
+            self.store = SqliteMemoryStore(db_path, vec_enabled=False)
         self.settings = settings
+        self._on_vector_write = on_vector_write
         self._facts: list[Fact] = []
         self._by_key: dict[tuple[str, str], Fact] = {}
+        self._fact_ids: dict[tuple[str, str], int] = {}
         self._lock = threading.Lock()
         self._load()
 
+    def close(self) -> None:
+        if self._owns_db:
+            self.store.close()
+
     def _load(self) -> None:
-        if not self.path.exists():
-            return
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception:
-            logger.exception("Failed to read facts file %s — starting empty", self.path)
-            return
+        if self.path.suffix == ".json" and self.path.exists():
+            try:
+                self.store.migrate_legacy_json(
+                    facts_json=self.path,
+                    history_json=None,
+                    norm_fn=_normalize,
+                    scope_fn=normalize_scope,
+                )
+            except Exception:
+                logger.exception("Failed to migrate legacy facts JSON %s", self.path)
+        rows = self.store.load_all_facts()
         valid_fields = set(Fact.__dataclass_fields__)
-        for item in raw if isinstance(raw, list) else []:
-            if not isinstance(item, dict):
-                continue
+        for item in rows:
             filtered = {k: v for k, v in item.items() if k in valid_fields}
             try:
                 fact = Fact(**filtered)
@@ -164,15 +187,49 @@ class FactStore:
             if key and scoped_key not in self._by_key:
                 self._facts.append(fact)
                 self._by_key[scoped_key] = fact
-        logger.info("Loaded %s facts from %s", len(self._facts), self.path)
+                if item.get("id"):
+                    self._fact_ids[scoped_key] = int(item["id"])
+        logger.info("Loaded %s facts from %s", len(self._facts), self.store.db_path)
 
-    def _flush(self) -> None:
-        """Атомарная запись всего списка (через временный файл + os.replace)."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        data = [asdict(f) for f in self._facts]
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, self.path)
+    def _sync_fact(self, fact: Fact) -> int:
+        key = _normalize(fact.text)
+        fact_id = self.store.upsert_fact(
+            text=fact.text,
+            norm_key=key,
+            origin=fact.origin,
+            subject=fact.subject,
+            source_player=fact.source_player,
+            ts=fact.ts,
+            tier=fact.tier,
+            tag=fact.tag,
+            confirmations=fact.confirmations,
+            valid_at=fact.valid_at,
+            invalid_at=fact.invalid_at,
+            invalidation_reason=fact.invalidation_reason,
+            scope=normalize_scope(fact.scope),
+        )
+        self._fact_ids[(normalize_scope(fact.scope), key)] = fact_id
+        return fact_id
+
+    def _flush_all(self) -> None:
+        payload: list[dict[str, Any]] = []
+        for f in self._facts:
+            d = asdict(f)
+            d["norm_key"] = _normalize(f.text)
+            d["scope"] = normalize_scope(f.scope)
+            payload.append(d)
+        self.store.replace_all_facts(payload)
+
+    def _notify_vector(self, fact_id: int, fact: Fact) -> None:
+        if (
+            self._on_vector_write is not None
+            and fact.tier == "T1"
+            and fact.invalid_at is None
+        ):
+            try:
+                self._on_vector_write(fact_id, fact.text[:2000], normalize_scope(fact.scope))
+            except Exception:
+                logger.exception("Failed to schedule fact vector write")
 
     def remember(
         self,
@@ -213,13 +270,16 @@ class FactStore:
                 # Если существующий T2-факт повторно подтверждён — увеличиваем confirmations
                 if existing.invalid_at is None:
                     existing.confirmations += 1
-                    if resolved_tier == "T1" and existing.tier == "T2":
+                    promoted = resolved_tier == "T1" and existing.tier == "T2"
+                    if promoted:
                         existing.tier = "T1"
                         existing.origin = origin
                     try:
-                        self._flush()
+                        fid = self._sync_fact(existing)
+                        if promoted:
+                            self._notify_vector(fid, existing)
                     except Exception:
-                        logger.exception("Failed to flush updated confirmation count to %s", self.path)
+                        logger.exception("Failed to flush updated confirmation count to %s", self.store.db_path)
                 return False
 
             if resolved_tier == "T2":
@@ -237,9 +297,9 @@ class FactStore:
                     match.confirmations += 1
                     match.ts = now
                     try:
-                        self._flush()
+                        self._sync_fact(match)
                     except Exception:
-                        logger.exception("Failed to flush near-dup confirmation count to %s", self.path)
+                        logger.exception("Failed to flush near-dup confirmation count to %s", self.store.db_path)
                     return False
 
             fact = Fact(
@@ -257,26 +317,14 @@ class FactStore:
             )
             self._facts.append(fact)
             self._by_key[scoped_key] = fact
+            fid = 0
             try:
-                self._flush()
+                fid = self._sync_fact(fact)
             except Exception:
-                logger.exception("Failed to persist fact to %s", self.path)
+                logger.exception("Failed to persist fact to %s", self.store.db_path)
 
-        # Опционально — вектор в Qdrant ТОЛЬКО для global подтверждённых T1 (приватные в Qdrant не уходят)
-        if self.store is not None and resolved_tier == "T1" and resolved_scope == GLOBAL_SCOPE:
-            try:
-                from app.rag.embeddings import embed_query
-
-                vector = embed_query(text[:2000])
-                self.store.upsert_memory(
-                    text=text[:2000],
-                    vector=vector,
-                    role="fact",
-                    player=player,
-                    event_type=origin,
-                )
-            except Exception:
-                logger.exception("Failed to upsert fact vector to Qdrant")
+        if fid:
+            self._notify_vector(fid, fact)
         return True
 
     def promote(self, text_or_key: str, *, scope: str = GLOBAL_SCOPE) -> bool:
@@ -289,8 +337,9 @@ class FactStore:
                 return False
             fact.tier = "T1"
             fact.valid_at = time.time()
-            self._flush()
-            return True
+            fid = self._sync_fact(fact)
+        self._notify_vector(fid, fact)
+        return True
 
     def invalidate(self, text_or_key: str, *, reason: str = "superseded", scope: str = GLOBAL_SCOPE) -> bool:
         """Мягкое устаревание факта (ставит invalid_at, ничего не удаляя физически)."""
@@ -302,7 +351,7 @@ class FactStore:
                 return False
             fact.invalid_at = time.time()
             fact.invalidation_reason = reason
-            self._flush()
+            self._sync_fact(fact)
             return True
 
     def merge_t2_cluster(
@@ -384,7 +433,20 @@ class FactStore:
                     self._facts.append(new_fact)
                     self._by_key[scoped_canon] = new_fact
 
-            self._flush()
+            for f in matched:
+                self._sync_fact(f)
+            if kept is not None:
+                fid = self._sync_fact(kept)
+                if should_promote:
+                    self._notify_vector(fid, kept)
+            elif existing_canon is not None and existing_canon.invalid_at is None:
+                fid = self._sync_fact(existing_canon)
+                if should_promote:
+                    self._notify_vector(fid, existing_canon)
+            else:
+                fid = self._sync_fact(self._by_key[scoped_canon])
+                if should_promote:
+                    self._notify_vector(fid, self._by_key[scoped_canon])
             return True, should_promote
 
     def snapshot(self) -> list[dict[str, Any]]:
@@ -396,6 +458,7 @@ class FactStore:
         with self._lock:
             self._facts = []
             self._by_key = {}
+            self._fact_ids = {}
             for item in snap:
                 if not isinstance(item, dict):
                     continue
@@ -406,7 +469,7 @@ class FactStore:
                 if key:
                     self._facts.append(fact)
                     self._by_key[(fact.scope, key)] = fact
-            self._flush()
+            self._flush_all()
 
     def all(self, *, include_invalidated: bool = False, scope: str | None = None) -> list[Fact]:
         norm_scope = normalize_scope(scope) if scope is not None else None

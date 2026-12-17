@@ -22,6 +22,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,7 @@ from app.azure_client import azure_configured  # noqa: E402
 from app.bog_a import BogA  # noqa: E402
 from app.dossier import PlayerDossierStore, RecentEventLedger  # noqa: E402
 from app.foundry import strip_quotes  # noqa: E402
-from app.guide import get_game_guide, is_guide_query  # noqa: E402
+from app.guide import format_scene_telemetry, get_game_guide, is_guide_query  # noqa: E402
 from app.logbuf import get_log_lines, install_log_buffer  # noqa: E402
 from app.persona_state import AntiRepeatTracker, MoodEngine, ProactiveArbiter  # noqa: E402
 from app.rag import (  # noqa: E402
@@ -55,8 +56,15 @@ from app.trajectories import TrajectoryLogger  # noqa: E402
 from app.voice_call import VoiceCallManager  # noqa: E402
 from app.voice_live import SAMPLE_RATE, ClauseBuffer, LiveVoiceService  # noqa: E402
 from app.voice_stt import VoiceSttService, is_voice_vision_trigger, should_trigger_voice_turn  # noqa: E402
+from app.voice_turn_queue import (  # noqa: E402
+    QueuedUtterance,
+    ScopeTurnCoalescer,
+    VoicePlaybackTracker,
+    is_backchannel,
+)
 from app.vision_memory import (  # noqa: E402
     VisionMemoryCache,
+    is_snapshot_spatially_stale,
     is_vision_followup_query,
     select_frame_for_query,
     summarize_vision_frame,
@@ -80,9 +88,27 @@ live_voice: LiveVoiceService | None = None
 voice_stt: VoiceSttService | None = None
 voice_call_manager: VoiceCallManager | None = None
 _vision_cache: VisionMemoryCache | None = None
+_playback_tracker: VoicePlaybackTracker | None = None
+_turn_coalescer: ScopeTurnCoalescer | None = None
 _last_voice_reply_ts: dict[str, float] = {}
 _turn_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 _voice_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
+
+
+def get_playback_tracker() -> VoicePlaybackTracker:
+    """Lazy singleton tracking active Bog A playback window and recent spoken texts."""
+    global _playback_tracker
+    if _playback_tracker is None:
+        _playback_tracker = VoicePlaybackTracker()
+    return _playback_tracker
+
+
+def get_turn_coalescer() -> ScopeTurnCoalescer:
+    """Lazy singleton merging queued voice utterances per scope while Bog A speaks."""
+    global _turn_coalescer
+    if _turn_coalescer is None:
+        _turn_coalescer = ScopeTurnCoalescer()
+    return _turn_coalescer
 
 
 def get_turn_lock() -> asyncio.Lock:
@@ -260,6 +286,7 @@ class VoiceInputRequest(BaseModel):
     online_players: list[str] = Field(default_factory=list)
     dimension: str | None = None
     pos: list[int] | None = None
+    guide_snapshot: dict[str, Any] | None = None
 
 
 class VoiceInputResponse(BaseModel):
@@ -359,33 +386,136 @@ def get_vision_cache() -> VisionMemoryCache:
     return _vision_cache
 
 
-def _resolve_vision_lookback(player: str, scope: str, query_text: str) -> tuple[str | None, str, str]:
-    """Return (image_b64_if_followup, image_mime, dynamic_hint) from recent vision ring buffer."""
+_VISUAL_RECALL_RE = re.compile(
+    r"(?:\bпомнишь\b|\bпоказывал\w*\b|\bвидел\s+(?:ли|ли\s+ты|ту|эту|мою|мой|какую|какой|раньше|тогда)\b|"
+    r"\b(?:прошл\w*|том|раньше|до\s+этого)\b[\s\S]{0,24}\b(?:скрин\w*|фотк\w*|картинк\w*|кадр\w*|экран\w*)\b|"
+    r"\b(?:скрин\w*|фотк\w*|картинк\w*|экран\w*)\s+(?:был[оаи]?|раньше|тогда|до\s+этого)\b|"
+    r"\bкакую\s+\w+\s+я\b|\bчто\s+я\s+(?:показывал|строил|держал)\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_visual_recall_query(query_text: str) -> bool:
+    clean = (query_text or "").strip()
+    if not clean:
+        return False
+    return bool(is_vision_followup_query(clean) or _VISUAL_RECALL_RE.search(clean))
+
+
+def _extract_scene_coords(
+    guide_snapshot: dict[str, Any] | None,
+    fallback_pos: Any = None,
+) -> tuple[list[float] | None, str]:
+    snap = guide_snapshot if isinstance(guide_snapshot, dict) else {}
+    raw_pos = snap.get("pos") if isinstance(snap.get("pos"), (list, tuple)) else fallback_pos
+    clean_pos = (
+        [float(x) for x in raw_pos[:3]]
+        if isinstance(raw_pos, (list, tuple)) and len(raw_pos) >= 3
+        else None
+    )
+    biome = str(snap.get("biome") or "").strip()
+    return clean_pos, biome
+
+
+def _resolve_vision_lookback(
+    player: str,
+    scope: str,
+    query_text: str,
+    *,
+    current_pos: Any = None,
+    current_biome: str = "",
+    vision_skipped: str = "",
+) -> tuple[str | None, str, str]:
+    """Return (image_b64_if_followup, image_mime, dynamic_hint) from RAM ring buffer or SQLite vision_memory."""
+    if vision_skipped:
+        return (
+            None,
+            "image/jpeg",
+            f"[НОВОГО СКРИНА НЕТ ({vision_skipped}): НЕ описывай прошлый скрин как текущий — "
+            "опирайся только на актуальную телеметрию биома/позиции/прицела.]",
+        )
+
     cache = get_vision_cache()
     frames = cache.recent(player=player, scope=scope)
-    if not frames:
-        return None, "image/jpeg", ""
-    latest = frames[-1]
-    followup = is_vision_followup_query(query_text)
-    hint_bits: list[str] = []
-    for snap in frames:
-        age = cache.age_sec(snap)
-        desc = snap.caption or snap.reply_hint or (f"под прицелом {snap.looking_at}" if snap.looking_at else "")
-        if desc:
+    if frames:
+        latest = frames[-1]
+        latest_stale = is_snapshot_spatially_stale(
+            latest,
+            current_pos=current_pos,
+            current_biome=current_biome,
+        )
+        followup = is_vision_followup_query(query_text)
+        retro_recall = _is_visual_recall_query(query_text)
+        hint_bits: list[str] = []
+        for snap in frames:
+            age = cache.age_sec(snap)
+            desc = snap.caption or snap.reply_hint or (f"под прицелом {snap.looking_at}" if snap.looking_at else "")
+            if not desc:
+                continue
             when = f"{snap.wall_time}, " if snap.wall_time else ""
-            hint_bits.append(f"[НЕДАВНЕЕ ЗРЕНИЕ ({when}{age}с назад, {snap.player}): {desc}]")
-    attach_b64: str | None = None
-    attach_mime = latest.image_mime
-    if followup:
-        selected = select_frame_for_query(frames, query_text) or latest
-        attach_b64 = selected.image_b64
-        attach_mime = selected.image_mime
-        if attach_b64:
+            stale = is_snapshot_spatially_stale(snap, current_pos=current_pos, current_biome=current_biome)
+            if stale:
+                b_info = f", ДРУГОЕ МЕСТО {snap.biome}" if snap.biome else ", ДРУГОЕ МЕСТО"
+                hint_bits.append(f"[ПРОШЛОЕ ЗРЕНИЕ (УСТАРЕЛО, {when}{age}с назад{b_info}, {snap.player}): {desc}]")
+            else:
+                hint_bits.append(f"[НЕДАВНЕЕ ЗРЕНИЕ ({when}{age}с назад, {snap.player}): {desc}]")
+
+        attach_b64: str | None = None
+        attach_mime = latest.image_mime
+        if not latest_stale and followup:
+            selected = select_frame_for_query(frames, query_text) or latest
+            attach_b64 = selected.image_b64
+            attach_mime = selected.image_mime
+            if attach_b64:
+                hint_bits.append(
+                    "[ВОПРОС ПО НЕДАВНЕМУ СКРИНШОТУ] Игрок уточняет, что и когда ты видел до этого — "
+                    "опирайся строго на вопрос игрока, приложенный кадр и таймлайн выше."
+                )
+        elif latest_stale and retro_recall:
+            selected = select_frame_for_query(frames, query_text) or latest
+            attach_b64 = selected.image_b64
+            attach_mime = selected.image_mime
+            if attach_b64:
+                hint_bits.append(
+                    "[АРХИВ ЗРЕНИЯ] Приложен СТАРЫЙ кадр из другого места/биома — это прошлое, НЕ текущий экран."
+                )
+        elif latest_stale:
             hint_bits.append(
-                "[ВОПРОС ПО НЕДАВНЕМУ СКРИНШОТУ] Игрок уточняет, что и когда ты видел до этого — "
-                "опирайся строго на вопрос игрока, приложенный кадр и таймлайн выше."
+                "[ИГРОК СМЕНИЛ МЕСТО/БИОМ: старый скрин УСТАРЕЛ и НЕ показывает текущий экран — "
+                "опирайся строго на текущую телеметрию сцены (биом/блок/погода/мобы), не выдумывай снег/комнату из прошлого кадра.]"
             )
-    return attach_b64, attach_mime, "\n".join(hint_bits)
+        return attach_b64, attach_mime, "\n".join(hint_bits)
+
+    if not _is_visual_recall_query(query_text):
+        return None, "image/jpeg", ""
+
+    pipe = get_pipeline()
+    if not pipe.ready or pipe.store is None:
+        return None, "image/jpeg", ""
+    hits = pipe.search_vision_memory(query_text, scope=scope, limit=2)
+    if not hits:
+        return None, "image/jpeg", ""
+
+    hint_bits = []
+    attach_b64 = None
+    for hit in hits:
+        desc = (hit.get("caption") or hit.get("looking_at") or hit.get("scene_text") or "").strip()
+        biome = (hit.get("biome") or "").strip()
+        look = (hit.get("looking_at") or "").strip()
+        scene = (hit.get("scene_text") or "").strip()
+        meta_parts = [p for p in (f"биом={biome}" if biome else "", f"прицел={look}" if look else "", scene) if p]
+        meta_str = f" ({'; '.join(meta_parts)})" if meta_parts else ""
+        if desc:
+            hint_bits.append(f"[ПРОШЛОЕ ВИДЕНИЕ{meta_str}: {desc}]")
+        if attach_b64 is None and hit.get("image_file"):
+            raw = pipe.store.load_vision_image_bytes(hit["image_file"])
+            if raw:
+                attach_b64 = base64.b64encode(raw).decode("ascii")
+    if attach_b64:
+        hint_bits.append(
+            "[АРХИВ ЗРЕНИЯ] Приложен сохранённый кадр из прошлой сессии — опирайся на него и метаданные сцены."
+        )
+    return attach_b64, "image/jpeg", "\n".join(hint_bits)
 
 
 async def _record_vision_memory(
@@ -395,11 +525,14 @@ async def _record_vision_memory(
     image_b64: str,
     image_mime: str,
     looking_at: str = "",
+    *,
+    reply_hint: str = "",
+    guide_snapshot: dict[str, Any] | None = None,
 ) -> None:
-    """Background 1-line factual vision captioner (0 ms added to player reply latency)."""
+    """Background 1-line factual vision captioner + long-term SQLite vision_memory write."""
     try:
         caption = ""
-        if router is not None and getattr(router, "ready", False):
+        if router is not None and getattr(router, "ready", False) and image_b64:
             caption = await asyncio.to_thread(
                 summarize_vision_frame,
                 router,
@@ -407,22 +540,47 @@ async def _record_vision_memory(
                 image_mime=image_mime,
                 looking_at=looking_at,
             )
-        if not caption and looking_at:
-            caption = f"Под прицелом: {looking_at}"
-        if not caption:
-            return
-        get_vision_cache().set_caption(player=player, scope=scope, caption=caption)
+        biome, telemetry_look, pos, scene_text = format_scene_telemetry(guide_snapshot)
+        merged_look = looking_at or telemetry_look
+        if not caption and merged_look:
+            caption = f"Под прицелом: {merged_look}"
+        elif not caption and scene_text:
+            caption = scene_text
+        if caption:
+            get_vision_cache().set_caption(player=player, scope=scope, caption=caption)
+
+        jpeg_bytes: bytes | None = None
+        if image_b64:
+            try:
+                jpeg_bytes = base64.b64decode(image_b64, validate=False)
+            except Exception:
+                jpeg_bytes = None
+
         pipe = get_pipeline()
-        if pipe.ready and pipe.session is not None:
-            pipe.session.add(
-                "event",
-                f"[ЗРЕНИЕ] Экран {player}: {caption}",
+        if pipe.ready:
+            pipe.remember_vision(
                 player=player,
-                event_type="vision_summary",
-                persist_vector=(pipe.semantic_ready and scope == GLOBAL_SCOPE),
                 scope=scope,
+                biome=biome,
+                pos=pos,
+                looking_at=merged_look,
+                caption=caption,
+                reply_hint=reply_hint,
+                scene_text=scene_text,
+                jpeg_bytes=jpeg_bytes,
             )
-        if scope == GLOBAL_SCOPE:
+            if pipe.session is not None and caption:
+                stamp = datetime.now().strftime("%H:%M:%S")
+                b_tag = f", биом={biome}" if biome else ""
+                pipe.session.add(
+                    "event",
+                    f"[ПРОШЛОЕ ЗРЕНИЕ {stamp}{b_tag}] Экран {player}: {caption}",
+                    player=player,
+                    event_type="vision_summary",
+                    persist_vector=pipe.semantic_ready,
+                    scope=scope,
+                )
+        if scope == GLOBAL_SCOPE and caption:
             get_event_ledger().record_note("vision", f"Экран {player}: {caption}", player=player)
     except Exception:
         logger.debug("Background vision memory caption failed", exc_info=True)
@@ -440,6 +598,8 @@ async def app_lifespan(app: FastAPI):
     voice_stt = VoiceSttService.from_env()
     voice_call_manager = VoiceCallManager.from_env()
     _last_voice_reply_ts.clear()
+    get_playback_tracker().reset()
+    get_turn_coalescer().reset()
     if not live_voice.configured() or not voice_stt.configured():
         warn_msg = (
             f"Voice TTS/STT not configured (google-genai missing in {sys.executable} or GEMINI_API_KEY unset)"
@@ -544,6 +704,10 @@ async def app_lifespan(app: FastAPI):
         if _dream_daemon is not None:
             await _dream_daemon.stop()
             _dream_daemon = None
+        try:
+            get_pipeline().shutdown()
+        except Exception:
+            logger.debug("Pipeline shutdown failed", exc_info=True)
 
 
 def _build_app() -> FastAPI:
@@ -985,6 +1149,7 @@ async def _prepare_turn_inputs(
         "chat_entries": chat_entries,
         "query_text": query_text,
         "guide_context": guide_context,
+        "guide_snapshot": guide_snapshot,
         "memory_block": memory_block,
         "dynamic_hints": dynamic_hints,
     }
@@ -1127,6 +1292,16 @@ async def receive_events(body: EventsRequest):
         memory_block = prep["memory_block"]
         dynamic_hints = list(prep["dynamic_hints"])
 
+        snap_pos, snap_biome = _extract_scene_coords(
+            prep.get("guide_snapshot"),
+            body.events[0].pos if body.events else None,
+        )
+        vision_skipped_reason = ""
+        for ev in body.events:
+            if isinstance(ev.payload, dict) and ev.payload.get("vision_skipped"):
+                vision_skipped_reason = str(ev.payload.get("vision_skipped"))
+                break
+
         if raw_vision_present and vision_player:
             get_vision_cache().store(
                 player=vision_player,
@@ -1134,12 +1309,17 @@ async def receive_events(body: EventsRequest):
                 image_b64=vision_b64 or "",
                 image_mime=vision_mime,
                 looking_at=vision_looking_at,
+                pos=snap_pos,
+                biome=snap_biome,
             )
         elif chat_entries:
             look_b64, look_mime, look_hint = _resolve_vision_lookback(
                 chat_entries[0][0],
                 turn_scope,
                 query_text,
+                current_pos=snap_pos,
+                current_biome=snap_biome,
+                vision_skipped=vision_skipped_reason,
             )
             if look_hint:
                 dynamic_hints.append(look_hint)
@@ -1213,11 +1393,15 @@ async def receive_events(body: EventsRequest):
                 vision_b64 or "",
                 vision_mime,
                 vision_looking_at,
+                reply_hint=reply,
+                guide_snapshot=prep.get("guide_snapshot"),
             )
         )
 
     if reply:
         _safe_print(f"[observer] comment ok ({obs.model_used}, {obs.latency_ms}ms): {reply[:120]}", flush=True)
+        tracker = get_playback_tracker()
+        tracker.record_spoken_text(reply)
         audio_b64: str | None = None
         audio_sr = 24000
         audio_duration_s = 0.0
@@ -1233,6 +1417,9 @@ async def receive_events(body: EventsRequest):
             except asyncio.TimeoutError:
                 logger.warning("Timed out waiting for voice_lock — continuing")
             try:
+                rem_play = tracker.remaining_playback_s()
+                if rem_play > 0.05:
+                    await asyncio.sleep(rem_play)
                 mood_snap = get_mood_engine().snapshot()
                 vres = await voice_svc.synthesize(
                     reply,
@@ -1245,6 +1432,8 @@ async def receive_events(body: EventsRequest):
                     audio_duration_s = float(getattr(vres, "duration_s", 0.0) or 0.0)
                     voice_name = vres.voice
                     voice_model = vres.model
+                    if audio_duration_s > 0.0:
+                        tracker.record_playback(audio_duration_s, text=reply)
                     _safe_print(
                         f"[observer] voice ok ({vres.model}/{vres.voice}, {vres.duration_s}s, "
                         f"ttfa={vres.ttfa_ms}ms, total={vres.latency_ms}ms)",
@@ -1418,6 +1607,20 @@ async def receive_voice_input(body: VoiceInputRequest):
         )
 
     player_key = (body.player or "").strip().lower()
+    tracker = get_playback_tracker()
+    if tracker.is_echo(stt_res.text):
+        _safe_print(
+            f"[observer] /voice/input {body.player}: ignored (echo) transcript={stt_res.text[:80]!r}",
+            flush=True,
+        )
+        return VoiceInputResponse(
+            transcript=stt_res.text,
+            triggered=False,
+            reason="echo",
+            stt_model=stt_res.model or None,
+            stt_latency_ms=stt_res.latency_ms,
+        )
+
     try:
         follow_up_sec = float(strip_quotes(os.getenv("VOICE_FOLLOWUP_SECONDS") or "") or "15.0")
     except ValueError:
@@ -1440,6 +1643,19 @@ async def receive_voice_input(body: VoiceInputRequest):
             transcript=stt_res.text,
             triggered=False,
             reason=reason,
+            stt_model=stt_res.model or None,
+            stt_latency_ms=stt_res.latency_ms,
+        )
+
+    if tracker.is_playing() and is_backchannel(stt_res.text):
+        _safe_print(
+            f"[observer] /voice/input {body.player}: ignored (backchannel) transcript={stt_res.text[:80]!r}",
+            flush=True,
+        )
+        return VoiceInputResponse(
+            transcript=stt_res.text,
+            triggered=False,
+            reason="backchannel",
             stt_model=stt_res.model or None,
             stt_latency_ms=stt_res.latency_ms,
         )
@@ -1471,6 +1687,8 @@ async def receive_voice_input(body: VoiceInputRequest):
         "voice_input": True,
         "private": bool(body.whispering),
     }
+    if body.guide_snapshot is not None:
+        payload["guide_snapshot"] = body.guide_snapshot
     if body.whispering:
         payload["recipient"] = body.player
 
@@ -1541,6 +1759,28 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             return
 
         player_key = (body.player or "").strip().lower()
+        is_private_turn = bool(body.whispering)
+        private_recipient = body.player if is_private_turn else None
+        tracker = get_playback_tracker()
+        if tracker.is_echo(stt_res.text):
+            _safe_print(
+                f"[observer] /voice/input/stream {body.player}: ignored (echo) transcript={stt_res.text[:80]!r}",
+                flush=True,
+            )
+            yield _ndjson_line(
+                {
+                    "type": "meta",
+                    "triggered": False,
+                    "reason": "echo",
+                    "transcript": stt_res.text,
+                    "private": is_private_turn,
+                    "recipient": private_recipient,
+                    "stt_model": stt_res.model or None,
+                    "stt_latency_ms": stt_res.latency_ms,
+                }
+            )
+            return
+
         try:
             follow_up_sec = float(strip_quotes(os.getenv("VOICE_FOLLOWUP_SECONDS") or "") or "15.0")
         except ValueError:
@@ -1553,8 +1793,6 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             last_reply_ts=last_ts,
             follow_up_sec=follow_up_sec,
         )
-        is_private_turn = bool(body.whispering)
-        private_recipient = body.player if is_private_turn else None
 
         if not triggered:
             _safe_print(
@@ -1566,6 +1804,25 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     "type": "meta",
                     "triggered": False,
                     "reason": reason,
+                    "transcript": stt_res.text,
+                    "private": is_private_turn,
+                    "recipient": private_recipient,
+                    "stt_model": stt_res.model or None,
+                    "stt_latency_ms": stt_res.latency_ms,
+                }
+            )
+            return
+
+        if tracker.is_playing() and is_backchannel(stt_res.text):
+            _safe_print(
+                f"[observer] /voice/input/stream {body.player}: ignored (backchannel) transcript={stt_res.text[:80]!r}",
+                flush=True,
+            )
+            yield _ndjson_line(
+                {
+                    "type": "meta",
+                    "triggered": False,
+                    "reason": "backchannel",
                     "transcript": stt_res.text,
                     "private": is_private_turn,
                     "recipient": private_recipient,
@@ -1604,25 +1861,24 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             )
             return
 
-        _safe_print(
-            f"[observer] /voice/input/stream {body.player} (whisper={is_private_turn}): "
-            f"triggered ({reason}, {stt_res.model} {stt_res.latency_ms}ms) -> {stt_res.text[:100]!r}",
-            flush=True,
-        )
-        yield _ndjson_line(
-            {
-                "type": "meta",
-                "triggered": True,
-                "reason": reason,
-                "transcript": stt_res.text,
-                "private": is_private_turn,
-                "recipient": private_recipient,
-                "stt_model": stt_res.model or None,
-                "stt_latency_ms": stt_res.latency_ms,
-            }
-        )
-
         if bog_arthur is None:
+            _safe_print(
+                f"[observer] /voice/input/stream {body.player} (whisper={is_private_turn}): "
+                f"triggered ({reason}, {stt_res.model} {stt_res.latency_ms}ms) -> {stt_res.text[:100]!r}",
+                flush=True,
+            )
+            yield _ndjson_line(
+                {
+                    "type": "meta",
+                    "triggered": True,
+                    "reason": reason,
+                    "transcript": stt_res.text,
+                    "private": is_private_turn,
+                    "recipient": private_recipient,
+                    "stt_model": stt_res.model or None,
+                    "stt_latency_ms": stt_res.latency_ms,
+                }
+            )
             stub = f"[заглушка] Слышал: {stt_res.text[:60]}"
             yield _ndjson_line({"type": "text", "comment": stub, "model_used": "stub", "llm_latency_ms": 0})
             yield _ndjson_line(
@@ -1641,6 +1897,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             "voice_input": True,
             "private": is_private_turn,
         }
+        if body.guide_snapshot is not None:
+            payload["guide_snapshot"] = body.guide_snapshot
         if is_private_turn:
             payload["recipient"] = body.player
 
@@ -1671,6 +1929,326 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
         canon_sender = (resolve_fn(body.player).strip() or body.player) if is_private_turn else ""
         turn_scope = private_scope(canon_sender) if is_private_turn else GLOBAL_SCOPE
 
+        voice_svc = get_live_voice()
+        voice_active = voice_svc.is_active()
+        mood_snap = get_mood_engine().snapshot()
+        mood_code = str(mood_snap.get("current") or "ugar")
+        mood_label = str(mood_snap.get("label") or mood_snap.get("label_ru") or "Угар")
+
+        coalescer = get_turn_coalescer()
+        utt = QueuedUtterance(
+            player=body.player,
+            transcript=stt_res.text,
+            event=ev_obj,
+            event_dict=events_dicts[0],
+            online_players=list(ev_req.online_players),
+            guide_snapshot=body.guide_snapshot,
+            pos=list(body.pos) if body.pos else None,
+        )
+
+        if tracker.is_playing() or coalescer.has_pending(turn_scope):
+            batch, is_leader = coalescer.submit(turn_scope, utt)
+            if not is_leader:
+                _safe_print(
+                    f"[observer] /voice/input/stream {body.player} (whisper={is_private_turn}): "
+                    f"merged into {turn_scope} ({stt_res.model} {stt_res.latency_ms}ms) -> {stt_res.text[:100]!r}",
+                    flush=True,
+                )
+                yield _ndjson_line(
+                    {
+                        "type": "meta",
+                        "triggered": True,
+                        "reason": reason,
+                        "merged": True,
+                        "transcript": stt_res.text,
+                        "private": is_private_turn,
+                        "recipient": private_recipient,
+                        "stt_model": stt_res.model or None,
+                        "stt_latency_ms": stt_res.latency_ms,
+                    }
+                )
+                yield _ndjson_line(
+                    {
+                        "type": "done",
+                        "ttfa_ms": 0,
+                        "llm_latency_ms": 0,
+                        "total_ms": int((time.perf_counter() - t_req0) * 1000),
+                        "voice_duration_s": 0.0,
+                    }
+                )
+                return
+
+            _safe_print(
+                f"[observer] /voice/input/stream {body.player} (whisper={is_private_turn}): "
+                f"preemptive+coalescing ({reason}, {stt_res.model} {stt_res.latency_ms}ms) -> {stt_res.text[:100]!r}",
+                flush=True,
+            )
+            yield _ndjson_line(
+                {
+                    "type": "meta",
+                    "triggered": True,
+                    "reason": reason,
+                    "transcript": stt_res.text,
+                    "private": is_private_turn,
+                    "recipient": private_recipient,
+                    "stt_model": stt_res.model or None,
+                    "stt_latency_ms": stt_res.latency_ms,
+                }
+            )
+
+            async def _collect_preemptive(
+                m_req: EventsRequest,
+                m_dicts: list[dict[str, Any]],
+                m_items: list[QueuedUtterance],
+            ) -> tuple[dict[str, Any], Any, str | None, int]:
+                assert bog_arthur is not None
+                prep_p = await _prepare_turn_inputs(
+                    m_req,
+                    m_dicts,
+                    turn_scope=turn_scope,
+                    is_private_turn=is_private_turn,
+                    canon_sender=canon_sender,
+                    record_world=False,
+                )
+                hints_p = list(prep_p["dynamic_hints"])
+                last_item = m_items[-1]
+                pos_p, biome_p = _extract_scene_coords(prep_p.get("guide_snapshot"), last_item.pos)
+                combined_transcript = " ".join(it.transcript for it in m_items if it.transcript)
+                b64_p, mime_p, hint_p = _resolve_vision_lookback(
+                    last_item.player,
+                    turn_scope,
+                    combined_transcript,
+                    current_pos=pos_p,
+                    current_biome=biome_p,
+                )
+                if hint_p:
+                    hints_p.append(hint_p)
+
+                holder_p: dict[str, Any] = {}
+                t_p0 = time.perf_counter()
+
+                def _run_collect() -> tuple[str | None, Any, int]:
+                    parts: list[str] = []
+                    for delta in bog_arthur.observe_stream(
+                        m_dicts,
+                        m_req.online_players,
+                        prep_p["memory_block"] or None,
+                        guide_context=prep_p["guide_context"],
+                        dynamic_hints=hints_p,
+                        temp_delta=get_mood_engine().temperature_delta(),
+                        image_b64=b64_p,
+                        image_mime=mime_p,
+                        result_holder=holder_p,
+                    ):
+                        parts.append(delta)
+                    obs_p = holder_p.get("result")
+                    raw_r = obs_p.reply if obs_p is not None else "".join(parts)
+                    lat_p = obs_p.latency_ms if obs_p is not None else int((time.perf_counter() - t_p0) * 1000)
+                    return _normalize_comment(raw_r), obs_p, lat_p
+
+                rep_p, obs_p, lat_p = await asyncio.to_thread(_run_collect)
+                return prep_p, obs_p, rep_p, lat_p
+
+            preempt_task: asyncio.Task[Any] | None = None
+            coalesced_turn_lock = get_turn_lock()
+            coalesced_turn_acquired = False
+            try:
+                while True:
+                    batch.updated_event.clear()
+                    gen = batch.generation
+                    items = list(batch.items)
+                    merged_req = EventsRequest(
+                        online_players=items[-1].online_players,
+                        events=[it.event for it in items],
+                    )
+                    merged_dicts = [it.event_dict for it in items]
+                    preempt_task = asyncio.create_task(_collect_preemptive(merged_req, merged_dicts, items))
+
+                    rem = tracker.remaining_playback_s()
+                    if rem > 0.0:
+                        try:
+                            await asyncio.wait_for(batch.updated_event.wait(), timeout=rem)
+                        except asyncio.TimeoutError:
+                            pass
+
+                    if batch.generation != gen:
+                        if not preempt_task.done():
+                            preempt_task.cancel()
+                        await asyncio.gather(preempt_task, return_exceptions=True)
+                        preempt_task = None
+                        continue
+
+                    if tracker.remaining_playback_s() <= 0.05:
+                        coalescer.close(turn_scope, batch)
+                        break
+
+                prep_c, obs_c, reply_c, llm_lat_c = await preempt_task
+                coalescer.close(turn_scope, batch)
+
+                try:
+                    await asyncio.wait_for(coalesced_turn_lock.acquire(), timeout=15.0)
+                    coalesced_turn_acquired = True
+                except asyncio.TimeoutError:
+                    logger.warning("Timed out waiting 15s for Bog A turn_lock in coalesced /voice/input/stream")
+
+                try:
+                    if not is_private_turn:
+                        get_proactive_arbiter().record_activity()
+                        try:
+                            get_dossier_store().record_events(merged_dicts, resolve_name=resolve_fn)
+                        except Exception:
+                            logger.exception("dossier record_events failed in coalesced stream")
+                        try:
+                            get_event_ledger().record_events(merged_dicts, resolve_name=resolve_fn)
+                        except Exception:
+                            logger.exception("event_ledger record_events failed in coalesced stream")
+                    try:
+                        pipe.remember_events(merged_req.events, scope=turn_scope)
+                    except Exception:
+                        logger.exception("remember_events failed in coalesced stream")
+
+                    model_c = obs_c.model_used if obs_c is not None else None
+                    stage_c = obs_c.stage if obs_c is not None else "stream"
+                    get_trajectory_logger().log_turn(
+                        events_text=(obs_c.events_text if obs_c else "") or prep_c["query_text"],
+                        reply=reply_c,
+                        model_used=model_c,
+                        stage=stage_c,
+                        latency_ms=llm_lat_c,
+                        players=[it.player for it in items],
+                        lorebook_entities=(obs_c.lorebook_entities if obs_c else []),
+                        reticl_hits=(obs_c.reticl_hits if obs_c else 0),
+                        temperature=(obs_c.temperature if obs_c else 1.0),
+                        scope=turn_scope,
+                    )
+                    if reply_c:
+                        if not is_private_turn:
+                            get_anti_repeat().record(reply_c)
+                        try:
+                            pipe.remember_observer_reply(reply_c, scope=turn_scope)
+                        except Exception:
+                            logger.exception("remember_observer_reply failed in coalesced stream")
+                        tracker.record_spoken_text(reply_c)
+                        now_wall = time.time()
+                        for it in items:
+                            pk = (it.player or "").strip().lower()
+                            if pk:
+                                _last_voice_reply_ts[pk] = now_wall
+                finally:
+                    if coalesced_turn_acquired and coalesced_turn_lock.locked():
+                        coalesced_turn_lock.release()
+                        coalesced_turn_acquired = False
+
+                if prep_c["chat_entries"] and auto_extraction_enabled() and bog_arthur is not None:
+                    ext_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
+                    for pl, txt in prep_c["chat_entries"]:
+                        asyncio.create_task(_auto_extract_core(ext_router, pl, txt, scope=turn_scope))
+
+                c_audio_bytes = 0
+                c_ttfa_ms = 0
+                c_seq = 0
+                if reply_c:
+                    _safe_print(
+                        f"[observer] coalesced text ok ({model_c}, {llm_lat_c}ms, merged={len(items)}): {reply_c[:120]}",
+                        flush=True,
+                    )
+                    yield _ndjson_line(
+                        {
+                            "type": "text",
+                            "comment": reply_c,
+                            "model_used": model_c,
+                            "llm_latency_ms": llm_lat_c,
+                        }
+                    )
+                    if voice_active:
+                        voice_lock = get_voice_lock()
+                        voice_acquired = False
+                        try:
+                            await asyncio.wait_for(voice_lock.acquire(), timeout=18.0)
+                            voice_acquired = True
+                        except asyncio.TimeoutError:
+                            logger.warning("Timed out waiting for voice_lock in coalesced stream — continuing")
+                        try:
+                            stream_audio_start = 0.0
+                            async for pcm, vmodel, vname, sr in voice_svc.synthesize_stream(
+                                reply_c,
+                                mood_code=mood_code,
+                                mood_label=mood_label,
+                            ):
+                                if not pcm:
+                                    continue
+                                if stream_audio_start == 0.0:
+                                    stream_audio_start = tracker.now()
+                                if not c_ttfa_ms:
+                                    c_ttfa_ms = int((time.perf_counter() - t_req0) * 1000)
+                                c_audio_bytes += len(pcm)
+                                tracker.extend_playback_end(
+                                    stream_audio_start + (c_audio_bytes / (SAMPLE_RATE * 2))
+                                )
+                                yield _ndjson_line(
+                                    {
+                                        "type": "audio",
+                                        "pcm_b64": base64.b64encode(pcm).decode("ascii"),
+                                        "sample_rate": sr,
+                                        "voice_name": vname,
+                                        "voice_model": vmodel,
+                                        "seq": c_seq,
+                                    }
+                                )
+                                c_seq += 1
+                        except Exception:
+                            logger.exception("TTS streaming failed in coalesced /voice/input/stream")
+                        finally:
+                            if voice_acquired and voice_lock.locked():
+                                voice_lock.release()
+
+                c_total_ms = int((time.perf_counter() - t_req0) * 1000)
+                c_dur_s = round(c_audio_bytes / (SAMPLE_RATE * 2), 2)
+                if c_audio_bytes > 0:
+                    end_wall = time.time() + c_dur_s
+                    for it in items:
+                        pk = (it.player or "").strip().lower()
+                        if pk:
+                            _last_voice_reply_ts[pk] = max(_last_voice_reply_ts.get(pk, 0.0), end_wall)
+                _safe_print(
+                    f"[observer] /voice/input/stream coalesced done ({c_dur_s}s audio, chunks={c_seq}, "
+                    f"ttfa={c_ttfa_ms}ms, total={c_total_ms}ms)",
+                    flush=True,
+                )
+                yield _ndjson_line(
+                    {
+                        "type": "done",
+                        "ttfa_ms": c_ttfa_ms,
+                        "llm_latency_ms": llm_lat_c,
+                        "total_ms": c_total_ms,
+                        "voice_duration_s": c_dur_s,
+                    }
+                )
+                return
+            finally:
+                if preempt_task is not None and not preempt_task.done():
+                    preempt_task.cancel()
+                    await asyncio.gather(preempt_task, return_exceptions=True)
+                coalescer.close(turn_scope, batch)
+
+        _safe_print(
+            f"[observer] /voice/input/stream {body.player} (whisper={is_private_turn}): "
+            f"triggered ({reason}, {stt_res.model} {stt_res.latency_ms}ms) -> {stt_res.text[:100]!r}",
+            flush=True,
+        )
+        yield _ndjson_line(
+            {
+                "type": "meta",
+                "triggered": True,
+                "reason": reason,
+                "transcript": stt_res.text,
+                "private": is_private_turn,
+                "recipient": private_recipient,
+                "stt_model": stt_res.model or None,
+                "stt_latency_ms": stt_res.latency_ms,
+            }
+        )
+
         turn_lock = get_turn_lock()
         turn_acquired = False
         try:
@@ -1681,11 +2259,6 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
 
         out_q: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
         clause_q: asyncio.Queue[str | None] = asyncio.Queue()
-        voice_svc = get_live_voice()
-        voice_active = voice_svc.is_active()
-        mood_snap = get_mood_engine().snapshot()
-        mood_code = str(mood_snap.get("current") or "ugar")
-        mood_label = str(mood_snap.get("label") or mood_snap.get("label_ru") or "Угар")
 
         total_audio_bytes = 0
         ttfa_ms = 0
@@ -1703,10 +2276,13 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 canon_sender=canon_sender,
             )
             stream_hints = list(prep["dynamic_hints"])
+            stream_pos, stream_biome = _extract_scene_coords(prep.get("guide_snapshot"), body.pos)
             look_b64, look_mime, look_hint = _resolve_vision_lookback(
                 body.player,
                 turn_scope,
                 stt_res.text,
+                current_pos=stream_pos,
+                current_biome=stream_biome,
             )
             if look_hint:
                 stream_hints.append(look_hint)
@@ -1737,7 +2313,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             async def _llm_driver() -> None:
                 nonlocal llm_latency_ms, turn_acquired
                 t_llm0 = time.perf_counter()
-                cbuf = ClauseBuffer(min_chars=140, max_chars=220)
+                cbuf = ClauseBuffer(min_chars=180, max_chars=320)
                 stream_thread_fut = asyncio.to_thread(_run_llm_stream_with_holder)
                 thread_task = asyncio.create_task(stream_thread_fut)
                 full_parts: list[str] = []
@@ -1805,6 +2381,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         logger.exception("remember_observer_reply failed in stream")
                     if player_key:
                         _last_voice_reply_ts[player_key] = time.time()
+                    tracker.record_spoken_text(reply)
 
                 if turn_acquired and turn_lock.locked():
                     turn_lock.release()
@@ -1842,6 +2419,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 except asyncio.TimeoutError:
                     logger.warning("Timed out waiting for voice_lock in stream — continuing")
                 try:
+                    stream_audio_start = 0.0
                     while True:
                         clause = await clause_q.get()
                         if clause is None:
@@ -1863,9 +2441,14 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         ):
                             if not pcm:
                                 continue
+                            if stream_audio_start == 0.0:
+                                stream_audio_start = tracker.now()
                             if not ttfa_ms:
                                 ttfa_ms = int((time.perf_counter() - t_req0) * 1000)
                             total_audio_bytes += len(pcm)
+                            tracker.extend_playback_end(
+                                stream_audio_start + (total_audio_bytes / (SAMPLE_RATE * 2))
+                            )
                             await out_q.put(
                                 (
                                     "ndjson",

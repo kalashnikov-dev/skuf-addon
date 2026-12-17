@@ -1,12 +1,12 @@
 # Skuf Observer Service
 
-Python/FastAPI-сервис ИИ-наблюдателя («Бог А») рядом с сервером Minecraft: принимает игровые события от мода, подмешивает локальную память и опциональный RAG (Qdrant), обращается к LLM и возвращает реплику для чата (или `null`, если лучше промолчать). Также предоставляет debug-эндпоинты и FastMCP-инструменты для взаимодействия из внешних агентов.
+Python/FastAPI-сервис ИИ-наблюдателя («Бог А») рядом с сервером Minecraft: принимает игровые события от мода, подмешивает единую локальную память SQLite (`data/memory.db`: FTS5 + `sqlite-vec` RRF + долговременная память скринов `vision_frames/`), обращается к LLM и возвращает реплику для чата (или `null`, если лучше промолчать). Также предоставляет debug-эндпоинты и FastMCP-инструменты для взаимодействия из внешних агентов.
 
 ## Требования
 
 - Python 3.10+ (рекомендуется 3.11/3.12)
 - Docker / Docker Compose — для деплоя на VM (см. [deploy/docker-compose.yml](../deploy/docker-compose.yml) и [deploy/AUTO_DEPLOY.md](../deploy/AUTO_DEPLOY.md))
-- Опционально: Qdrant (`QDRANT_URL`) для семантического поиска поверх файловой памяти
+- `sqlite-vec` + (`GEMINI_API_KEY` для `gemini-embedding-2` по умолчанию или `fastembed` для офлайн `EMBEDDING_PROVIDER=local`) — без внешнего Qdrant-сервера
 
 ## Настройка провайдера и корпуса (`.env`)
 
@@ -22,10 +22,10 @@ Python/FastAPI-сервис ИИ-наблюдателя («Бог А») рядо
 
 Ключевые параметры в [`.env.example`](.env.example):
 - `EVENTS_API_KEY` — shared secret (`Authorization: Bearer ...` / `X-Api-Key`) для `POST /events` (совпадает с `ObserverConfig.API_KEY` в Java-моде, обязательно для отдельной VM).
-- `MEMORY_DIR=./data` — каталог памяти (`facts.json` T1/T2, `history.json`, `trajectories.jsonl`, `ratings.jsonl`, `dream_history/`). Работает всегда, даже без Qdrant.
+- `MEMORY_DIR=./data` — каталог памяти (`memory.db` с WAL + FTS5 + `sqlite-vec`, кольцевой буфер `vision_frames/` до 50 JPEG, `trajectories.jsonl`, `ratings.jsonl`, `dream_history/`). Существующие `facts.json`/`history.json` мигрируют автоматически в `.bak`.
 - `AUTO_FACT_EXTRACTION=true` — фоновое CORE-извлечение фактов с фильтром «реальность vs стёб» в `T2` (`Defer`); явная команда «запомни …» пишется сразу в `T1` (с защитой T0 от инъекций).
 - `DREAM_ENABLED=false`, `DREAM_IDLE_MINUTES=60` — фоновая idle-консолидация (`T2 → T1` при ≥2 подтверждениях, мягкое `invalid_at`, дифф для отката через MCP-тул `dream`).
-- `RAG_ENABLED=false`, `QDRANT_URL` — опциональный семантический слой поверх `knowledge/*.md`.
+- `RAG_ENABLED=true`, `EMBEDDING_PROVIDER=gemini` (`gemini-embedding-2`, 768d мультимодально для текста+JPEG) или `local` (`intfloat/multilingual-e5-small`, 384d), `SQLITE_VEC_ENABLED=true`, `VISION_MAX_DISK_FRAMES=50`.
 - `DEBUG_ENDPOINTS=true`, `MCP_ENABLED`, `DEBUG_API_KEY`, `DEBUG_REQUIRE_KEY` — доступ к debug REST и FastMCP (`/mcp`).
 - `SEND_CHAT_BACKEND=rcon|mod|none` — отправка сообщений в игровой чат через RCON (`RCON_*`) или входящий HTTP мода (`MOD_CHAT_URL`, порт `8081`).
 

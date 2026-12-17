@@ -23,8 +23,14 @@ public final class VisionAssemblerGameTest {
             // 1. Trigger precision
             if (!ServerVisionAssembler.isVisionTrigger("бог а зацени базу") ||
                     !ServerVisionAssembler.isVisionTrigger("глянь сюда че построил") ||
+                    !ServerVisionAssembler.isVisionTrigger("смотри сейчас куда я смотрю") ||
+                    !ServerVisionAssembler.isVisionTrigger("а что именно на экране") ||
+                    !ServerVisionAssembler.isVisionTrigger("на что я смотрю") ||
+                    !ServerVisionAssembler.isVisionTrigger("что передо мной") ||
+                    !ServerVisionAssembler.isVisionTrigger("а сейчас?") ||
                     ServerVisionAssembler.isVisionTrigger("бог а привет") ||
-                    ServerVisionAssembler.isVisionTrigger("посмотри в вики")) {
+                    ServerVisionAssembler.isVisionTrigger("посмотри в вики") ||
+                    ServerVisionAssembler.isVisionTrigger("как дела")) {
                 helper.fail("isVisionTrigger precision failed");
                 return;
             }

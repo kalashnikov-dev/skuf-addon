@@ -12,7 +12,8 @@ def test_remember_and_persist(tmp_path: Path) -> None:
     store = FactStore(path)
     assert store.remember("евген это кент из деревни", player="Kostyan") is True
     assert store.count() == 1
-    assert path.exists()
+    assert (tmp_path / "memory.db").exists()
+    store.close()
 
     # Новый инстанс с того же файла — факт на месте (пережил «рестарт»)
     store2 = FactStore(path)

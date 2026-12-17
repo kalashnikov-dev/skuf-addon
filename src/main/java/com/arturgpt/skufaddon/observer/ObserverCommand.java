@@ -17,7 +17,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
  * - /boga mood <ugar|pot|no_sweat|pohui> (OP)
  * - /boga dream (OP)
  * - /boga voice <status|on|off|test [текст]>
- * - /boga mic <status|wake|always|off>
+ * - /boga mic <status|wake|always|off|echo on|echo off>
  * - /boga peek <status|on|off|now>
  * - /boga dm <сообщение> (личка с Богом А)
  * - /boga call [all|status] (прямой голосовой созвон Live API)
@@ -86,7 +86,12 @@ public final class ObserverCommand {
                                 .then(Commands.literal("always")
                                         .executes(ctx -> setMicMode(ctx.getSource(), VoiceMicManager.MicMode.ALWAYS)))
                                 .then(Commands.literal("off")
-                                        .executes(ctx -> setMicMode(ctx.getSource(), VoiceMicManager.MicMode.OFF))))
+                                        .executes(ctx -> setMicMode(ctx.getSource(), VoiceMicManager.MicMode.OFF)))
+                                .then(Commands.literal("echo")
+                                        .then(Commands.literal("on")
+                                                .executes(ctx -> setMicEchoGate(ctx.getSource(), true)))
+                                        .then(Commands.literal("off")
+                                                .executes(ctx -> setMicEchoGate(ctx.getSource(), false)))))
                         .then(Commands.literal("peek")
                                 .then(Commands.literal("status")
                                         .executes(ctx -> reportPeekStatus(ctx.getSource())))
@@ -180,9 +185,10 @@ public final class ObserverCommand {
             return 1;
         }
         String mode = VoiceMicManager.getMode(player.getUUID()).code();
+        String echo = VoiceMicManager.isEchoGateEnabled(player.getUUID()) ? "ВКЛ" : "ВЫКЛ";
         src.sendSuccess(
                 () -> Component.literal("[Бог А] Микрофон (" + (SvcVoiceBridge.isSvcLoaded() ? "SVC" : "нет SVC") +
-                        "): режим=" + mode),
+                        "): режим=" + mode + ", эхо-гейт=" + echo),
                 false);
         return 1;
     }
@@ -195,6 +201,18 @@ public final class ObserverCommand {
         VoiceMicManager.setMode(player.getUUID(), mode);
         src.sendSuccess(
                 () -> Component.literal("[Бог А] Режим микрофона: " + mode.code()),
+                false);
+        return 1;
+    }
+
+    private static int setMicEchoGate(CommandSourceStack src, boolean enabled) {
+        if (!(src.getEntity() instanceof ServerPlayer player)) {
+            src.sendFailure(Component.literal("[Бог А] Команда /boga mic echo доступна только игроку."));
+            return 0;
+        }
+        VoiceMicManager.setEchoGateEnabled(player.getUUID(), enabled);
+        src.sendSuccess(
+                () -> Component.literal("[Бог А] Эхо-гейт микрофона: " + (enabled ? "ВКЛ" : "ВЫКЛ")),
                 false);
         return 1;
     }

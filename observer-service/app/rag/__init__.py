@@ -1,4 +1,4 @@
-"""RAG: T1/T2 memory, CORE extraction, Dreaming, and optional Qdrant semantic layer."""
+"""RAG: T1/T2 memory, CORE extraction, Dreaming, and unified SQLite FTS5 + sqlite-vec (RRF) layer."""
 
 from app.rag.dream import DreamEngine, DreamReport, IdleDreamDaemon
 from app.rag.extract import (

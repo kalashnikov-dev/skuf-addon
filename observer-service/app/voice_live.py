@@ -57,7 +57,7 @@ _NEWLINES_RE = re.compile(r"[\r\n]+")
 _MULTI_SPACE_RE = re.compile(r"\s{2,}")
 
 
-def prepare_spoken_text(text: str, max_chars: int = 220) -> str:
+def prepare_spoken_text(text: str, max_chars: int = 320) -> str:
     """Normalize Bog A reply text for Russian Gemini Live TTS."""
     if not text:
         return ""
@@ -279,10 +279,9 @@ class LiveVoiceService:
     @staticmethod
     def _build_live_config(*, voice: str, mood_label: str) -> Any:
         system_instruction = (
-            "Ты озвучиваешь короткую реплику 22-летнего пацана Артура в Discord-войсе. "
-            f"Произнеси ровно заданный текст живым разговорным тоном в настроении: {mood_label}. "
-            "Не добавляй новых предложений, комментариев или приветствий от себя. "
-            "Никогда не звучи как диктор."
+            "Ты 22-летний пацан Артур в Discord. "
+            "Произнеси вслух дословно всю фразу целиком от первого до последнего слова, "
+            f"живым разговорным голосом, настроение: {mood_label}."
         )
         return types.LiveConnectConfig(
             response_modalities=[types.Modality.AUDIO],
@@ -292,7 +291,7 @@ class LiveVoiceService:
                 )
             ),
             system_instruction=types.Content(parts=[types.Part(text=system_instruction)]),
-            temperature=0.8,
+            temperature=0.75,
         )
 
     async def synthesize(
@@ -556,7 +555,8 @@ class LiveVoiceService:
         spoken: str,
     ) -> AsyncIterator[bytes]:
         total_bytes = 0
-        await session.send_realtime_input(text=f"Озвучь: {spoken}")
+        ending = "" if spoken and spoken[-1] in ".!?" else "."
+        await session.send_realtime_input(text=f"Озвучь: {spoken}{ending}")
         async for response in session.receive():
             sc = getattr(response, "server_content", None)
             if not sc:

@@ -1,29 +1,30 @@
-"""Сборка контекста памяти и lifecycle pipeline.
-
-Два слоя:
-  • Файловый (always-on): FactStore + персистентная SessionMemory. Работает без
-    внешних сервисов, переживает рестарт. Это и есть базовая память Бога А.
-  • Семантический (опциональный): Qdrant + embeddings. Включается, если поднят
-    и сконфигурирован. Даёт семантический recall поверх файлового слоя.
-
-Если семантический слой недоступен — файловый продолжает работать.
-"""
+"""Сборка контекста памяти и lifecycle единого SQLite memory.db (FTS5 + sqlite-vec RRF)."""
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
 from app.rag.dream import DreamEngine
-from app.rag.facts import GLOBAL_SCOPE, FactStore, normalize_scope
+from app.rag.embeddings import (
+    embed_multimodal,
+    embed_query,
+    embed_texts,
+    embedding_fingerprint,
+    embeddings_configured,
+    get_embedding_spec,
+)
+from app.rag.facts import GLOBAL_SCOPE, FactStore, _normalize, normalize_scope
 from app.rag.ingest import ingest_knowledge
-from app.rag.retriever import Retriever, RetrieverProtocol
+from app.rag.retriever import Retriever, RetrieverProtocol, is_archive_vision_recall, should_use_semantic_vector
 from app.rag.session import SessionMemory
-from app.rag.settings import embeddings_configured, get_rag_settings
-from app.rag.store import QdrantStore
+from app.rag.settings import get_rag_settings
+from app.rag.sqlite_store import SqliteMemoryStore
 
 logger = logging.getLogger("observer.rag.pipeline")
 
@@ -40,77 +41,198 @@ class RagContext:
 class RagPipeline:
     def __init__(self) -> None:
         self.settings = get_rag_settings()
-        self.store: QdrantStore | None = None
+        self.store: SqliteMemoryStore | None = None
         self.facts: FactStore | None = None
         self.session: SessionMemory | None = None
         self.retriever: RetrieverProtocol | None = None
         self.dream_engine: DreamEngine | None = None
         self.last_activity_ts: float = 0.0
-        self.ready = False            # файловый слой поднят
-        self.semantic_ready = False   # Qdrant-слой поднят
+        self.ready = False
+        self.semantic_ready = False
         self.last_error: str | None = None
+        self._vec_executor: ThreadPoolExecutor | None = None
+        self._backfill_thread: threading.Thread | None = None
+
+    def _ensure_vec_executor(self) -> ThreadPoolExecutor:
+        if self._vec_executor is None:
+            self._vec_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rag-vec-write")
+        return self._vec_executor
+
+    def _schedule_fact_vector(self, fact_id: int, text: str, scope: str) -> None:
+        if not self.semantic_ready or self.store is None or not self.store.vec_ready:
+            return
+        store = self.store
+
+        def _work() -> None:
+            try:
+                vec = embed_query(text[:2000])
+                if vec:
+                    store.set_fact_vector(fact_id, scope, vec)
+            except Exception:
+                logger.exception("Async fact vector write failed (fact_id=%s)", fact_id)
+
+        self._ensure_vec_executor().submit(_work)
+
+    def _schedule_history_vector(self, turn_id: int, text: str, scope: str) -> None:
+        if not self.semantic_ready or self.store is None or not self.store.vec_ready:
+            return
+        store = self.store
+
+        def _work() -> None:
+            try:
+                vec = embed_query(text[:2000])
+                if vec:
+                    store.set_history_vector(turn_id, scope, vec)
+            except Exception:
+                logger.exception("Async history vector write failed (turn_id=%s)", turn_id)
+
+        self._ensure_vec_executor().submit(_work)
+
+    def _schedule_vision_vector(
+        self,
+        vision_id: int,
+        scope: str,
+        embed_text: str,
+        jpeg_bytes: bytes | None,
+    ) -> None:
+        if not self.semantic_ready or self.store is None or not self.store.vec_ready:
+            return
+        store = self.store
+
+        def _work() -> None:
+            vec: list[float] = []
+            try:
+                vec = embed_multimodal(embed_text, image_bytes=jpeg_bytes)
+            except Exception:
+                logger.warning("Multimodal vision embed failed (vision_id=%s) — falling back to text embedding", vision_id)
+                if embed_text.strip():
+                    try:
+                        vec = embed_query(embed_text[:2000])
+                    except Exception:
+                        logger.exception("Fallback text vision vector write failed (vision_id=%s)", vision_id)
+                        return
+            if vec:
+                try:
+                    store.set_vision_vector(vision_id, scope, vec)
+                except Exception:
+                    logger.exception("Failed saving vision vector (vision_id=%s)", vision_id)
+
+        self._ensure_vec_executor().submit(_work)
+
+    def _start_backfill_async(self) -> None:
+        if not self.semantic_ready or self.store is None or not self.store.vec_ready:
+            return
+        store = self.store
+        if self._backfill_thread is not None and self._backfill_thread.is_alive():
+            return
+
+        def _runner() -> None:
+            try:
+                updated = store.backfill_missing_vectors(
+                    embed_text_fn=lambda texts: embed_texts(texts),
+                    embed_vision_fn=lambda text, img: embed_multimodal(text, image_bytes=img),
+                )
+                logger.info("Background vector backfill complete: updated=%s", updated)
+            except Exception:
+                logger.exception("Background vector backfill failed")
+
+        self._backfill_thread = threading.Thread(
+            target=_runner,
+            name="rag-backfill",
+            daemon=True,
+        )
+        self._backfill_thread.start()
 
     def startup(self, *, dream_router: Any = None) -> None:
-        # --- Файловый слой: всегда ---
+        self.settings = get_rag_settings()
+        mem_dir = self.settings.memory_dir
+        mem_dir.mkdir(parents=True, exist_ok=True)
+
+        spec = get_embedding_spec()
+        want_vec = bool(
+            self.settings.enabled
+            and self.settings.sqlite_vec_enabled
+            and embeddings_configured()
+            and spec.provider != "none"
+            and spec.dims > 0
+        )
+
         try:
-            mem_dir = self.settings.memory_dir
-            self.facts = FactStore(mem_dir / "facts.json")
-            self.session = SessionMemory(persist_path=mem_dir / "history.json")
+            store = SqliteMemoryStore(
+                mem_dir / "memory.db",
+                embedding_fingerprint=embedding_fingerprint(),
+                embedding_dims=spec.dims if want_vec else 0,
+                vec_enabled=want_vec,
+                rrf_k=self.settings.rrf_k,
+                frames_dir=mem_dir / "vision_frames",
+                max_disk_frames=self.settings.vision_max_disk_frames,
+            )
+            store.migrate_legacy_json(
+                facts_json=mem_dir / "facts.json",
+                history_json=mem_dir / "history.json",
+                norm_fn=_normalize,
+                scope_fn=normalize_scope,
+            )
+            self.store = store
+            self.semantic_ready = bool(want_vec and store.vec_ready)
+            self.facts = FactStore(
+                mem_dir / "facts.json",
+                store=store,
+                settings=self.settings,
+                on_vector_write=self._schedule_fact_vector,
+            )
+            self.session = SessionMemory(
+                store=store,
+                settings=self.settings,
+                persist_path=mem_dir / "history.json",
+                on_vector_write=self._schedule_history_vector,
+            )
             self.dream_engine = DreamEngine(
                 self.facts,
                 mem_dir / "dream_history",
                 router=dream_router,
             )
+            self.retriever = Retriever(store, self.settings)
             self.ready = True
+            self.last_error = None
             logger.info(
-                "Memory (file layer) ready: facts=%s dir=%s",
+                "Memory ready (SQLite WAL): facts=%s vec=%s provider=%s dir=%s",
                 self.facts.count(),
+                self.semantic_ready,
+                spec.provider,
                 mem_dir,
             )
         except Exception as exc:
             self.ready = False
-            self.last_error = f"file layer: {type(exc).__name__}: {exc}"
-            logger.exception("Memory file layer failed")
+            self.semantic_ready = False
+            self.last_error = f"sqlite memory: {type(exc).__name__}: {exc}"
+            logger.exception("SQLite memory startup failed")
             return
 
-        # --- Семантический слой: опционально ---
-        if not self.settings.enabled:
-            logger.info("Semantic RAG disabled (RAG_ENABLED=false) — file memory only")
-            return
-        if not embeddings_configured():
-            logger.info("Embeddings not configured — file memory only")
-            return
+        # Index knowledge/*.md (FTS5 always; vectors only if semantic_ready)
         try:
-            store = QdrantStore(self.settings)
-            if not store.ping():
-                logger.warning("Qdrant unreachable at %s — file memory only", self.settings.qdrant_url)
-                return
-            store.ensure_collections()
-            ingest_knowledge(store, self.settings, force=self.settings.reindex_on_startup)
-            # Пересоздаём файловые слои с привязкой к store (вектор-дублирование)
-            self.store = store
-            self.facts = FactStore(self.settings.memory_dir / "facts.json", store=store, settings=self.settings)
-            self.dream_engine = DreamEngine(
-                self.facts,
-                self.settings.memory_dir / "dream_history",
-                router=dream_router,
-            )
-            self.session = SessionMemory(
-                store=store,
-                settings=self.settings,
-                persist_path=self.settings.memory_dir / "history.json",
-            )
-            self.retriever = Retriever(store, self.settings)
-            self.semantic_ready = True
-            self.last_error = None
-            logger.info(
-                "Semantic RAG ready (lore_points=%s)",
-                store.collection_count(self.settings.lore_collection),
+            ingest_knowledge(
+                self.store,
+                self.settings,
+                force=self.settings.reindex_on_startup,
+                embed_enabled=self.semantic_ready,
             )
         except Exception as exc:
-            self.semantic_ready = False
-            self.last_error = f"semantic layer: {type(exc).__name__}: {exc}"
-            logger.exception("Semantic RAG startup failed — file memory still active")
+            self.last_error = f"lore ingest: {type(exc).__name__}: {exc}"
+            logger.exception("Lore ingest failed — FTS5/facts remain active")
+
+        if self.semantic_ready and self.store.meta_get("reembed_in_progress") == "1":
+            self._start_backfill_async()
+
+    def shutdown(self) -> None:
+        if self._vec_executor is not None:
+            self._vec_executor.shutdown(wait=True, cancel_futures=False)
+            self._vec_executor = None
+        if self.store is not None:
+            self.store.close()
+            self.store = None
+        self.ready = False
+        self.semantic_ready = False
 
     def build_context(self, query: str, *, scope: str = GLOBAL_SCOPE) -> RagContext:
         if not self.ready:
@@ -123,27 +245,36 @@ class RagPipeline:
         lore_hits = 0
         memory_hits = 0
         fact_count = 0
+        rendered_fact_texts: set[str] = set()
 
-        # 1) Факты (только релевантные запросу и строго в разрешённом скоупе) — durable-знания
+        # 1) Active durable T1 facts (keyword + strict scope filter)
         if self.facts is not None:
             fact_count = self.facts.count()
             fact_block = self.facts.as_prompt_block(query=query, allowed_scopes=allowed_scopes)
             if fact_block:
                 parts.append(fact_block)
+                for f in self.facts.by_tier("T1"):
+                    if normalize_scope(f.scope) in allowed_scopes:
+                        rendered_fact_texts.add(f.text.strip().lower())
 
-        # 2) Семантический recall (только если Qdrant поднят; приватные факты туда не пишутся)
-        if self.semantic_ready and self.retriever is not None:
+        # 2) Unified SQLite FTS5 (+ optional sqlite-vec RRF when semantic_ready & adaptive gate)
+        if self.retriever is not None:
             try:
-                result = self.retriever.retrieve(query)
+                result = self.retriever.retrieve(
+                    query,
+                    scope=resolved_scope,
+                    allow_vector=self.semantic_ready,
+                    include_vision_archive=is_archive_vision_recall(query),
+                )
                 lore_hits = len(result.lore)
                 memory_hits = len(result.memory)
-                retrieved = result.as_prompt_block()
+                retrieved = result.as_prompt_block(exclude_fact_texts=rendered_fact_texts)
                 if retrieved:
                     parts.append(retrieved)
             except Exception:
-                logger.exception("RAG retrieve failed")
+                logger.exception("Hybrid SQLite retrieve failed")
 
-        # 3) Rolling история сессии (изолирована по скоупу)
+        # 3) Rolling session history (isolated by scope)
         if self.session is not None:
             recent = self.session.as_prompt_block(scope=resolved_scope)
             if recent:
@@ -202,10 +333,8 @@ class RagPipeline:
             player = getattr(ev, "player", None)
             payload = getattr(ev, "payload", {}) or {}
             text, _ = format_game_event(etype, player, payload if isinstance(payload, dict) else {})
-            # В Qdrant кладём только global-события; private:* остаётся строго локальным
             persist = (
-                resolved_scope == GLOBAL_SCOPE
-                and self.semantic_ready
+                self.semantic_ready
                 and etype
                 in {
                     "chat",
@@ -233,9 +362,73 @@ class RagPipeline:
         self.session.add(
             "observer",
             comment,
-            persist_vector=(self.semantic_ready and resolved_scope == GLOBAL_SCOPE),
+            persist_vector=self.semantic_ready,
             scope=resolved_scope,
         )
+
+    def remember_vision(
+        self,
+        *,
+        player: str,
+        scope: str = GLOBAL_SCOPE,
+        biome: str = "",
+        pos: Any = None,
+        looking_at: str = "",
+        caption: str = "",
+        reply_hint: str = "",
+        scene_text: str = "",
+        jpeg_bytes: bytes | None = None,
+    ) -> int:
+        if not self.ready or self.store is None:
+            return 0
+        resolved_scope = normalize_scope(scope)
+        self.touch_activity()
+        vision_id = self.store.add_vision(
+            player=player,
+            scope=resolved_scope,
+            ts=time.time(),
+            biome=biome,
+            pos=pos,
+            looking_at=looking_at,
+            caption=caption,
+            reply_hint=reply_hint,
+            scene_text=scene_text,
+            jpeg_bytes=jpeg_bytes,
+            embedding=None,
+        )
+        if vision_id and self.semantic_ready and self.store.vec_ready:
+            embed_text = "\n".join(p for p in (caption, looking_at, scene_text) if p).strip()
+            self._schedule_vision_vector(vision_id, resolved_scope, embed_text, jpeg_bytes)
+        return vision_id
+
+    def search_vision_memory(
+        self,
+        query: str,
+        *,
+        scope: str = GLOBAL_SCOPE,
+        limit: int = 2,
+    ) -> list[dict[str, Any]]:
+        if not self.ready or self.store is None:
+            return []
+        resolved_scope = normalize_scope(scope)
+        allowed_scopes = {GLOBAL_SCOPE} if resolved_scope == GLOBAL_SCOPE else {GLOBAL_SCOPE, resolved_scope}
+        query_vector: list[float] | None = None
+        if self.semantic_ready and self.store.vec_ready:
+            spec = get_embedding_spec()
+            if should_use_semantic_vector(query, spec.provider):
+                try:
+                    query_vector = embed_query(query[:2000]) or None
+                except Exception:
+                    logger.warning("Vision recall embed_query failed — failing open to FTS5")
+        hits = self.store.search_vision(
+            query,
+            query_vector=query_vector,
+            allowed_scopes=allowed_scopes,
+            limit=limit,
+        )
+        if not hits and hasattr(self.store, "recent_vision"):
+            return self.store.recent_vision(allowed_scopes=allowed_scopes, limit=limit)
+        return hits
 
 
 @lru_cache(maxsize=1)
@@ -246,16 +439,14 @@ def get_pipeline() -> RagPipeline:
 def rag_status() -> dict:
     settings = get_rag_settings()
     pipe = get_pipeline()
-    lore_points = 0
-    memory_points = 0
-    qdrant_ok = False
-    if pipe.store is not None:
-        qdrant_ok = pipe.store.ping()
-        if qdrant_ok:
-            lore_points = pipe.store.collection_count(settings.lore_collection)
-            memory_points = pipe.store.collection_count(settings.memory_collection)
+    spec = get_embedding_spec()
+    store = pipe.store
+    sqlite_ready = bool(store is not None and store.ready)
+    vec_ready = bool(store is not None and store.vec_ready)
     return {
         "memory_ready": pipe.ready,
+        "sqlite_ready": sqlite_ready,
+        "vec_ready": vec_ready,
         "fact_count": pipe.facts.count() if pipe.facts else 0,
         "t1_count": pipe.facts.count(tier="T1") if pipe.facts else 0,
         "t2_count": pipe.facts.count(tier="T2") if pipe.facts else 0,
@@ -264,9 +455,11 @@ def rag_status() -> dict:
         "rag_enabled": settings.enabled,
         "semantic_ready": pipe.semantic_ready,
         "embeddings_configured": embeddings_configured(),
-        "qdrant_ok": qdrant_ok,
-        "qdrant_url": settings.qdrant_url,
-        "lore_points": lore_points,
-        "memory_points": memory_points,
+        "embedding_provider": spec.provider,
+        "embedding_model": spec.model,
+        "embedding_dims": spec.dims,
+        "lore_chunks": store.lore_count() if sqlite_ready else 0,
+        "vision_count": store.vision_count() if sqlite_ready else 0,
+        "reembed_in_progress": bool(sqlite_ready and store.meta_get("reembed_in_progress") == "1"),
         "last_error": pipe.last_error,
     }

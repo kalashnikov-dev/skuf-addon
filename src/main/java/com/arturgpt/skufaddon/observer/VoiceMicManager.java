@@ -47,6 +47,7 @@ public final class VoiceMicManager {
 
     private static final Map<UUID, MicMode> PLAYER_MODES = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> ECHO_MUTE_UNTIL = new ConcurrentHashMap<>();
+    private static final Map<UUID, Boolean> ECHO_GATE_ENABLED = new ConcurrentHashMap<>();
 
     private VoiceMicManager() {}
 
@@ -64,6 +65,23 @@ public final class VoiceMicManager {
         PLAYER_MODES.put(playerUuid, mode);
     }
 
+    public static boolean isEchoGateEnabled(@Nullable UUID playerUuid) {
+        if (playerUuid == null) {
+            return false;
+        }
+        return Boolean.TRUE.equals(ECHO_GATE_ENABLED.get(playerUuid));
+    }
+
+    public static void setEchoGateEnabled(@Nullable UUID playerUuid, boolean enabled) {
+        if (playerUuid == null) {
+            return;
+        }
+        ECHO_GATE_ENABLED.put(playerUuid, enabled);
+        if (!enabled) {
+            ECHO_MUTE_UNTIL.remove(playerUuid);
+        }
+    }
+
     public static void muteEchoFor(UUID playerUuid, long playbackDurationMs) {
         muteEchoFor(playerUuid, playbackDurationMs, System.currentTimeMillis());
     }
@@ -77,7 +95,7 @@ public final class VoiceMicManager {
     }
 
     public static boolean isEchoMuted(UUID playerUuid, long nowMs) {
-        if (playerUuid == null) {
+        if (playerUuid == null || !isEchoGateEnabled(playerUuid)) {
             return false;
         }
         Long until = ECHO_MUTE_UNTIL.get(playerUuid);
@@ -97,10 +115,12 @@ public final class VoiceMicManager {
         }
         PLAYER_MODES.remove(playerUuid);
         ECHO_MUTE_UNTIL.remove(playerUuid);
+        ECHO_GATE_ENABLED.remove(playerUuid);
     }
 
     static void resetForTest() {
         PLAYER_MODES.clear();
         ECHO_MUTE_UNTIL.clear();
+        ECHO_GATE_ENABLED.clear();
     }
 }

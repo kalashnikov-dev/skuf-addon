@@ -17,6 +17,10 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.Sheep;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.CraftingRecipe;
@@ -26,7 +30,10 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
@@ -109,7 +116,7 @@ public final class ObserverGuideContext {
         }
 
         // 2. Блок под прицелом (raycast 5 блоков) + содержимое сундука/машины через IItemHandler
-        JsonObject lookingAt = captureLookingAt(player);
+        JsonObject lookingAt = captureLookingAt(player, true);
         if (lookingAt != null) {
             snap.add("looking_at", lookingAt);
             addFocus(focusIds, focusTokens, lookingAt);
@@ -121,9 +128,8 @@ public final class ObserverGuideContext {
             snap.add("inventory", inv);
         }
 
-        // 4. Измерение и высота Y
-        snap.addProperty("dimension", player.level().dimension().location().toString());
-        snap.addProperty("y", player.blockPosition().getY());
+        // 4. Окружение игрока: позиция, биом, время суток, погода, моб под прицелом, ближайшие мобы и машины
+        appendSceneTelemetry(player, snap);
 
         // 5. Живые рецепты из server.getRecipeManager() (Vanilla + GTCEu GTRecipe)
         MinecraftServer server = player.getServer();
@@ -143,6 +149,62 @@ public final class ObserverGuideContext {
         }
 
         return snap;
+    }
+
+    /** Лёгкая live-телеметрия сцены для каждого чата (без рецептов, инвентаря и FTB Quests). */
+    public static JsonObject captureSceneTelemetry(ServerPlayer player) {
+        JsonObject snap = new JsonObject();
+        JsonObject lookingAt = captureLookingAt(player, false);
+        if (lookingAt != null) {
+            snap.add("looking_at", lookingAt);
+        }
+        appendSceneTelemetry(player, snap);
+        return snap;
+    }
+
+    private static void appendSceneTelemetry(ServerPlayer player, JsonObject snap) {
+        JsonArray hotbar = new JsonArray();
+        for (int i = 0; i < 9; i++) {
+            ItemStack st = player.getInventory().getItem(i);
+            JsonObject slot = new JsonObject();
+            slot.addProperty("slot", i + 1);
+            if (st.isEmpty()) {
+                slot.addProperty("empty", true);
+            } else {
+                slot.addProperty("name", formatStackLabel(st));
+                slot.addProperty("count", st.getCount());
+            }
+            hotbar.add(slot);
+        }
+        snap.add("hotbar", hotbar);
+        snap.addProperty("selected_slot", player.getInventory().selected + 1);
+
+        BlockPos pPos = player.blockPosition();
+        snap.addProperty("dimension", player.level().dimension().location().toString());
+        snap.addProperty("y", pPos.getY());
+        JsonArray posArr = new JsonArray();
+        posArr.add(pPos.getX());
+        posArr.add(pPos.getY());
+        posArr.add(pPos.getZ());
+        snap.add("pos", posArr);
+        player.level().getBiome(pPos).unwrapKey().ifPresent(
+                key -> snap.addProperty("biome", key.location().toString()));
+        snap.addProperty("time_of_day", classifyTimeOfDay(player.level().getDayTime()));
+        snap.addProperty("weather",
+                player.level().isThundering() ? "thunder" : (player.level().isRaining() ? "rain" : "clear"));
+
+        JsonObject seenEntity = captureEntityInSight(player, 8.0);
+        if (seenEntity != null) {
+            snap.add("entity_in_sight", seenEntity);
+        }
+        JsonArray nearbyEntities = captureNearbyEntities(player, 24.0, 16);
+        if (nearbyEntities.size() > 0) {
+            snap.add("nearby_entities", nearbyEntities);
+        }
+        JsonArray nearbyMachines = captureNearbyMachines(player, 10, 8);
+        if (nearbyMachines.size() > 0) {
+            snap.add("nearby_machines", nearbyMachines);
+        }
     }
 
     private static String formatStackLabel(ItemStack stack) {
@@ -195,7 +257,7 @@ public final class ObserverGuideContext {
         return tokens;
     }
 
-    private static JsonObject captureLookingAt(ServerPlayer player) {
+    private static JsonObject captureLookingAt(ServerPlayer player, boolean includeContents) {
         try {
             Vec3 eye = player.getEyePosition();
             Vec3 end = eye.add(player.getLookAngle().scale(LOOK_DISTANCE));
@@ -217,15 +279,135 @@ public final class ObserverGuideContext {
             }
             obj.addProperty("name", state.getBlock().getName().getString());
 
-            JsonArray contents = captureBlockContents(player, pos, state);
-            if (contents != null) {
-                obj.add("contents", contents);
+            if (includeContents) {
+                JsonArray contents = captureBlockContents(player, pos, state);
+                if (contents != null) {
+                    obj.add("contents", contents);
+                }
             }
             return obj;
         } catch (Throwable t) {
             SkufAddon.LOGGER.debug("[Observer] looking_at capture skipped: {}", t.toString());
             return null;
         }
+    }
+
+    private static String classifyTimeOfDay(long dayTime) {
+        long t = Math.floorMod(dayTime, 24_000L);
+        if (t < 1_000L || t >= 23_000L) {
+            return "sunrise";
+        }
+        if (t < 12_000L) {
+            return "day";
+        }
+        if (t < 13_000L) {
+            return "sunset";
+        }
+        return "night";
+    }
+
+    private static JsonObject describeEntity(Entity e, double distance) {
+        JsonObject obj = new JsonObject();
+        ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(e.getType());
+        if (key != null) {
+            obj.addProperty("id", key.toString());
+        }
+        obj.addProperty("name", e.getDisplayName().getString());
+        obj.addProperty("dist", Math.round(distance * 10.0) / 10.0);
+        if (e instanceof Sheep sheep) {
+            obj.addProperty("color", sheep.getColor().getName());
+        }
+        return obj;
+    }
+
+    private static JsonObject captureEntityInSight(ServerPlayer player, double maxDist) {
+        try {
+            Vec3 eye = player.getEyePosition();
+            Vec3 look = player.getLookAngle();
+            Vec3 end = eye.add(look.scale(maxDist));
+            BlockHitResult blockHit = player.level().clip(
+                    new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+            double reach = maxDist;
+            if (blockHit.getType() == HitResult.Type.BLOCK) {
+                reach = eye.distanceTo(blockHit.getLocation());
+                end = eye.add(look.scale(reach));
+            }
+            AABB searchBox = player.getBoundingBox().expandTowards(look.scale(reach)).inflate(1.0);
+            EntityHitResult hit = ProjectileUtil.getEntityHitResult(
+                    player,
+                    eye,
+                    end,
+                    searchBox,
+                    e -> (e instanceof LivingEntity || e instanceof ServerPlayer) && !e.isSpectator() && e.isAlive(),
+                    reach * reach);
+            if (hit == null) {
+                return null;
+            }
+            return describeEntity(hit.getEntity(), eye.distanceTo(hit.getLocation()));
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer] entity_in_sight skipped: {}", t.toString());
+            return null;
+        }
+    }
+
+    private static JsonArray captureNearbyEntities(ServerPlayer player, double radius, int limit) {
+        JsonArray arr = new JsonArray();
+        try {
+            AABB box = player.getBoundingBox().inflate(radius);
+            List<Entity> found = player.level().getEntities(
+                    player,
+                    box,
+                    e -> e instanceof LivingEntity && !e.isSpectator() && e.isAlive());
+            found.sort(Comparator.comparingDouble(e -> e.distanceToSqr(player)));
+            int count = 0;
+            for (Entity e : found) {
+                arr.add(describeEntity(e, e.distanceTo(player)));
+                if (++count >= limit) {
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer] nearby_entities skipped: {}", t.toString());
+        }
+        return arr;
+    }
+
+    private static JsonArray captureNearbyMachines(ServerPlayer player, int radius, int limit) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        try {
+            BlockPos pPos = player.blockPosition();
+            int minCx = (pPos.getX() - radius) >> 4;
+            int maxCx = (pPos.getX() + radius) >> 4;
+            int minCz = (pPos.getZ() - radius) >> 4;
+            int maxCz = (pPos.getZ() + radius) >> 4;
+            int maxSq = radius * radius;
+            for (int cx = minCx; cx <= maxCx; cx++) {
+                for (int cz = minCz; cz <= maxCz; cz++) {
+                    LevelChunk chunk = player.level().getChunkSource().getChunkNow(cx, cz);
+                    if (chunk == null) {
+                        continue;
+                    }
+                    for (BlockEntity be : chunk.getBlockEntities().values()) {
+                        BlockPos bPos = be.getBlockPos();
+                        if (bPos.distSqr(pPos) > maxSq) {
+                            continue;
+                        }
+                        BlockState bs = be.getBlockState();
+                        ResourceLocation id = ForgeRegistries.BLOCKS.getKey(bs.getBlock());
+                        if (id == null) {
+                            continue;
+                        }
+                        String ns = id.getNamespace();
+                        if ("gtceu".equals(ns) || "skufaddon".equals(ns)) {
+                            counts.merge(bs.getBlock().getName().getString(), 1, Integer::sum);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer] nearby_machines skipped: {}", t.toString());
+        }
+        return toTopJsonArray(counts, limit);
     }
 
     private static JsonArray captureBlockContents(ServerPlayer player, BlockPos pos, BlockState state) {

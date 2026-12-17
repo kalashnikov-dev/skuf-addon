@@ -1,21 +1,18 @@
-"""Короткая session memory (кольцевой буфер) + запись в Qdrant."""
+"""Короткая session memory (кольцевой буфер) + запись в единый SQLite memory.db."""
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import threading
 import time
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Deque
+from typing import Callable, Deque
 
-from app.rag.embeddings import embed_query
 from app.rag.facts import GLOBAL_SCOPE, normalize_scope
 from app.rag.settings import RagSettings, get_rag_settings
-from app.rag.store import QdrantStore
+from app.rag.sqlite_store import SqliteMemoryStore
 
 logger = logging.getLogger("observer.rag.session")
 
@@ -33,18 +30,37 @@ class MemoryTurn:
 class SessionMemory:
     def __init__(
         self,
-        store: QdrantStore | None = None,
+        store: SqliteMemoryStore | None = None,
         settings: RagSettings | None = None,
         persist_path: Path | str | None = None,
+        on_vector_write: Callable[[int, str, str], None] | None = None,
     ) -> None:
         self.settings = settings or get_rag_settings()
-        self.store = store
         self.persist_path = Path(persist_path) if persist_path else None
+        self._owns_db = False
+        if store is not None:
+            self.store: SqliteMemoryStore | None = store
+        elif self.persist_path is not None:
+            if self.persist_path.suffix == ".db":
+                db_path = self.persist_path
+            elif self.persist_path.name == "history.json":
+                db_path = self.persist_path.with_name("memory.db")
+            else:
+                db_path = self.persist_path.with_suffix(".db")
+            self.store = SqliteMemoryStore(db_path, vec_enabled=False)
+            self._owns_db = True
+        else:
+            self.store = None
+        self._on_vector_write = on_vector_write
         self._maxlen = max(4, self.settings.session_recent * 2)
         self._by_scope: dict[str, Deque[MemoryTurn]] = {}
         self._lock = threading.Lock()
-        if self.persist_path:
+        if self.store is not None:
             self._load()
+
+    def close(self) -> None:
+        if self._owns_db and self.store is not None:
+            self.store.close()
 
     def _deque_for_locked(self, scope: str) -> Deque[MemoryTurn]:
         norm = normalize_scope(scope)
@@ -55,48 +71,31 @@ class SessionMemory:
         return dq
 
     def _load(self) -> None:
-        if not self.persist_path or not self.persist_path.exists():
+        if self.store is None:
             return
-        try:
-            raw = json.loads(self.persist_path.read_text(encoding="utf-8"))
-        except Exception:
-            logger.exception("Failed to read history file %s — starting empty", self.persist_path)
-            return
-        valid_fields = set(MemoryTurn.__dataclass_fields__)
-        total = 0
-        for item in raw if isinstance(raw, list) else []:
-            if not isinstance(item, dict):
-                continue
-            filtered = {k: v for k, v in item.items() if k in valid_fields}
+        if self.persist_path is not None and self.persist_path.suffix == ".json" and self.persist_path.exists():
             try:
-                turn = MemoryTurn(**filtered)
-            except TypeError:
-                continue
-            sc = normalize_scope(turn.scope)
-            if sc != turn.scope:
-                turn = MemoryTurn(
-                    role=turn.role,
-                    text=turn.text,
-                    player=turn.player,
-                    event_type=turn.event_type,
-                    ts=turn.ts,
-                    scope=sc,
+                self.store.migrate_legacy_json(
+                    facts_json=None,
+                    history_json=self.persist_path,
+                    norm_fn=lambda s: s.strip().lower(),
+                    scope_fn=normalize_scope,
                 )
+            except Exception:
+                logger.exception("Failed to migrate legacy history JSON %s", self.persist_path)
+        rows = self.store.recent_history(limit=max(self._maxlen * 4, 64), scope=None)
+        for row in rows:
+            sc = normalize_scope(row.get("scope"))
+            turn = MemoryTurn(
+                role=str(row.get("role") or ""),
+                text=str(row.get("text") or ""),
+                player=row.get("player"),
+                event_type=row.get("event_type"),
+                ts=float(row.get("ts") or 0.0),
+                scope=sc,
+            )
             self._deque_for_locked(sc).append(turn)
-            total += 1
-        logger.info("Loaded %s history turns from %s", total, self.persist_path)
-
-    def _flush(self) -> None:
-        """Атомарная запись окна истории всех скоупов (только под self._lock)."""
-        if not self.persist_path:
-            return
-        self.persist_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.persist_path.with_suffix(self.persist_path.suffix + ".tmp")
-        all_turns = [t for dq in self._by_scope.values() for t in dq]
-        all_turns.sort(key=lambda t: t.ts)
-        data = [asdict(t) for t in all_turns]
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, self.persist_path)
+        logger.info("Loaded %s history turns from %s", len(rows), self.store.db_path)
 
     def add(
         self,
@@ -112,35 +111,40 @@ class SessionMemory:
         if not text:
             return
         resolved_scope = normalize_scope(scope)
+        now = time.time()
         turn = MemoryTurn(
             role=role,
             text=text,
             player=player,
             event_type=event_type,
-            ts=time.time(),
+            ts=now,
             scope=resolved_scope,
         )
+        turn_id = 0
         with self._lock:
             self._deque_for_locked(resolved_scope).append(turn)
-            if self.persist_path:
+            if self.store is not None:
                 try:
-                    self._flush()
+                    turn_id = self.store.add_history(
+                        role=role,
+                        text=text,
+                        player=player,
+                        event_type=event_type,
+                        ts=now,
+                        scope=resolved_scope,
+                    )
                 except Exception:
-                    logger.exception("Failed to persist history to %s", self.persist_path)
+                    logger.exception("Failed to persist history to %s", self.store.db_path)
 
-        # Private DM turns must NEVER be pushed into the shared Qdrant collection
-        if persist_vector and resolved_scope == GLOBAL_SCOPE and self.store is not None:
+        if (
+            persist_vector
+            and turn_id
+            and self._on_vector_write is not None
+        ):
             try:
-                vector = embed_query(text[:2000])
-                self.store.upsert_memory(
-                    text=text[:2000],
-                    vector=vector,
-                    role=role,
-                    player=player,
-                    event_type=event_type,
-                )
+                self._on_vector_write(turn_id, text[:2000], resolved_scope)
             except Exception:
-                logger.exception("Failed to persist memory turn to Qdrant")
+                logger.exception("Failed to schedule history vector write")
 
     def recent(self, n: int | None = None, *, scope: str | None = GLOBAL_SCOPE) -> list[MemoryTurn]:
         limit = n if n is not None else self.settings.session_recent

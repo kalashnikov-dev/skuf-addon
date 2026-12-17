@@ -1,4 +1,4 @@
-"""Настройки RAG из env."""
+"""Настройки RAG и SQLite-памяти из env."""
 
 from __future__ import annotations
 
@@ -24,12 +24,25 @@ def _bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _default_model_and_dims(provider: str) -> tuple[str, int]:
+    p = (provider or "gemini").strip().lower()
+    if p == "local":
+        return "intfloat/multilingual-e5-small", 384
+    if p in {"azure", "openai"}:
+        dep = _strip(os.getenv("AZURE_EMBEDDING_DEPLOYMENT")) or "text-embedding-3-small"
+        return dep, 1536
+    if p == "none":
+        return "none", 0
+    return "gemini-embedding-2", 768
+
+
 @dataclass(frozen=True)
 class RagSettings:
     enabled: bool
-    qdrant_url: str
     lore_collection: str
     memory_collection: str
+    embedding_provider: str
+    embedding_model: str
     embedding_deployment: str
     embedding_dims: int
     top_k_lore: int
@@ -47,6 +60,9 @@ class RagSettings:
     dream_enabled: bool = False
     dream_idle_minutes: float = 60.0
     dream_min_interval_hours: float = 6.0
+    rrf_k: int = 60
+    sqlite_vec_enabled: bool = True
+    vision_max_disk_frames: int = 50
 
 
 @lru_cache(maxsize=1)
@@ -61,14 +77,25 @@ def get_rag_settings() -> RagSettings:
         or str(service_root / "data")
     )
     corpus_raw = _strip(os.getenv("CORPUS_DIR"))
+    provider = (_strip(os.getenv("EMBEDDING_PROVIDER")) or "gemini").lower()
+    if provider not in {"gemini", "local", "azure", "openai", "none"}:
+        provider = "gemini"
+    def_model, def_dims = _default_model_and_dims(provider)
+    model = _strip(os.getenv("EMBEDDING_MODEL")) or def_model
+    raw_dims = _strip(os.getenv("RAG_EMBEDDING_DIMS"))
+    try:
+        dims = int(raw_dims) if raw_dims else def_dims
+    except ValueError:
+        dims = def_dims
+
     return RagSettings(
         enabled=_bool("RAG_ENABLED", False),
-        qdrant_url=_strip(os.getenv("QDRANT_URL")) or "http://127.0.0.1:6333",
         lore_collection=_strip(os.getenv("RAG_LORE_COLLECTION")) or "skuf_lore",
         memory_collection=_strip(os.getenv("RAG_MEMORY_COLLECTION")) or "skuf_memory",
-        embedding_deployment=_strip(os.getenv("AZURE_EMBEDDING_DEPLOYMENT"))
-        or "text-embedding-3-small",
-        embedding_dims=int(os.getenv("RAG_EMBEDDING_DIMS", "1536")),
+        embedding_provider=provider,
+        embedding_model=model,
+        embedding_deployment=model,
+        embedding_dims=max(0, dims),
         top_k_lore=int(os.getenv("RAG_TOP_K_LORE", "5")),
         top_k_memory=int(os.getenv("RAG_TOP_K_MEMORY", "3")),
         score_threshold=float(os.getenv("RAG_SCORE_THRESHOLD", "0.25")),
@@ -84,13 +111,14 @@ def get_rag_settings() -> RagSettings:
         dream_enabled=_bool("DREAM_ENABLED", True),
         dream_idle_minutes=float(_strip(os.getenv("DREAM_IDLE_MINUTES")) or "45"),
         dream_min_interval_hours=float(_strip(os.getenv("DREAM_MIN_INTERVAL_HOURS")) or "6"),
+        rrf_k=max(1, int(_strip(os.getenv("RAG_RRF_K")) or "60")),
+        sqlite_vec_enabled=_bool("SQLITE_VEC_ENABLED", True),
+        vision_max_disk_frames=max(1, int(_strip(os.getenv("VISION_MAX_DISK_FRAMES")) or "50")),
     )
 
 
 def embeddings_configured() -> bool:
-    """Нужны те же endpoint/key, что у чата, плюс deployment эмбеддингов."""
-    return bool(
-        _strip(os.getenv("AZURE_OPENAI_ENDPOINT"))
-        and _strip(os.getenv("AZURE_OPENAI_API_KEY"))
-        and get_rag_settings().embedding_deployment
-    )
+    """True if the active EMBEDDING_PROVIDER has required keys/runtime dependencies."""
+    from app.rag.embeddings import embeddings_configured as _emb_ok
+
+    return _emb_ok()

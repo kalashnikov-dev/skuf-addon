@@ -8,9 +8,10 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+import math
 from typing import Any
 
 from app.rag.facts import GLOBAL_SCOPE, normalize_scope
@@ -105,7 +106,7 @@ def select_frame_for_query(frames: list[VisionSnapshot], query_text: str) -> Vis
     return best_snap
 
 _FOLLOWUP_RE = re.compile(
-    r"(?:\bчто\s+(?:ты\s+)?(?:у?видел[аи]?|там|тут|это\s+было|на\s+экране|перед\s+мной)\b"
+    r"(?:\bчто\s+(?:ты\s+)?(?:у?видел[аи]?|это\s+было)\b"
     r"|\bког[оу]\s+(?:ты\s+)?у?видел[аи]?\b"
     r"|\b(?:какого|какой|каким)(?:\s+\w+){0,2}\s+цвета?\b|\bцветом\b"
     r"|\bв\s+последний\s+раз\b"
@@ -113,10 +114,12 @@ _FOLLOWUP_RE = re.compile(
     r"|\bу?видел[аи]?\b"
     r"|\b(?:справа|слева|сзади|впереди)\b"
     r"|\bконкретно\b"
-    r"|\bна\s+(?:экране|скрине|картинке)\b"
+    r"|\bна\s+(?:экране|скрине|картинке)\s+был[оаи]?\b"
+    r"|\bна\s+(?:том|прошлом)\s+(?:скрине|экране|кадре)\b"
     r"|\bдо\s+этого\b"
     r"|\b(?:что|кто)\s+(?:там|тут|это)\s+был[оаи]?\b"
-    r"|\b(?:зацени|посмотри|глянь)\s+ещ[её]\b)",
+    r"|\b(?:зацени|посмотри|глянь)\s+ещ[её]\b"
+    r"|\b(?:перспектив\w*|от\s+(?:первого|третьего)\s+лица|с\s+(?:первого|третьего)(?:\s+лица)?)\b)",
     re.IGNORECASE,
 )
 
@@ -137,6 +140,34 @@ class VisionSnapshot:
     caption: str | None = None
     reply_hint: str = ""
     wall_time: str = ""
+    pos: list[float] | None = None
+    biome: str = ""
+
+
+def is_snapshot_spatially_stale(
+    snap: VisionSnapshot,
+    *,
+    current_pos: Sequence[float] | None = None,
+    current_biome: str = "",
+    max_dist_blocks: float = 10.0,
+) -> bool:
+    """Return True if player changed biome or moved far enough that snap no longer reflects live view."""
+    cb = (current_biome or "").strip().lower()
+    sb = (snap.biome or "").strip().lower()
+    if cb and sb and cb != sb:
+        return True
+    if (
+        snap.pos is not None
+        and current_pos is not None
+        and len(snap.pos) >= 3
+        and len(current_pos) >= 3
+    ):
+        dx = float(snap.pos[0]) - float(current_pos[0])
+        dy = float(snap.pos[1]) - float(current_pos[1])
+        dz = float(snap.pos[2]) - float(current_pos[2])
+        if math.sqrt(dx * dx + dy * dy + dz * dz) > max_dist_blocks:
+            return True
+    return False
 
 
 class VisionMemoryCache:
@@ -180,11 +211,14 @@ class VisionMemoryCache:
         image_mime: str = "image/jpeg",
         looking_at: str = "",
         caption: str | None = None,
+        pos: Sequence[float] | None = None,
+        biome: str = "",
     ) -> VisionSnapshot | None:
         key = (player or "").strip().lower()
         if not key or not image_b64:
             return None
         ts = self._clock()
+        clean_pos = [float(x) for x in pos[:3]] if pos is not None and len(pos) >= 3 else None
         snap = VisionSnapshot(
             ts=ts,
             player=(player or "").strip(),
@@ -194,6 +228,8 @@ class VisionMemoryCache:
             looking_at=(looking_at or "").strip(),
             caption=(caption or "").strip() or None,
             wall_time=datetime.fromtimestamp(ts).strftime("%H:%M:%S"),
+            pos=clean_pos,
+            biome=(biome or "").strip(),
         )
         with self._lock:
             dq = self._prune_locked(key, ts)

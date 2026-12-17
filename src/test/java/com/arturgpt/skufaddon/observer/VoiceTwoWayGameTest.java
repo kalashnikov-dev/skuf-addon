@@ -19,6 +19,7 @@ import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -107,9 +108,25 @@ public final class VoiceTwoWayGameTest {
                 helper.fail("Expected MicMode.ALWAYS");
                 return;
             }
+            if (VoiceMicManager.isEchoGateEnabled(p)) {
+                helper.fail("Echo gate must default to OFF for parallel mic capture");
+                return;
+            }
+            VoiceMicManager.muteEchoFor(p, 1500L, 10_000L);
+            if (VoiceMicManager.isEchoMuted(p, 11_800L)) {
+                helper.fail("Mic must NOT be echo-muted when echo gate is disabled");
+                return;
+            }
+            VoiceMicManager.setEchoGateEnabled(p, true);
             VoiceMicManager.muteEchoFor(p, 1500L, 10_000L);
             if (!VoiceMicManager.isEchoMuted(p, 11_800L) || VoiceMicManager.isEchoMuted(p, 12_600L)) {
-                helper.fail("Unexpected MicGate echo suppression window");
+                helper.fail("Unexpected MicGate echo suppression window when enabled");
+                return;
+            }
+            VoiceMicManager.muteEchoFor(p, 1500L, 10_000L);
+            VoiceMicManager.setEchoGateEnabled(p, false);
+            if (VoiceMicManager.isEchoMuted(p, 11_800L)) {
+                helper.fail("Disabling echo gate must clear active mute immediately");
                 return;
             }
 
@@ -140,6 +157,21 @@ public final class VoiceTwoWayGameTest {
             } while (tail != null && --safety > 0);
             if (tail != null) {
                 helper.fail("Expected null EOF after finish() and draining frames");
+                return;
+            }
+
+            // 6. Staccato chat split preserves up to 10 lines and merges overflow into the last line
+            List<String> nineLines = ObserverHttpClient.splitStaccatoLines(
+                    "л1\nл2\nл3\nл4\nл5\nл6\nл7\nл8\nперед тобой коровы куры овцы");
+            if (nineLines.size() != 9 || !"перед тобой коровы куры овцы".equals(nineLines.get(8))) {
+                helper.fail("Expected 9 preserved lines, got size=" + nineLines.size());
+                return;
+            }
+            List<String> twelveLines = ObserverHttpClient.splitStaccatoLines(
+                    "1\n2\n3\n4\n5\n6\n7\n8\n9\nдесять\nодиннадцать\nдвенадцать");
+            if (twelveLines.size() != 10 || !"десять одиннадцать двенадцать".equals(twelveLines.get(9))) {
+                helper.fail("Expected 10 lines with merged tail, got size=" + twelveLines.size() +
+                        " tail=" + (twelveLines.isEmpty() ? "" : twelveLines.get(twelveLines.size() - 1)));
                 return;
             }
 
@@ -186,6 +218,8 @@ public final class VoiceTwoWayGameTest {
         var src = server.createCommandSourceStack();
         server.getCommands().performPrefixedCommand(src, "/boga voice status");
         server.getCommands().performPrefixedCommand(src, "/boga mic status");
+        server.getCommands().performPrefixedCommand(src, "/boga mic echo on");
+        server.getCommands().performPrefixedCommand(src, "/boga mic echo off");
 
         byte[] wav = VoicePcmCodec.encodeWav16k(new short[8000]);
         ObserverHttpClient.sendVoiceInputPayload(
@@ -324,6 +358,8 @@ public final class VoiceTwoWayGameTest {
 
         MinecraftServer server = helper.getLevel().getServer();
         byte[] wav = VoicePcmCodec.encodeWav16k(new short[8000]);
+        JsonObject snap = new JsonObject();
+        snap.addProperty("biome", "minecraft:plains");
         ObserverHttpClient.sendVoiceInputPayload(
                 server,
                 "Dev",
@@ -332,7 +368,8 @@ public final class VoiceTwoWayGameTest {
                 false,
                 VoiceMicManager.MicMode.WAKE,
                 "minecraft:overworld",
-                new BlockPos(1, 64, 2));
+                new BlockPos(1, 64, 2),
+                snap);
 
         helper.succeedWhen(() -> {
             if (captured.isEmpty()) {
@@ -342,6 +379,11 @@ public final class VoiceTwoWayGameTest {
             mock.stop(0);
             ObserverConfig.ENABLED.set(prevEnabled);
             ObserverConfig.BASE_URL.set(prevUrl);
+            JsonObject sent = captured.get(0);
+            if (!sent.has("guide_snapshot") ||
+                    !"minecraft:plains".equals(sent.getAsJsonObject("guide_snapshot").get("biome").getAsString())) {
+                helper.fail("Expected guide_snapshot in /voice/input/stream body, got: " + sent);
+            }
         });
     }
 }

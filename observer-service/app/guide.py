@@ -188,8 +188,50 @@ class GameGuide:
             inv_txt = ", ".join(f"{it.get('name', '?')} x{it.get('count', 1)}" for it in inv[:20])
             lines.append(f"Инвентарь игрока: {inv_txt}")
 
-        if snap.get("dimension") or snap.get("y") is not None:
-            lines.append(f"Позиция: мир={snap.get('dimension', '?')}, высота Y={snap.get('y', '?')}")
+        if snap.get("dimension") or snap.get("y") is not None or snap.get("pos"):
+            pos = snap.get("pos")
+            pos_str = f"[{pos[0]}, {pos[1]}, {pos[2]}]" if isinstance(pos, (list, tuple)) and len(pos) >= 3 else f"Y={snap.get('y', '?')}"
+            dim = snap.get("dimension") or "?"
+            biome = snap.get("biome") or ""
+            tod = snap.get("time_of_day") or ""
+            weather = snap.get("weather") or ""
+            extras = [p for p in (f"биом={biome}" if biome else "", tod, weather) if p]
+            ext_str = f" ({', '.join(extras)})" if extras else ""
+            lines.append(f"Позиция: мир={dim}, {pos_str}{ext_str}")
+
+        esight = snap.get("entity_in_sight")
+        if isinstance(esight, dict) and esight.get("name"):
+            color = f", цвет={esight['color']}" if esight.get("color") else ""
+            dist = f", дистанция={esight['dist']}м" if esight.get("dist") is not None else ""
+            eid = esight.get("id") or "?"
+            lines.append(f"В прицеле моб/сущность: {esight['name']} ({eid}{color}{dist})")
+
+        hotbar = snap.get("hotbar")
+        if isinstance(hotbar, list) and hotbar:
+            cells: list[str] = []
+            for cell in hotbar[:9]:
+                if not isinstance(cell, dict):
+                    continue
+                idx = cell.get("slot", "?")
+                if cell.get("empty") or not cell.get("name"):
+                    cells.append(f"{idx}=пусто")
+                else:
+                    cnt = cell.get("count", 1)
+                    cells.append(f"{idx}={cell['name']}" + (f" x{cnt}" if isinstance(cnt, int) and cnt > 1 else ""))
+            sel = snap.get("selected_slot")
+            sel_txt = f", выбран слот {sel}" if sel else ""
+            lines.append(
+                f"Хотбар игрока (слоты слева направо 1-9{sel_txt}): " + ", ".join(cells)
+                + ". На вопросы про слоты отвечай строго по этому списку, не по картинке."
+            )
+
+        nearby_mobs = snap.get("nearby_entities") or []
+        if nearby_mobs:
+            lines.append("Рядом мобы/сущности: " + _format_nearby_entities(nearby_mobs, limit=16))
+
+        nearby_mach = snap.get("nearby_machines") or []
+        if nearby_mach:
+            lines.append("Рядом машины/механизмы: " + ", ".join(str(x) for x in nearby_mach[:8]))
 
         # Live FTB Quests frontier from ServerQuestFile
         ftb = snap.get("ftb_quests")
@@ -226,12 +268,16 @@ class GameGuide:
 
         # Static guide search (basics + matching quests)
         tokens = _stem_tokens(" ".join(search_chunks))
-        matched_basics = self._search_basics(tokens, limit=2)
+        matched_basics = self._search_basics(tokens, limit=2) if getattr(self, "basics", None) else []
         if matched_basics:
             for b in matched_basics:
                 lines.append(f"Справка ({b['title']}): {b['body']}")
 
-        matched_quests = [q for q in self._search_quests(tokens, item_ids, limit=3) if q["id"] not in frontier_ids]
+        matched_quests = (
+            [q for q in self._search_quests(tokens, item_ids, limit=3) if q["id"] not in frontier_ids]
+            if getattr(self, "quests", None)
+            else []
+        )
         if matched_quests:
             q_lines = [self._format_quest_brief(q) for q in matched_quests]
             lines.append("Подходящие квесты мода:\n  - " + "\n  - ".join(q_lines))
@@ -244,6 +290,65 @@ class GameGuide:
             "прямо скажи нажать R в JEI, НИКОГДА не выдумывай ингредиенты."
         )
         return "\n".join(lines)
+
+
+def format_scene_telemetry(guide_snapshot: dict[str, Any] | None) -> tuple[str, str, Any, str]:
+    """Extract (biome, looking_at, pos, scene_text) from Java guide_snapshot for VisionMemory."""
+    snap = guide_snapshot if isinstance(guide_snapshot, dict) else {}
+    biome = str(snap.get("biome") or "").strip()
+    pos = snap.get("pos")
+
+    look_parts: list[str] = []
+    look_block = snap.get("looking_at")
+    if isinstance(look_block, dict) and look_block.get("name"):
+        look_parts.append(str(look_block["name"]))
+    esight = snap.get("entity_in_sight")
+    if isinstance(esight, dict) and esight.get("name"):
+        color = f" ({esight['color']})" if esight.get("color") else ""
+        look_parts.append(f"{esight['name']}{color}")
+    looking_at = "; ".join(look_parts)
+
+    scene_bits: list[str] = []
+    if biome:
+        scene_bits.append(f"биом {biome}")
+    if snap.get("time_of_day"):
+        scene_bits.append(str(snap["time_of_day"]))
+    if snap.get("weather"):
+        scene_bits.append(str(snap["weather"]))
+    if looking_at:
+        scene_bits.append(f"смотрю на {looking_at}")
+    if snap.get("nearby_entities"):
+        scene_bits.append("рядом мобы: " + _format_nearby_entities(snap["nearby_entities"], limit=16))
+    if snap.get("nearby_machines"):
+        scene_bits.append("рядом машины: " + ", ".join(str(x) for x in snap["nearby_machines"][:6]))
+    return biome, looking_at, pos, "; ".join(scene_bits)
+
+
+def _format_nearby_entities(entities: Any, *, limit: int = 16) -> str:
+    """Aggregate Java nearby_entities list (`dict` or `str`) into readable counts like 'Свинья x2 (9.5м)'."""
+    if not isinstance(entities, list) or not entities:
+        return ""
+    grouped: dict[str, list[float | None]] = {}
+    for entry in entities[: max(1, limit)]:
+        if isinstance(entry, dict):
+            name = str(entry.get("name") or entry.get("id") or "?").strip()
+            raw_dist = entry.get("dist")
+            dist = float(raw_dist) if isinstance(raw_dist, (int, float)) else None
+        else:
+            name = str(entry).strip()
+            dist = None
+        if name:
+            grouped.setdefault(name, []).append(dist)
+    parts: list[str] = []
+    for name, dists in grouped.items():
+        valid_dists = [d for d in dists if d is not None]
+        if len(dists) > 1:
+            near = f" (ближайшая {min(valid_dists):.1f}м)" if valid_dists else ""
+            parts.append(f"{name} x{len(dists)}{near}")
+        else:
+            d_str = f" ({valid_dists[0]:.1f}м)" if valid_dists else ""
+            parts.append(f"{name} x1{d_str}")
+    return ", ".join(parts)
 
 
 @lru_cache(maxsize=1)

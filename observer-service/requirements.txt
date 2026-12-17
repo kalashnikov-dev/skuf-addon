@@ -7,6 +7,6 @@ httpx==0.28.1
 mcrcon==0.7.0
 # <2.12: не требует openai>=1.95; >=2.3: dotenv>=1.1
 fastmcp>=2.3.0,<2.12
-# Опциональный семантический слой памяти (Qdrant). Файловая память работает и без сервера Qdrant.
-qdrant-client==1.12.1
+# Встроенный гибридный поиск SQLite FTS5 + sqlite-vec (единый data/memory.db, без Qdrant)
+sqlite-vec>=0.1.6
 google-genai>=1.0.0

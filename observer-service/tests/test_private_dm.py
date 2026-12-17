@@ -6,14 +6,9 @@ from pathlib import Path
 
 def test_fact_store_isolates_global_and_private_scopes(tmp_path: Path) -> None:
     from app.rag.facts import GLOBAL_SCOPE, FactStore, private_scope
+    from app.rag.sqlite_store import SqliteMemoryStore
 
-    class SpyStore:
-        def __init__(self) -> None:
-            self.upserts: list[dict] = []
-
-        def upsert_memory(self, **kwargs) -> None:
-            self.upserts.append(kwargs)
-
+    vec_writes: list[tuple[int, str, str]] = []
     # Legacy entries without 'scope' must load as global
     facts_file = tmp_path / "facts.json"
     facts_file.write_text(
@@ -21,8 +16,20 @@ def test_fact_store_isolates_global_and_private_scopes(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    spy = SpyStore()
-    fs = FactStore(facts_file, store=spy)
+    db = SqliteMemoryStore(
+        tmp_path / "memory.db",
+        embedding_fingerprint="test:4",
+        embedding_dims=4,
+        vec_enabled=True,
+    )
+    fs = FactStore(
+        facts_file,
+        store=db,
+        on_vector_write=lambda fid, txt, sc: (
+            vec_writes.append((fid, txt, sc)),
+            db.set_fact_vector(fid, sc, [0.5, 0.1, 0.0, 0.0]),
+        ),
+    )
     assert len(fs.all()) == 1
     assert fs.all()[0].scope == GLOBAL_SCOPE
 
@@ -32,9 +39,7 @@ def test_fact_store_isolates_global_and_private_scopes(tmp_path: Path) -> None:
     assert fs.remember("мой секрет", scope=private_scope("Dev"), player="Dev", tier="T1")
     assert fs.remember("мой секрет", scope=private_scope("Арсен"), player="Арсен", tier="T1")
 
-    # No vector leak: private:* must NOT be pushed to Qdrant store
-    assert spy.upserts == []
-
+    assert len(vec_writes) == 4
     # Default global prompt block must NOT leak private facts
     global_block = fs.as_prompt_block(query="алмазы тайник база секрет")
     assert "база у болота" in global_block
@@ -52,22 +57,33 @@ def test_fact_store_isolates_global_and_private_scopes(tmp_path: Path) -> None:
     assert "[личное]" in dev_block
     assert "тайник в пещере" not in dev_block
 
+    # Partitioned vec0/FTS5 search NEVER leaks private:* into global or other player scopes
+    g_hits = db.search_facts(
+        "алмазы тайник секрет",
+        query_vector=[0.5, 0.1, 0.0, 0.0],
+        allowed_scopes={GLOBAL_SCOPE},
+        limit=10,
+    )
+    assert all("алмазы" not in h["text"] and "тайник" not in h["text"] and "секрет" not in h["text"] for h in g_hits)
+    dev_hits = db.search_facts(
+        "алмазы тайник",
+        query_vector=[0.5, 0.1, 0.0, 0.0],
+        allowed_scopes={GLOBAL_SCOPE, private_scope("Dev")},
+        limit=10,
+    )
+    assert any("алмазы" in h["text"] for h in dev_hits)
+    assert all("тайник в пещере" not in h["text"] for h in dev_hits)
+    db.close()
 
-def test_session_memory_isolates_private_threads_and_preserves_global_history(monkeypatch, tmp_path: Path) -> None:
+
+def test_session_memory_isolates_private_threads_and_preserves_global_history(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
     from app.rag.facts import GLOBAL_SCOPE, private_scope
     from app.rag.session import SessionMemory
+    from app.rag.sqlite_store import SqliteMemoryStore
 
-    monkeypatch.setattr("app.rag.session.embed_query", lambda _: [0.1, 0.2])
-
-    class SpyStore:
-        def __init__(self) -> None:
-            self.upserts: list[dict] = []
-
-        def upsert_memory(self, **kwargs) -> None:
-            self.upserts.append(kwargs)
-
+    vec_writes: list[tuple[int, str, str]] = []
     history_file = tmp_path / "history.json"
     # Legacy entry without 'scope' -> must load as global
     history_file.write_text(
@@ -75,9 +91,22 @@ def test_session_memory_isolates_private_threads_and_preserves_global_history(mo
         encoding="utf-8",
     )
 
-    spy = SpyStore()
+    db = SqliteMemoryStore(
+        tmp_path / "memory.db",
+        embedding_fingerprint="test:4",
+        embedding_dims=4,
+        vec_enabled=True,
+    )
     settings = SimpleNamespace(session_recent=6)
-    sm = SessionMemory(store=spy, settings=settings, persist_path=history_file)
+    sm = SessionMemory(
+        store=db,
+        settings=settings,
+        persist_path=history_file,
+        on_vector_write=lambda tid, txt, sc: (
+            vec_writes.append((tid, txt, sc)),
+            db.set_history_vector(tid, sc, [0.4, 0.2, 0.0, 0.0]),
+        ),
+    )
 
     sm.add("event", "Костян спалил провод", player="Костян", event_type="tilt_discharge")
     sm.add("observer", "костян опять электрик от бога")
@@ -92,9 +121,14 @@ def test_session_memory_isolates_private_threads_and_preserves_global_history(mo
     sm.add("event", "арсений в тайнике", player="Арсен", event_type="chat", scope=arsen_sc)
     sm.add("observer", "арсен тише палишься", scope=arsen_sc)
 
-    # Only global observer turn pushed to Qdrant, never private:*
-    assert len(spy.upserts) == 2
-    assert all(u["text"] in {"Костян спалил провод", "костян опять электрик от бога"} for u in spy.upserts)
+    assert len(vec_writes) >= 2
+    g_search = db.search_history(
+        "секрет сундук",
+        query_vector=[0.4, 0.2, 0.0, 0.0],
+        allowed_scopes={GLOBAL_SCOPE},
+        limit=10,
+    )
+    assert all("девовый секрет" not in h["text"] and "арсений в тайнике" not in h["text"] for h in g_search)
 
     global_recent = sm.recent(scope=GLOBAL_SCOPE)
     assert any("Костян спалил провод" in t.text for t in global_recent)
@@ -114,10 +148,11 @@ def test_session_memory_isolates_private_threads_and_preserves_global_history(mo
     assert "арсений в тайнике" not in dev_block
     assert "арсен тише палишься" not in dev_block
 
-    # Reload from disk preserves isolated scopes
-    sm2 = SessionMemory(settings=settings, persist_path=history_file)
+    # Reload from SQLite preserves isolated scopes
+    sm2 = SessionMemory(store=db, settings=settings, persist_path=history_file)
     assert "тихо дев не ори про сундук" not in sm2.as_prompt_block(scope=GLOBAL_SCOPE)
     assert "тихо дев не ори про сундук" in sm2.as_prompt_block(scope=dev_sc)
+    db.close()
 
 
 def test_dream_engine_partitions_t2_and_t1_strictly_by_scope(tmp_path: Path) -> None:

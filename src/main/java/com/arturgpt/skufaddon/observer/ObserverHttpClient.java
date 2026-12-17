@@ -89,7 +89,7 @@ public final class ObserverHttpClient {
     });
 
     private static final long STACCATO_LINE_DELAY_MS = 350L;
-    private static final int MAX_STACCATO_LINES = 6;
+    private static final int MAX_STACCATO_LINES = 10;
     private static final long ACTION_BAR_WAIT_MS = 1500L;
     private static final AtomicInteger ACTIVE_CHAT_TURNS = new AtomicInteger(0);
 
@@ -256,15 +256,24 @@ public final class ObserverHttpClient {
                 wavBytes == null || wavBytes.length <= 44) {
             return;
         }
-        sendVoiceInputPayload(
-                server,
-                player.getGameProfile().getName(),
-                player.getUUID(),
-                wavBytes,
-                whispering,
-                micMode,
-                player.level().dimension().location().toString(),
-                player.blockPosition());
+        final String pName = player.getGameProfile().getName();
+        final UUID pUuid = player.getUUID();
+        final String dim = player.level().dimension().location().toString();
+        final BlockPos pPos = player.blockPosition();
+        server.execute(() -> {
+            ServerPlayer sp = server.getPlayerList().getPlayer(pUuid);
+            JsonObject sceneSnap = sp != null ? ObserverGuideContext.captureSceneTelemetry(sp) : null;
+            sendVoiceInputPayload(
+                    server,
+                    pName,
+                    pUuid,
+                    wavBytes,
+                    whispering,
+                    micMode,
+                    dim,
+                    pPos,
+                    sceneSnap);
+        });
     }
 
     static void sendVoiceInputPayload(
@@ -276,6 +285,28 @@ public final class ObserverHttpClient {
                                       VoiceMicManager.MicMode micMode,
                                       String dimension,
                                       BlockPos pos) {
+        sendVoiceInputPayload(
+                server,
+                playerName,
+                playerUuid,
+                wavBytes,
+                whispering,
+                micMode,
+                dimension,
+                pos,
+                null);
+    }
+
+    static void sendVoiceInputPayload(
+                                      MinecraftServer server,
+                                      String playerName,
+                                      UUID playerUuid,
+                                      byte[] wavBytes,
+                                      boolean whispering,
+                                      VoiceMicManager.MicMode micMode,
+                                      String dimension,
+                                      BlockPos pos,
+                                      @Nullable JsonObject guideSnapshot) {
         if (!ObserverConfig.ENABLED.get() || server == null || wavBytes == null || wavBytes.length <= 44) {
             return;
         }
@@ -291,6 +322,9 @@ public final class ObserverHttpClient {
         body.add("online_players", captureOnlinePlayers(server));
         body.addProperty("dimension", dimension != null ? dimension : "minecraft:overworld");
         body.add("pos", posArray(pos.getX(), pos.getY(), pos.getZ()));
+        if (guideSnapshot != null) {
+            body.add("guide_snapshot", guideSnapshot);
+        }
 
         byte[] jsonBytes = body.toString().getBytes(StandardCharsets.UTF_8);
 
@@ -933,7 +967,7 @@ public final class ObserverHttpClient {
         }
     }
 
-    private static List<String> splitStaccatoLines(String text) {
+    static List<String> splitStaccatoLines(String text) {
         List<String> out = new ArrayList<>();
         if (text == null || text.isBlank()) {
             return out;
@@ -941,9 +975,11 @@ public final class ObserverHttpClient {
         for (String rawLine : text.split("\\R")) {
             String trimmed = rawLine.trim();
             if (!trimmed.isEmpty()) {
-                out.add(trimmed);
-                if (out.size() >= MAX_STACCATO_LINES) {
-                    break;
+                if (out.size() < MAX_STACCATO_LINES) {
+                    out.add(trimmed);
+                } else {
+                    int lastIdx = MAX_STACCATO_LINES - 1;
+                    out.set(lastIdx, out.get(lastIdx) + " " + trimmed);
                 }
             }
         }

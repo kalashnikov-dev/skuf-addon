@@ -514,3 +514,177 @@ def test_query_dependent_frame_selection_lookback_hint_and_minor_filters() -> No
         '{"items": [{"decision": "defer", "text": "Игрок Сеча находится в шахте", "tag": "Факт", "subject": "Сеча"}]}'
     )
     assert cands == []
+
+
+def test_present_tense_vs_past_vision_spatial_staleness_and_skip_guard(monkeypatch) -> None:
+    import app.main as main_mod
+    from app.vision_memory import (
+        VisionMemoryCache,
+        is_snapshot_spatially_stale,
+        is_vision_followup_query,
+    )
+
+    # Present-tense questions must NOT be misclassified as retrospective follow-ups
+    for present_q in ("а что именно на экране", "что сейчас на экране", "смотри сейчас куда я смотрю", "на что я смотрю"):
+        assert is_vision_followup_query(present_q) is False, present_q
+    # Retrospective questions stay True
+    for past_q in (
+        "че там на экране было до этого",
+        "а что ты увидел конкретно",
+        "кого ты видел",
+        "артура в последний раз ты овцу какого цвета видел и когда",
+    ):
+        assert is_vision_followup_query(past_q) is True, past_q
+
+    cache = VisionMemoryCache()
+    snap = cache.store(
+        player="Dev",
+        scope=GLOBAL_SCOPE,
+        image_b64="old-snow-jpg",
+        looking_at="minecraft:snow_block",
+        caption="Смотришь в окно на снег",
+        pos=[0, 64, 0],
+        biome="minecraft:snowy_taiga",
+    )
+    assert snap is not None
+    assert is_snapshot_spatially_stale(snap, current_pos=[3, 64, 2], current_biome="minecraft:snowy_taiga") is False
+    assert is_snapshot_spatially_stale(snap, current_pos=[50, 64, 0], current_biome="minecraft:meadow") is True
+    assert is_snapshot_spatially_stale(snap, current_pos=[25, 64, 0], current_biome="minecraft:snowy_taiga") is True
+
+    monkeypatch.setattr(main_mod, "_vision_cache", cache)
+    # Moving 50 blocks + changing biome prevents attaching old snow screenshot on present-tense queries
+    b64, _, hint = main_mod._resolve_vision_lookback(
+        "Dev",
+        GLOBAL_SCOPE,
+        "а что именно на экране",
+        current_pos=[50, 64, 0],
+        current_biome="minecraft:meadow",
+    )
+    assert b64 is None
+    assert "УСТАРЕЛО" in hint or "СМЕНИЛ МЕСТО" in hint
+
+    # Cooldown/timeout skip explicitly blocks attaching stale frame even if still standing nearby
+    b64_cd, _, hint_cd = main_mod._resolve_vision_lookback(
+        "Dev",
+        GLOBAL_SCOPE,
+        "смотри сейчас",
+        current_pos=[0, 64, 0],
+        current_biome="minecraft:snowy_taiga",
+        vision_skipped="cooldown",
+    )
+    assert b64_cd is None
+    assert "НОВОГО СКРИНА НЕТ" in hint_cd
+
+
+def test_aggregated_entities_perspective_archive_gating_recency_and_vision_embed_fallback(
+    tmp_path, monkeypatch
+) -> None:
+    import time
+    from app.guide import GameGuide, format_scene_telemetry
+    from app.main import VoiceInputRequest
+    import app.rag.pipeline as pipe_mod
+    from app.rag.retriever import Retriever
+    from app.rag.sqlite_store import SqliteMemoryStore
+    from app.vision_memory import is_vision_followup_query
+
+    # 1. Aggregated nearby_entities formatting (dict -> clean counts, no raw dicts)
+    entities = [
+        {"id": "minecraft:pig", "name": "Свинья", "dist": 9.5},
+        {"id": "minecraft:cow", "name": "Корова", "dist": 12.5},
+        {"id": "minecraft:pig", "name": "Свинья", "dist": 15.0},
+    ]
+    g = GameGuide.__new__(GameGuide)
+    g.chapters = []
+    ctx = g.build_guide_context("какие животные рядом", {"nearby_entities": entities})
+    assert "Свинья x2" in ctx and "Корова x1" in ctx
+    assert "{'id':" not in ctx
+    _, _, _, scene_txt = format_scene_telemetry({"nearby_entities": entities})
+    assert "Свинья x2" in scene_txt and "{'id':" not in scene_txt
+
+    # 2. Perspective follow-up triggers attach non-stale RAM frame
+    assert is_vision_followup_query("перспективы ты меня видишь от первого лица") is True
+    assert is_vision_followup_query("с какой перспективы ты меня видишь") is True
+
+    # 3. Retriever gates vision archive by default & SQLite applies recency preference
+    db = SqliteMemoryStore(tmp_path / "m.db", vec_enabled=False)
+    now = time.time()
+    db.add_vision(
+        player="Dev",
+        scope=GLOBAL_SCOPE,
+        ts=now - 3600.0,
+        biome="minecraft:snowy_slopes",
+        caption="Снежная гора старый кадр",
+        scene_text="снег горы",
+    )
+    db.add_vision(
+        player="Dev",
+        scope=GLOBAL_SCOPE,
+        ts=now - 5.0,
+        biome="minecraft:plains",
+        caption="Снежная гора свежий кадр в plains",
+        scene_text="снег горы свежий",
+    )
+    ret = Retriever(db)
+    no_arch = ret.retrieve("перспективы ты меня видишь", scope=GLOBAL_SCOPE, allow_vector=False)
+    assert no_arch.vision == []
+    with_arch = ret.retrieve(
+        "снег горы",
+        scope=GLOBAL_SCOPE,
+        allow_vector=False,
+        include_vision_archive=True,
+    )
+    assert len(with_arch.vision) == 2
+    assert "свежий" in (with_arch.vision[0].get("caption") or "")
+    db.close()
+
+    # 4. VoiceInputRequest accepts guide_snapshot
+    req = VoiceInputRequest(
+        player="Dev",
+        wav_b64="AAAA",
+        guide_snapshot={"biome": "minecraft:plains", "nearby_entities": entities},
+    )
+    assert req.guide_snapshot is not None and req.guide_snapshot["biome"] == "minecraft:plains"
+
+    # 5. _schedule_vision_vector falls back to embed_query when embed_multimodal fails/times out
+    pipe = pipe_mod.RagPipeline()
+
+    class StubStore:
+        vec_ready = True
+
+        def __init__(self) -> None:
+            self.calls: list[tuple[int, str, list[float]]] = []
+
+        def set_vision_vector(self, vid: int, scope: str, vec: list[float]) -> None:
+            self.calls.append((vid, scope, vec))
+
+    class DirectExec:
+        def submit(self, fn):
+            fn()
+
+    stub = StubStore()
+    pipe.store = stub  # type: ignore[assignment]
+    pipe.semantic_ready = True
+    pipe._vec_executor = DirectExec()  # type: ignore[assignment]
+    monkeypatch.setattr(pipe_mod, "embed_multimodal", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("vpn timeout")))
+    monkeypatch.setattr(pipe_mod, "embed_query", lambda text: [0.42, 0.24])
+    pipe._schedule_vision_vector(7, GLOBAL_SCOPE, "подпись сцены", b"fakejpeg")
+    assert stub.calls == [(7, GLOBAL_SCOPE, [0.42, 0.24])]
+
+
+def test_hotbar_slots_are_listed_explicitly_for_slot_questions() -> None:
+    from app.guide import GameGuide
+
+    hotbar = [{"slot": i, "empty": True} for i in range(1, 10)]
+    hotbar[0] = {"slot": 1, "name": "Яйцо призыва", "count": 1}
+    hotbar[2] = {"slot": 3, "name": "Электрокусачки", "count": 1}
+    hotbar[7] = {"slot": 8, "name": "Батарейка", "count": 64}
+    g = GameGuide.__new__(GameGuide)
+    g.chapters = []
+    ctx = g.build_guide_context("что у меня в третьем слоте", {"hotbar": hotbar, "selected_slot": 3})
+    assert "3=Электрокусачки" in ctx
+    assert "8=Батарейка x64" in ctx
+    assert "9=пусто" in ctx
+    assert "выбран слот 3" in ctx
+    assert "слот" in ctx.lower() and "не по картинке" in ctx.lower()
+
+

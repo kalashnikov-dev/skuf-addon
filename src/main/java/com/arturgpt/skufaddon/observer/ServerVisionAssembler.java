@@ -37,7 +37,7 @@ public final class ServerVisionAssembler {
     public static final int MAX_TOTAL_BYTES = 180_000;
     public static final int MAX_CHUNKS = 10;
     private static final long UPLOAD_TIMEOUT_MS = 10_000L;
-    private static final long DEFAULT_COOLDOWN_MS = 20_000L;
+    private static final long DEFAULT_COOLDOWN_MS = 8_000L;
     private static final long CHAT_FALLBACK_TIMEOUT_MS = 4_000L;
 
     public static final String AUTO_PEEK_PREFIX = "__AUTO_PEEK__:";
@@ -54,7 +54,10 @@ public final class ServerVisionAssembler {
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private static final Pattern DIRECT_LOOK_PHRASE = Pattern.compile(
-            "\\b(?:зацени|глянь|посмотри|смотри|оцени)\\s+(?:сюда|на\\s+это|базу|цех|постройк\\w*|дом|машин\\w*|кабел\\w*|че\\s+тут|что\\s+тут|чё\\s+тут|че\\s+построил|что\\s+построил)",
+            "(?:\\b(?:зацени|глянь|посмотри|смотри|оцени)\\s+(?:сюда|сейчас|на\\s+это|куда\\s+я\\s+смотрю|базу|цех|постройк\\w*|дом|машин\\w*|кабел\\w*|че\\s+тут|что\\s+тут|чё\\s+тут|че\\s+построил|что\\s+построил)" +
+                    "|\\b(?:куда|на\\s+что)\\s+я\\s+смотрю\\b" +
+                    "|\\bчто\\s+(?:сейчас\\s+|именно\\s+)?(?:на\\s+экране|передо?\\s+мной)\\b" +
+                    "|^\\s*а\\s+сейчас\\s*\\??\\s*$)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private static final ScheduledExecutorService FALLBACK_TIMER = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -214,7 +217,7 @@ public final class ServerVisionAssembler {
         long now = System.currentTimeMillis();
         Long last = LAST_VISION_MS.get(player.getUUID());
         if (last != null && (now - last) < cooldownMs) {
-            sendPlainChatFallback(player.getServer(), player, message);
+            sendPlainChatFallback(player.getServer(), player, message, "cooldown");
             return;
         }
 
@@ -235,7 +238,7 @@ public final class ServerVisionAssembler {
             server.execute(() -> {
                 ServerPlayer target = server.getPlayerList().getPlayer(pid);
                 if (target != null) {
-                    sendPlainChatFallback(server, target, message);
+                    sendPlainChatFallback(server, target, message, "timeout");
                 }
             });
         }, CHAT_FALLBACK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
@@ -480,9 +483,12 @@ public final class ServerVisionAssembler {
                 bytes[2] == (byte) 0xFF;
     }
 
-    private static void sendPlainChatFallback(MinecraftServer server, ServerPlayer player, String raw) {
+    private static void sendPlainChatFallback(MinecraftServer server, ServerPlayer player, String raw,
+                                              String skipReason) {
         JsonObject payload = new JsonObject();
         payload.addProperty("message", raw);
+        payload.addProperty("vision_skipped", skipReason);
+        payload.add("guide_snapshot", ObserverGuideContext.captureSceneTelemetry(player));
         ObserverHttpClient.sendEventAndAnnounce(server, player, "chat", payload, false, true);
     }
 }

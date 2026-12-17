@@ -27,6 +27,31 @@ def test_prepare_spoken_text_normalizes_slang_and_strips_emojis() -> None:
     assert len(truncated) <= 50
 
 
+def test_prepare_spoken_text_preserves_nine_line_reply_and_clips_at_320() -> None:
+    nine_lines = "\n".join(
+        [
+            "ты че додик стоишь тут",
+            "опять смотришь на это поле",
+            "я уже все видел вчера",
+            "забор кривой стоит слева",
+            "печка холодная без угля",
+            "кабель кинул как попало",
+            "сундук пустой вообще стоит",
+            "руду копай иди быстрее",
+            "перед тобой коровы куры овцы",
+        ]
+    )
+    assert len(nine_lines) > 220
+    cleaned = prepare_spoken_text(nine_lines)
+    assert "перед тобой коровы куры овцы" in cleaned
+    assert len(cleaned) <= 320
+
+    over_320 = " ".join(["слово"] * 70)
+    clipped = prepare_spoken_text(over_320)
+    assert len(clipped) <= 320
+    assert clipped.endswith("слово")
+
+
 def test_voice_for_mood_mapping() -> None:
     assert LiveVoiceService.voice_for_mood("ugar") == "Orus"
     assert LiveVoiceService.voice_for_mood("pot") == "Fenrir"
@@ -403,3 +428,38 @@ def test_preconnect_reuses_live_session_and_falls_back_on_error() -> None:
         assert chunks2[0][1] == "gemini-3.8-live"
 
     asyncio.run(_run())
+
+
+def test_live_voice_tts_uses_positive_full_utterance_prompt_and_realtime_input() -> None:
+    cfg = LiveVoiceService._build_live_config(voice="Orus", mood_label="Угар")
+    assert getattr(cfg, "temperature", 0.0) == 0.75
+    sys_parts = getattr(getattr(cfg, "system_instruction", None), "parts", [])
+    sys_text = "".join(getattr(p, "text", "") or "" for p in sys_parts).lower()
+    assert "не добавляй" not in sys_text
+    assert "<speak>" not in sys_text
+    assert "от первого до последнего слова" in sys_text
+
+    sent_inputs: list[str] = []
+    pcm = b"\x01\x02" * 900
+
+    class RealtimeSess:
+        async def send_realtime_input(self, *, text: str) -> None:
+            sent_inputs.append(text)
+
+        async def receive(self):
+            yield SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=pcm))]),
+                    turn_complete=True,
+                )
+            )
+
+    async def _collect():
+        c1 = [c async for c in LiveVoiceService._stream_open_session_pcm(RealtimeSess(), spoken="ты один там")]
+        c2 = [c async for c in LiveVoiceService._stream_open_session_pcm(RealtimeSess(), spoken="сервер пустой!")]
+        return c1, c2
+
+    got1, got2 = asyncio.run(_collect())
+    assert got1 == [pcm] and got2 == [pcm]
+    assert sent_inputs == ["Озвучь: ты один там.", "Озвучь: сервер пустой!"]
+
