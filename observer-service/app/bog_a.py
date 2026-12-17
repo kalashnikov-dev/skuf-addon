@@ -140,23 +140,40 @@ def format_game_event(
 
     if etype == "player_report":
         reporter = res(str(data.get("reporter") or raw_who))
-        target = res(str(data.get("target") or "кого-то"))
-        for p in (reporter, target):
+        raw_target = str(data.get("target") or "кого-то")
+        self_report = bool(data.get("self_report")) or raw_target.strip().lower() in {
+            "бог а",
+            "bog a",
+            "boga",
+            "артур",
+        }
+        target = "Бог А" if self_report else res(raw_target)
+        mentioned_pool = (reporter,) if self_report else (reporter, target)
+        for p in mentioned_pool:
             if p and p not in {"кто-то", "кого-то"} and p not in mentioned:
                 mentioned.append(p)
+        reasons_list: list[str] = []
         reasons_raw = data.get("reasons")
         if isinstance(reasons_raw, list):
-            reasons_txt = ", ".join(sanitize_input(str(r), max_len=120) for r in reasons_raw if str(r).strip())
+            reasons_list.extend(sanitize_input(str(r), max_len=120) for r in reasons_raw if str(r).strip())
         elif reasons_raw:
-            reasons_txt = sanitize_input(str(reasons_raw), max_len=240)
-        else:
-            reasons_txt = "без причины"
+            reasons_list.append(sanitize_input(str(reasons_raw), max_len=240))
+        custom_reason = sanitize_input(str(data.get("custom_reason") or ""), max_len=120)
+        if custom_reason:
+            reasons_list.append(f"своя причина: «{custom_reason}»")
+        reasons_txt = ", ".join(r for r in reasons_list if r) or "без причины"
         counts: list[str] = []
         if data.get("target_received_total") is not None:
             counts.append(f"на {target} уже {int(data['target_received_total'])}")
         if data.get("reporter_sent_total") is not None:
             counts.append(f"{reporter} подал {int(data['reporter_sent_total'])}")
         tail = f" ({', '.join(counts)})" if counts else ""
+        if self_report:
+            return (
+                f"[ЖАЛОБА НА ТЕБЯ В F8] {reporter} подал рапорт F8 прямо НА ТЕБЯ: {reasons_txt}{tail}. "
+                "Ответь доносчику в общий чат — стебани или огрызнись.",
+                mentioned,
+            )
         return f"{reporter} подал рапорт F8 на {target}: {reasons_txt}{tail}", mentioned
 
     if etype == "tilt_discharge":

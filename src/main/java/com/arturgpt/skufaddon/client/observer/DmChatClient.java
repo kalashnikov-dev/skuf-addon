@@ -48,7 +48,8 @@ public final class DmChatClient {
     private static boolean hasMore = false;
     private static long oldestId = 0L;
     private static boolean historyLoaded = false;
-    private static boolean thinking = false;
+    private static byte statusStage = DmChatNetwork.STAGE_IDLE;
+    private static long readingUntilMs = 0L;
     private static String micMode = "wake";
     private static boolean inCall = false;
     private static int unreadCount = 0;
@@ -121,7 +122,8 @@ public final class DmChatClient {
         synchronized (ENTRIES) {
             ENTRIES.add(entry);
             if (entry.fromBogA()) {
-                thinking = false;
+                statusStage = DmChatNetwork.STAGE_IDLE;
+                readingUntilMs = 0L;
             }
         }
         if (entry.fromBogA()) {
@@ -180,13 +182,37 @@ public final class DmChatClient {
         }
     }
 
-    public static void onStatusUpdate(boolean isThinking, String mic, boolean activeCall) {
-        thinking = isThinking;
+    public static void onStatusUpdate(byte stage, int readingDurationMs, String mic, boolean activeCall) {
+        onStatusUpdate(stage, readingDurationMs, mic, activeCall, System.currentTimeMillis());
+    }
+
+    public static void onStatusUpdate(
+                                      byte stage,
+                                      int readingDurationMs,
+                                      String mic,
+                                      boolean activeCall,
+                                      long nowMs) {
+        statusStage = stage;
+        readingUntilMs = stage == DmChatNetwork.STAGE_READING ?
+                nowMs + Math.max(0, readingDurationMs) : 0L;
         if (mic != null && !mic.isBlank()) {
             micMode = mic;
         }
         inCall = activeCall;
         refreshScreenHook.run();
+    }
+
+    public static byte effectiveStage(long nowMs) {
+        byte next = DmChatNetwork.resolveStage(statusStage, readingUntilMs, nowMs);
+        if (next != statusStage) {
+            statusStage = next;
+            readingUntilMs = 0L;
+        }
+        return statusStage;
+    }
+
+    public static String statusLabel(byte stage, int dots) {
+        return DmChatNetwork.statusLabel(stage, dots);
     }
 
     @SubscribeEvent
@@ -240,7 +266,7 @@ public final class DmChatClient {
         if (!DmUiConfig.OVERLAY_AUTO.equals(cfg.overlayMode)) {
             return 0.0f;
         }
-        if (thinking) {
+        if (isThinking()) {
             return 1.0f;
         }
         if (lastIncomingMs <= 0L) {
@@ -322,13 +348,14 @@ public final class DmChatClient {
             blocks.add(new OverlayBlock(entry.fromBogA(), lines, bh));
             totalH += bh + 2;
         }
-        if (thinking && !editorPreview) {
+        boolean showStatus = isThinking() && !editorPreview;
+        if (showStatus) {
             totalH += font.lineHeight + 3;
         }
 
         int y = DmUiConfig.computeOverlayStartY(viewTop, viewBottom, totalH);
         g.enableScissor(ox + 2, viewTop, ox + ow - 2, viewBottom);
-        if (blocks.isEmpty() && !thinking) {
+        if (blocks.isEmpty() && !showStatus) {
             g.drawString(font, "ЛС пока пусто", ox + 5, viewTop + 3, DmTheme.scaleAlpha(theme.mutedText(), textAlpha));
         } else {
             for (OverlayBlock b : blocks) {
@@ -346,8 +373,11 @@ public final class DmChatClient {
                 }
                 y += b.h() + 2;
             }
-            if (thinking && !editorPreview && y <= viewBottom) {
-                g.drawString(font, "Бог А думает...", ox + 6, y, DmTheme.scaleAlpha(theme.thinkingText(), textAlpha));
+            if (showStatus && y <= viewBottom) {
+                long nowMs = System.currentTimeMillis();
+                int dots = (int) ((nowMs / 350L) % 4L);
+                String statusTxt = statusLabel(effectiveStage(nowMs), dots);
+                g.drawString(font, statusTxt, ox + 6, y, DmTheme.scaleAlpha(theme.thinkingText(), textAlpha));
             }
         }
         g.disableScissor();
@@ -369,7 +399,8 @@ public final class DmChatClient {
             hasMore = false;
             oldestId = 0L;
             historyLoaded = false;
-            thinking = false;
+            statusStage = DmChatNetwork.STAGE_IDLE;
+            readingUntilMs = 0L;
             micMode = "wake";
             inCall = false;
             unreadCount = 0;
@@ -401,7 +432,7 @@ public final class DmChatClient {
     }
 
     public static boolean isThinking() {
-        return thinking;
+        return effectiveStage(System.currentTimeMillis()) != DmChatNetwork.STAGE_IDLE;
     }
 
     public static String micMode() {

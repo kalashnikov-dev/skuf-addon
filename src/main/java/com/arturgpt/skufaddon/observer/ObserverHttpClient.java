@@ -32,12 +32,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -90,10 +93,14 @@ public final class ObserverHttpClient {
         return t;
     });
 
-    private static final long STACCATO_LINE_DELAY_MS = 350L;
     private static final int MAX_STACCATO_LINES = 10;
+    private static final int MAX_PRIVATE_BUBBLES = 4;
+    private static final int PRIVATE_LONG_LINE_THRESHOLD = 120;
     private static final long ACTION_BAR_WAIT_MS = 1500L;
     private static final AtomicInteger ACTIVE_CHAT_TURNS = new AtomicInteger(0);
+    private static final ConcurrentHashMap<UUID, AtomicLong> PRIVATE_DELIVERY_GEN = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<UUID, Long> PRIVATE_SEQUENCE_PENDING = new ConcurrentHashMap<>();
+    private static final AtomicLong PUBLIC_DELIVERY_GEN = new AtomicLong(0L);
 
     /** Окно склейки каскадных событий (например, 3 взрыва УТ подряд) в один POST /events. */
     private static final long DEFAULT_BATCH_WINDOW_MS = 2500L;
@@ -477,11 +484,13 @@ public final class ObserverHttpClient {
                                 obj.get("interjection").getAsBoolean();
                         if (comment != null && !comment.isBlank()) {
                             boolean priv = isPrivateHolder[0];
+                            boolean hasVoice = !isInterjection &&
+                                    (streamInitAttempted[0] || openAlFallbackBuf.size() >= 2);
                             server.execute(() -> {
                                 if (priv) {
-                                    sendPrivate(server, playerUuid, comment, !isInterjection);
+                                    sendPrivate(server, playerUuid, comment, !isInterjection, hasVoice);
                                 } else {
-                                    broadcast(server, comment);
+                                    broadcast(server, comment, hasVoice);
                                 }
                             });
                         }
@@ -531,15 +540,23 @@ public final class ObserverHttpClient {
                         fullPcm,
                         sr));
             }
-            if (isPrivateHolder[0] && server.isRunning()) {
-                server.execute(() -> {
-                    ServerPlayer sp = server.getPlayerList().getPlayer(playerUuid);
-                    if (sp != null && !sp.hasDisconnected()) {
-                        DmChatNetwork.pushStatus(sp, false);
-                    }
-                });
-            }
+            clearPrivateStatusIfIdle(server, playerUuid);
         }
+    }
+
+    private static void clearPrivateStatusIfIdle(MinecraftServer server, @Nullable UUID playerUuid) {
+        if (playerUuid == null || !server.isRunning() || PRIVATE_SEQUENCE_PENDING.containsKey(playerUuid)) {
+            return;
+        }
+        server.execute(() -> {
+            if (PRIVATE_SEQUENCE_PENDING.containsKey(playerUuid)) {
+                return;
+            }
+            ServerPlayer sp = server.getPlayerList().getPlayer(playerUuid);
+            if (sp != null && !sp.hasDisconnected()) {
+                DmChatNetwork.pushStatus(sp, false);
+            }
+        });
     }
 
     private static void announceTranscriptOnly(
@@ -655,7 +672,7 @@ public final class ObserverHttpClient {
                             true);
                 }
                 if (comment != null && !comment.isBlank()) {
-                    sendPrivate(server, playerUuid, comment);
+                    sendPrivate(server, playerUuid, comment, true, pcmBytes != null);
                 } else {
                     DmChatNetwork.pushStatus(target, false);
                 }
@@ -777,6 +794,40 @@ public final class ObserverHttpClient {
      * Отправить игровое событие с 2.5-секундным батчингом и per-category кулдауном.
      * Допускает {@code player == null} (например, взрыв машины вдали от игроков).
      */
+    /** Немедленная отправка критичного события (например, F8-рапорта на самого Бога А) в обход батч-окна. */
+    public static void sendImmediateWorldEvent(
+                                               MinecraftServer server,
+                                               @Nullable ServerPlayer player,
+                                               String type,
+                                               JsonObject payload,
+                                               String cooldownKey,
+                                               long cooldownMs,
+                                               @Nullable BlockPos pos,
+                                               @Nullable String dimension) {
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        synchronized (BATCH_LOCK) {
+            Long lastTs = LAST_CATEGORY_MILLIS.get(cooldownKey);
+            if (lastTs != null && (now - lastTs) < cooldownMs) {
+                SkufAddon.LOGGER.info(
+                        "[Observer] skipped immediate '{}' event (cooldown {}s active)",
+                        cooldownKey,
+                        cooldownMs / 1000L);
+                return;
+            }
+            LAST_CATEGORY_MILLIS.put(cooldownKey, now);
+        }
+        String playerName = player != null ? player.getGameProfile().getName() : "кто-то";
+        String dim = dimension != null ? dimension :
+                (player != null ? player.level().dimension().location().toString() : "minecraft:overworld");
+        BlockPos eventPos = pos != null ? pos : (player != null ? player.blockPosition() : BlockPos.ZERO);
+        JsonArray events = new JsonArray();
+        events.add(buildEventObject(playerName, type, payload, dim, eventPos));
+        postEventsAsync(server, WORKER, events, captureOnlinePlayers(server), "immediate:" + type, null);
+    }
+
     public static void sendWorldEvent(
                                       MinecraftServer server,
                                       @Nullable ServerPlayer player,
@@ -968,14 +1019,7 @@ public final class ObserverHttpClient {
                 if (finalWaitCue != null) {
                     finalWaitCue.cancel(false);
                 }
-                if (privateRecipientUuid != null && server.isRunning()) {
-                    server.execute(() -> {
-                        ServerPlayer sp = server.getPlayerList().getPlayer(privateRecipientUuid);
-                        if (sp != null && !sp.hasDisconnected()) {
-                            DmChatNetwork.pushStatus(sp, false);
-                        }
-                    });
-                }
+                clearPrivateStatusIfIdle(server, privateRecipientUuid);
             }
         });
     }
@@ -1056,7 +1100,7 @@ public final class ObserverHttpClient {
                     }
                 }
                 if (targetUuid != null) {
-                    sendPrivate(server, targetUuid, comment, false);
+                    sendPrivate(server, targetUuid, comment, false, false);
                 }
                 return;
             }
@@ -1085,31 +1129,80 @@ public final class ObserverHttpClient {
     }
 
     private static void sendPrivate(MinecraftServer server, @Nullable UUID recipientUuid, String comment) {
-        sendPrivate(server, recipientUuid, comment, true);
+        sendPrivate(server, recipientUuid, comment, true, false);
     }
 
     private static void sendPrivate(
                                     MinecraftServer server,
                                     @Nullable UUID recipientUuid,
                                     String comment,
-                                    boolean clearThinking) {
+                                    boolean clearThinking,
+                                    boolean hasVoice) {
         if (recipientUuid == null || comment == null || comment.isBlank()) {
             return;
         }
         String prefix = effectiveChatPrefix();
         String text = stripLeadingPrefix(comment.trim(), prefix);
-        List<String> lines = splitStaccatoLines(text);
-        if (lines.isEmpty()) {
+        List<String> bubbles = clearThinking ? splitPrivateBubbles(text) : List.of(text);
+        if (bubbles.isEmpty()) {
             return;
         }
         ServerPlayer target = server.getPlayerList().getPlayer(recipientUuid);
         if (target == null || target.hasDisconnected()) {
             return;
         }
+        AtomicLong genRef = PRIVATE_DELIVERY_GEN.computeIfAbsent(recipientUuid, k -> new AtomicLong(0L));
+        long gen = clearThinking ? genRef.incrementAndGet() : genRef.get();
+        if (clearThinking) {
+            PRIVATE_SEQUENCE_PENDING.remove(recipientUuid);
+        }
+
         long nowSec = System.currentTimeMillis() / 1000L;
-        String joined = String.join("\n", lines);
-        DmChatNetwork.pushMessage(target, new DmChatNetwork.DmEntry(0L, true, false, nowSec, joined), true);
-        DmChatNetwork.pushStatus(target, !clearThinking);
+        DmChatNetwork.pushMessage(target, new DmChatNetwork.DmEntry(0L, true, hasVoice, nowSec, bubbles.get(0)), true);
+        if (bubbles.size() == 1) {
+            DmChatNetwork.pushStatus(target, !clearThinking);
+            return;
+        }
+
+        PRIVATE_SEQUENCE_PENDING.put(recipientUuid, gen);
+        DmChatNetwork.pushStage(target, DmChatNetwork.STAGE_TYPING, 0);
+        long cumulativeMs = 0L;
+        for (int i = 1; i < bubbles.size(); i++) {
+            final String bubble = bubbles.get(i);
+            final boolean isLast = (i == bubbles.size() - 1);
+            cumulativeMs += computeAdaptiveDelayMs(bubble, hasVoice);
+            STACCATO_SCHEDULER.schedule(() -> {
+                if (!server.isRunning() || genRef.get() != gen) {
+                    return;
+                }
+                server.execute(() -> {
+                    if (genRef.get() != gen) {
+                        return;
+                    }
+                    ServerPlayer sp = server.getPlayerList().getPlayer(recipientUuid);
+                    if (sp == null || sp.hasDisconnected()) {
+                        PRIVATE_SEQUENCE_PENDING.remove(recipientUuid, gen);
+                        return;
+                    }
+                    long ts = System.currentTimeMillis() / 1000L;
+                    DmChatNetwork.pushMessage(sp, new DmChatNetwork.DmEntry(0L, true, hasVoice, ts, bubble), true);
+                    if (isLast) {
+                        PRIVATE_SEQUENCE_PENDING.remove(recipientUuid, gen);
+                        DmChatNetwork.pushStage(sp, DmChatNetwork.STAGE_IDLE, 0);
+                    } else {
+                        DmChatNetwork.pushStage(sp, DmChatNetwork.STAGE_TYPING, 0);
+                    }
+                });
+            }, cumulativeMs, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    static void cancelPendingPrivateDelivery(@Nullable UUID recipientUuid) {
+        if (recipientUuid == null) {
+            return;
+        }
+        PRIVATE_DELIVERY_GEN.computeIfAbsent(recipientUuid, k -> new AtomicLong(0L)).incrementAndGet();
+        PRIVATE_SEQUENCE_PENDING.remove(recipientUuid);
     }
 
     public record DmHistoryPage(List<DmChatNetwork.DmEntry> entries, boolean hasMore, long oldestId) {}
@@ -1180,6 +1273,10 @@ public final class ObserverHttpClient {
     }
 
     private static void broadcast(MinecraftServer server, String comment) {
+        broadcast(server, comment, false);
+    }
+
+    private static void broadcast(MinecraftServer server, String comment, boolean hasVoice) {
         String prefix = effectiveChatPrefix();
         // Модель иногда сама начинает с «Бог А» / «[Бог А]» / «<Бог А>» — убираем дубль
         String text = stripLeadingPrefix(comment.trim(), prefix);
@@ -1188,19 +1285,138 @@ public final class ObserverHttpClient {
             return;
         }
         final String finalPrefix = prefix;
+        final long gen = PUBLIC_DELIVERY_GEN.incrementAndGet();
         broadcastExternal(server, lines.get(0), finalPrefix);
+        long cumulativeMs = 0L;
         for (int i = 1; i < lines.size(); i++) {
             final String line = lines.get(i);
-            final long delayMs = STACCATO_LINE_DELAY_MS * i;
+            cumulativeMs += computeAdaptiveDelayMs(line, hasVoice);
             STACCATO_SCHEDULER.schedule(
                     () -> {
-                        if (server.isRunning()) {
-                            server.execute(() -> broadcastExternal(server, line, finalPrefix));
+                        if (server.isRunning() && PUBLIC_DELIVERY_GEN.get() == gen) {
+                            server.execute(() -> {
+                                if (PUBLIC_DELIVERY_GEN.get() == gen) {
+                                    broadcastExternal(server, line, finalPrefix);
+                                }
+                            });
                         }
                     },
-                    delayMs,
+                    cumulativeMs,
                     TimeUnit.MILLISECONDS);
         }
+    }
+
+    static List<String> splitPrivateBubbles(String text) {
+        List<String> out = new ArrayList<>();
+        if (text == null || text.isBlank()) {
+            return out;
+        }
+        List<String> units = new ArrayList<>();
+        for (String rawLine : text.split("\\R", -1)) {
+            String trimmed = rawLine.trim();
+            if (trimmed.isEmpty()) {
+                if (!units.isEmpty() && units.get(units.size() - 1) != null) {
+                    units.add(null);
+                }
+                continue;
+            }
+            if (trimmed.length() > PRIVATE_LONG_LINE_THRESHOLD) {
+                if (!units.isEmpty() && units.get(units.size() - 1) != null) {
+                    units.add(null);
+                }
+                for (String part : splitLongSentence(trimmed, 110)) {
+                    units.add(part);
+                    units.add(null);
+                }
+            } else {
+                units.add(trimmed);
+            }
+        }
+
+        StringBuilder cur = new StringBuilder();
+        int curLines = 0;
+        for (String unit : units) {
+            if (unit == null) {
+                if (cur.length() > 0 && out.size() < MAX_PRIVATE_BUBBLES - 1) {
+                    out.add(cur.toString());
+                    cur.setLength(0);
+                    curLines = 0;
+                }
+                continue;
+            }
+            if (cur.length() == 0) {
+                cur.append(unit);
+                curLines = 1;
+            } else if (out.size() >= MAX_PRIVATE_BUBBLES - 1) {
+                cur.append('\n').append(unit);
+                curLines++;
+            } else if ((curLines < 3 && cur.length() < 18 && cur.length() + 1 + unit.length() <= 55) ||
+                    (curLines < 2 && cur.length() + 1 + unit.length() <= 68)) {
+                        cur.append('\n').append(unit);
+                        curLines++;
+                    } else {
+                        out.add(cur.toString());
+                        cur.setLength(0);
+                        cur.append(unit);
+                        curLines = 1;
+                    }
+        }
+        if (cur.length() > 0) {
+            out.add(cur.toString());
+        }
+        return out;
+    }
+
+    private static List<String> splitLongSentence(String line, int softMax) {
+        List<String> parts = new ArrayList<>();
+        String remaining = line.trim();
+        while (remaining.length() > softMax) {
+            int splitAt = findClauseSplit(remaining, softMax);
+            String head = remaining.substring(0, splitAt).trim();
+            if (!head.isEmpty()) {
+                parts.add(head);
+            }
+            remaining = remaining.substring(splitAt).trim();
+        }
+        if (!remaining.isEmpty()) {
+            parts.add(remaining);
+        }
+        return parts;
+    }
+
+    private static int findClauseSplit(String s, int softMax) {
+        int searchLimit = Math.min(s.length(), softMax + 15);
+        int minBreak = Math.max(24, softMax / 2);
+        for (int i = searchLimit - 1; i >= minBreak; i--) {
+            char c = s.charAt(i);
+            if ((c == '.' || c == '!' || c == '?') && i + 1 < s.length() && Character.isWhitespace(s.charAt(i + 1))) {
+                return i + 1;
+            }
+        }
+        for (int i = searchLimit - 1; i >= minBreak; i--) {
+            char c = s.charAt(i);
+            if ((c == ',' || c == ';' || c == ':') && i + 1 < s.length() && Character.isWhitespace(s.charAt(i + 1))) {
+                return i + 1;
+            }
+        }
+        int space = s.lastIndexOf(' ', Math.min(s.length() - 1, softMax));
+        return space >= minBreak ? space : Math.min(s.length(), softMax);
+    }
+
+    static long computeAdaptiveDelayMs(String chunk, boolean hasVoice) {
+        return computeAdaptiveDelayMs(chunk, hasVoice, ThreadLocalRandom.current().nextDouble());
+    }
+
+    static long computeAdaptiveDelayMs(String chunk, boolean hasVoice, double jitterUnit) {
+        int len = chunk == null ? 0 : chunk.trim().length();
+        double clampedJitter = Math.max(0.0, Math.min(1.0, jitterUnit));
+        double factor = 1.0 + (clampedJitter * 2.0 - 1.0) * 0.15;
+        if (hasVoice) {
+            long raw = Math.round((200.0 + 18.0 * len) * factor);
+            return Math.max(250L, Math.min(600L, raw));
+        }
+        long raw = Math.round((350.0 + 38.0 * len) * factor);
+        return Math.max(650L, Math.min(2400L, raw));
     }
 
     static List<String> splitStaccatoLines(String text) {
@@ -1627,14 +1843,14 @@ public final class ObserverHttpClient {
                 if (targetUuid == null) {
                     return; // Адресат оффлайн — никогда не сливаем ЛС в общий чат
                 }
-                sendPrivate(server, targetUuid, text);
+                sendPrivate(server, targetUuid, text, true, pcmBytes != null);
                 ServerPlayer target = server.getPlayerList().getPlayer(targetUuid);
                 if (pcmBytes != null && target != null) {
                     VoiceNetwork.sendPcmToPlayer(target, pcmBytes, sampleRate);
                 }
                 return;
             }
-            broadcast(server, text);
+            broadcast(server, text, pcmBytes != null);
             if (pcmBytes != null) {
                 VoiceNetwork.broadcastPcm(server, pcmBytes, sampleRate);
             }

@@ -16,6 +16,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -177,5 +178,51 @@ public final class PrivateDmGameTest {
                 helper.fail("Unexpected NDJSON stream dispatch: " + dispatched);
             }
         });
+    }
+
+    @GameTest(batch = "observer_private_dm", template = "empty_5x5", timeoutTicks = 40)
+    public static void splitPrivateBubblesAndAdaptiveDelayCurves(GameTestHelper helper) {
+        // 1. Short staccato lines group into 2-4 balanced messenger bubbles (not 6 tiny bubbles)
+        List<String> grouped = ObserverHttpClient.splitPrivateBubbles(
+                "че\nопять\nв глаза долбишься\nставь буфер\nкабель тяни\nинженер хуев");
+        if (grouped.size() < 2 || grouped.size() > 4) {
+            helper.fail("Expected 2-4 grouped private bubbles, got " + grouped.size() + ": " + grouped);
+            return;
+        }
+        if (!grouped.get(0).contains("че")) {
+            helper.fail("First bubble lost opening line: " + grouped);
+            return;
+        }
+
+        // 2. Single runaway prose line (>120 chars) without newlines splits cleanly at sentence/clause boundary
+        String longProse = "зеленая точка на батарейном буфере это выход энергии к станку, " +
+                "а красные стороны вообще ничего не отдают и кабель просто простаивает впустую без заряда.";
+        List<String> proseBubbles = ObserverHttpClient.splitPrivateBubbles(longProse);
+        if (proseBubbles.size() < 2) {
+            helper.fail("Expected long prose without newlines to split into >=2 bubbles: " + proseBubbles);
+            return;
+        }
+        for (String b : proseBubbles) {
+            if (b.length() > 130) {
+                helper.fail("Bubble unexpectedly oversized (" + b.length() + "): " + b);
+                return;
+            }
+        }
+
+        // 3. Adaptive delays: short < long, silent [650..2400], voiced compressed [250..600]
+        long shortSilent = ObserverHttpClient.computeAdaptiveDelayMs("норм", false, 0.5);
+        long longSilent = ObserverHttpClient.computeAdaptiveDelayMs(
+                "ставь буфер зеленой стороной к кабелю и воткни батарейку", false, 0.5);
+        long longVoiced = ObserverHttpClient.computeAdaptiveDelayMs(
+                "ставь буфер зеленой стороной к кабелю и воткни батарейку", true, 0.5);
+        if (shortSilent < 650L || shortSilent > 2400L || longSilent <= shortSilent || longSilent > 2400L) {
+            helper.fail("Silent adaptive delay out of range: short=" + shortSilent + " long=" + longSilent);
+            return;
+        }
+        if (longVoiced < 250L || longVoiced > 600L || longVoiced >= longSilent) {
+            helper.fail("Voiced adaptive delay should compress into [250..600]: voiced=" + longVoiced);
+            return;
+        }
+        helper.succeed();
     }
 }

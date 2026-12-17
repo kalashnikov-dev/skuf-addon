@@ -153,16 +153,28 @@ class PlayerDossierStore:
 
                 elif etype == "player_report":
                     rep = self._get_or_create(str(payload.get("reporter") or player_raw), resolve)
-                    tgt = self._get_or_create(str(payload.get("target") or ""), resolve)
+                    raw_target = str(payload.get("target") or "")
+                    self_report = bool(payload.get("self_report")) or raw_target.strip().lower() in {
+                        "бог а",
+                        "bog a",
+                        "boga",
+                        "артур",
+                    }
+                    tgt = None if self_report else self._get_or_create(raw_target, resolve)
                     if rep is not None:
                         rep["reports_sent"] = int(rep.get("reports_sent", 0)) + 1
                         rep["last_seen_ts"] = now
+                        if self_report:
+                            rep["last_mishap"] = "доносил на Бога А"
                         changed = True
                     if tgt is not None:
                         tgt["reports_received"] = int(tgt.get("reports_received", 0)) + 1
-                        reasons = payload.get("reasons") or []
-                        if isinstance(reasons, str):
-                            reasons = [reasons]
+                        reasons = list(payload.get("reasons") or []) if isinstance(payload.get("reasons"), list) else (
+                            [str(payload["reasons"])] if payload.get("reasons") else []
+                        )
+                        custom_reason = str(payload.get("custom_reason") or "").strip()
+                        if custom_reason:
+                            reasons.append(custom_reason)
                         rmap = dict(tgt.get("report_reasons") or {})
                         for r in reasons:
                             rs = str(r).strip()

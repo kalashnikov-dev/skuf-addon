@@ -27,8 +27,13 @@ public final class DmChatNetwork {
     public static final byte ACTION_TOGGLE_CALL = 1;
     public static final byte ACTION_CYCLE_MIC = 2;
 
+    public static final byte STAGE_IDLE = 0;
+    public static final byte STAGE_READING = 1;
+    public static final byte STAGE_THINKING = 2;
+    public static final byte STAGE_TYPING = 3;
+
     private static final int MAX_TEXT_CHARS = 2048;
-    private static final String VERSION = "1";
+    private static final String VERSION = "2";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             SkufAddon.id("dm_chat"),
             () -> VERSION,
@@ -133,16 +138,21 @@ public final class DmChatNetwork {
         }
     }
 
-    public record StatusUpdate(boolean thinking, String micMode, boolean inCall) {
+    public record StatusUpdate(byte stage, int readingDurationMs, String micMode, boolean inCall) {
 
-        void write(FriendlyByteBuf buf) {
-            buf.writeBoolean(thinking);
+        public boolean thinking() {
+            return stage != STAGE_IDLE;
+        }
+
+        public void write(FriendlyByteBuf buf) {
+            buf.writeByte(stage);
+            buf.writeVarInt(Math.max(0, readingDurationMs));
             buf.writeUtf(micMode != null ? micMode : "wake", 16);
             buf.writeBoolean(inCall);
         }
 
-        static StatusUpdate read(FriendlyByteBuf buf) {
-            return new StatusUpdate(buf.readBoolean(), buf.readUtf(16), buf.readBoolean());
+        public static StatusUpdate read(FriendlyByteBuf buf) {
+            return new StatusUpdate(buf.readByte(), buf.readVarInt(), buf.readUtf(16), buf.readBoolean());
         }
     }
 
@@ -207,7 +217,8 @@ public final class DmChatNetwork {
                 .decoder(StatusUpdate::read)
                 .consumerMainThread((msg, ctx) -> DistExecutor.unsafeRunWhenOn(
                         Dist.CLIENT,
-                        () -> () -> DmChatClient.onStatusUpdate(msg.thinking(), msg.micMode(), msg.inCall())))
+                        () -> () -> DmChatClient.onStatusUpdate(
+                                msg.stage(), msg.readingDurationMs(), msg.micMode(), msg.inCall())))
                 .add();
 
         CHANNEL.messageBuilder(SyncPrefs.class, 6, NetworkDirection.PLAY_TO_SERVER)
@@ -259,13 +270,42 @@ public final class DmChatNetwork {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> target), new PushMessage(entry, mirrorToChatIfClosed));
     }
 
+    public static int computeReadingMs(String msg) {
+        int len = msg == null ? 0 : msg.trim().length();
+        return Math.max(400, Math.min(900, 350 + 25 * len));
+    }
+
+    public static byte resolveStage(byte stage, long readingUntilMs, long nowMs) {
+        if (stage == STAGE_READING && nowMs >= readingUntilMs) {
+            return STAGE_THINKING;
+        }
+        return stage;
+    }
+
+    public static String statusLabel(byte stage, int dots) {
+        int clampedDots = Math.max(0, Math.min(3, dots));
+        String suffix = ".".repeat(clampedDots);
+        return switch (stage) {
+            case STAGE_READING -> "Бог А читает" + suffix;
+            case STAGE_THINKING -> "Бог А думает" + suffix;
+            case STAGE_TYPING -> "Бог А печатает" + suffix;
+            default -> "";
+        };
+    }
+
     public static void pushStatus(ServerPlayer target, boolean thinking) {
+        pushStage(target, thinking ? STAGE_THINKING : STAGE_IDLE, 0);
+    }
+
+    public static void pushStage(ServerPlayer target, byte stage, int readingDurationMs) {
         if (target == null || target.hasDisconnected()) {
             return;
         }
         String mic = VoiceMicManager.getMode(target.getUUID()).code();
         boolean inCall = VoiceCallManager.isPlayerInActiveCall(target.getUUID());
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> target), new StatusUpdate(thinking, mic, inCall));
+        CHANNEL.send(
+                PacketDistributor.PLAYER.with(() -> target),
+                new StatusUpdate(stage, Math.max(0, readingDurationMs), mic, inCall));
     }
 
     private static void handleHistoryRequest(ServerPlayer sender, HistoryRequest msg) {

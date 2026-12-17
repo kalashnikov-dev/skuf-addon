@@ -6,6 +6,9 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 
+import org.jetbrains.annotations.Nullable;
+
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -15,7 +18,14 @@ import java.util.UUID;
 
 public final class ReportLedger extends SavedData {
 
+    public static final UUID BOG_A_ID = UUID.nameUUIDFromBytes("skufaddon:bog_a".getBytes(StandardCharsets.UTF_8));
+    public static final String BOG_A_NAME = "Бог А";
+
     public record PlayerRow(UUID id, String name, int sent) {}
+
+    public static boolean isBogA(@Nullable UUID id) {
+        return BOG_A_ID.equals(id);
+    }
 
     private final Map<UUID, PlayerRow> players = new HashMap<>();
     private final ListTag reports = new ListTag();
@@ -42,6 +52,9 @@ public final class ReportLedger extends SavedData {
     }
 
     public String nameOf(UUID id) {
+        if (isBogA(id)) {
+            return BOG_A_NAME;
+        }
         PlayerRow row = players.get(id);
         return row != null ? row.name() : id.toString();
     }
@@ -62,15 +75,39 @@ public final class ReportLedger extends SavedData {
         return count;
     }
 
+    public String lastCustomReason(UUID target) {
+        for (int i = reports.size() - 1; i >= 0; i--) {
+            if (reports.get(i) instanceof CompoundTag entry && entry.hasUUID("Target") &&
+                    target.equals(entry.getUUID("Target")) && entry.contains("CustomReason")) {
+                return entry.getString("CustomReason");
+            }
+        }
+        return "";
+    }
+
     public boolean submit(UUID sender, UUID target, int reasons, long gameTime) {
+        return submit(sender, target, reasons, "", gameTime);
+    }
+
+    public boolean submit(
+                          UUID sender,
+                          UUID target,
+                          int reasons,
+                          @Nullable String customReason,
+                          long gameTime) {
         PlayerRow row = players.get(sender);
-        if (row == null || !players.containsKey(target) || !ReportReason.valid(reasons)) {
+        boolean knownTarget = isBogA(target) || players.containsKey(target);
+        if (row == null || !knownTarget || !ReportReason.validSubmission(reasons, customReason)) {
             return false;
         }
+        String cleanCustom = ReportReason.sanitizeCustomReason(customReason);
         CompoundTag entry = new CompoundTag();
         entry.putUUID("Sender", sender);
         entry.putUUID("Target", target);
         entry.putInt("Reasons", reasons);
+        if (!cleanCustom.isEmpty()) {
+            entry.putString("CustomReason", cleanCustom);
+        }
         entry.putLong("GameTime", gameTime);
         reports.add(entry);
         players.put(sender, new PlayerRow(sender, row.name(), row.sent() + 1));

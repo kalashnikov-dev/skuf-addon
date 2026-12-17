@@ -272,9 +272,10 @@ public final class ObserverEvents {
             return;
         }
         MinecraftServer server = player.getServer();
+        ObserverHttpClient.cancelPendingPrivateDelivery(player.getUUID());
         long nowSec = System.currentTimeMillis() / 1000L;
         DmChatNetwork.pushMessage(player, new DmChatNetwork.DmEntry(0L, false, false, nowSec, clean), true);
-        DmChatNetwork.pushStatus(player, true);
+        DmChatNetwork.pushStage(player, DmChatNetwork.STAGE_READING, DmChatNetwork.computeReadingMs(clean));
         boolean isGuide = ObserverGuideContext.isGuideQuery(clean);
         boolean hasContainer = player.containerMenu != null && player.containerMenu != player.inventoryMenu;
         if (ServerVisionAssembler.shouldRequestClientGuiTelemetry(clean, hasContainer)) {

@@ -206,4 +206,52 @@ public final class DmChatGameTest {
         }
         helper.succeed();
     }
+
+    @GameTest(batch = "observer_dm_chat", template = "empty_5x5", timeoutTicks = 40)
+    public static void statusLifecycleReadingThinkingTypingAndCodec(GameTestHelper helper) {
+        DmChatNetwork.StatusUpdate orig = new DmChatNetwork.StatusUpdate(
+                DmChatNetwork.STAGE_READING,
+                625,
+                "always",
+                true);
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        orig.write(buf);
+        DmChatNetwork.StatusUpdate decoded = DmChatNetwork.StatusUpdate.read(buf);
+        if (decoded.stage() != DmChatNetwork.STAGE_READING ||
+                decoded.readingDurationMs() != 625 ||
+                !decoded.thinking() ||
+                !"always".equals(decoded.micMode()) ||
+                !decoded.inCall()) {
+            helper.fail("StatusUpdate codec round-trip mismatch: " + decoded);
+            return;
+        }
+
+        int shortRead = DmChatNetwork.computeReadingMs("че");
+        int longRead = DmChatNetwork.computeReadingMs("очень длинный вопрос про грегтех буфер и провода на всю строку");
+        if (shortRead < 400 || longRead > 900 || longRead <= shortRead) {
+            helper.fail("Unexpected reading duration bounds: short=" + shortRead + " long=" + longRead);
+            return;
+        }
+
+        long baseMs = 1_000_000L;
+        long readingUntil = baseMs + 600L;
+        if (DmChatNetwork.resolveStage(DmChatNetwork.STAGE_READING, readingUntil, baseMs + 200L) !=
+                DmChatNetwork.STAGE_READING ||
+                !"Бог А читает...".equals(DmChatNetwork.statusLabel(DmChatNetwork.STAGE_READING, 3))) {
+            helper.fail("Expected STAGE_READING before reading timeout");
+            return;
+        }
+        if (DmChatNetwork.resolveStage(DmChatNetwork.STAGE_READING, readingUntil, baseMs + 650L) !=
+                DmChatNetwork.STAGE_THINKING ||
+                !"Бог А думает..".equals(DmChatNetwork.statusLabel(DmChatNetwork.STAGE_THINKING, 2))) {
+            helper.fail("Expected automatic promotion to STAGE_THINKING after reading window");
+            return;
+        }
+        if (!"Бог А печатает...".equals(DmChatNetwork.statusLabel(DmChatNetwork.STAGE_TYPING, 3)) ||
+                !DmChatNetwork.statusLabel(DmChatNetwork.STAGE_IDLE, 3).isEmpty()) {
+            helper.fail("Unexpected TYPING or IDLE status label");
+            return;
+        }
+        helper.succeed();
+    }
 }

@@ -1,5 +1,6 @@
 package com.arturgpt.skufaddon.client.reports;
 
+import com.arturgpt.skufaddon.reports.ReportLedger;
 import com.arturgpt.skufaddon.reports.ReportLedger.PlayerRow;
 import com.arturgpt.skufaddon.reports.ReportNetwork;
 import com.arturgpt.skufaddon.reports.ReportReason;
@@ -7,10 +8,12 @@ import com.arturgpt.skufaddon.reports.ReportReason;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Checkbox;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -28,6 +31,8 @@ final class ReportScreen extends Screen {
     private int firstPlayer;
     private Set<UUID> onlinePlayers = Set.of();
     private int mask;
+    private String customReason = "";
+    private EditBox customReasonBox;
     private boolean sending;
     private boolean accepted;
     private int left;
@@ -47,9 +52,10 @@ final class ReportScreen extends Screen {
     @Override
     protected void init() {
         panelWidth = Math.min(290, width - 12);
-        panelHeight = Math.min(196, height - 8);
+        panelHeight = Math.min(234, height - 8);
         left = (width - panelWidth) / 2;
         top = (height - panelHeight) / 2;
+        customReasonBox = null;
         switch (page) {
             case PLAYERS -> initPlayers();
             case REASONS -> initReasons();
@@ -58,19 +64,24 @@ final class ReportScreen extends Screen {
     }
 
     private void initPlayers() {
-        List<PlayerRow> rows = ReportClient.players();
+        List<PlayerRow> playerRows = ReportClient.players();
+        List<PlayerRow> rows = new ArrayList<>(playerRows.size() + 1);
+        rows.add(new PlayerRow(ReportLedger.BOG_A_ID, ReportLedger.BOG_A_NAME, 0));
+        rows.addAll(playerRows);
         onlinePlayers = Set.copyOf(minecraft.getConnection().getOnlinePlayerIds());
         int perPage = Math.max(1, (panelHeight - 80) / 22);
         firstPlayer = Math.min(firstPlayer, Math.max(0, rows.size() - 1));
         for (int i = firstPlayer; i < Math.min(rows.size(), firstPlayer + perPage); i++) {
             PlayerRow row = rows.get(i);
-            boolean self = row.id().equals(minecraft.player.getUUID());
-            boolean online = onlinePlayers.contains(row.id());
-            Component status = label(self ? "you" : online ? "online" : "offline");
+            boolean isBogA = ReportLedger.isBogA(row.id());
+            boolean self = !isBogA && row.id().equals(minecraft.player.getUUID());
+            boolean online = !isBogA && onlinePlayers.contains(row.id());
+            Component status = label(isBogA ? "watching" : self ? "you" : online ? "online" : "offline");
             button(left + 12, top + 44 + (i - firstPlayer) * 22, panelWidth - 24,
                     label("player", row.name(), status), () -> {
                         target = row;
                         mask = 0;
+                        customReason = "";
                         page = Page.REASONS;
                         rebuildWidgets();
                     });
@@ -98,20 +109,41 @@ final class ReportScreen extends Screen {
                 public void onPress() {
                     super.onPress();
                     mask = selected() ? mask | reason.bit : mask & ~reason.bit;
-                    submit.active = mask != 0 && !sending;
+                    refreshSubmitActive();
                 }
             };
             check.active = !sending;
             addRenderableWidget(check);
             y += 21;
         }
+        customReasonBox = addRenderableWidget(new EditBox(
+                font,
+                left + 12,
+                y + 15,
+                panelWidth - 24,
+                18,
+                label("custom_label")));
+        customReasonBox.setMaxLength(ReportReason.MAX_CUSTOM_REASON_LEN);
+        customReasonBox.setValue(customReason);
+        customReasonBox.setHint(label("custom_hint"));
+        customReasonBox.setEditable(!sending);
+        customReasonBox.setResponder(val -> {
+            customReason = val;
+            refreshSubmitActive();
+        });
         button(left + 12, bottom(), 76, CommonComponents.GUI_BACK, this::back).active = !sending;
         submit = button(left + 94, bottom(), panelWidth - 106, label(sending ? "sending" : "submit"), () -> {
             sending = true;
             rebuildWidgets();
-            ReportNetwork.send(target.id(), mask);
+            ReportNetwork.send(target.id(), mask, customReason);
         });
-        submit.active = mask != 0 && !sending;
+        refreshSubmitActive();
+    }
+
+    private void refreshSubmitActive() {
+        if (submit != null) {
+            submit.active = ReportReason.validSubmission(mask, customReason) && !sending;
+        }
     }
 
     void rosterUpdated() {
@@ -171,6 +203,9 @@ final class ReportScreen extends Screen {
         };
         gui.drawWordWrap(font, description, left + 12, top + (page == Page.RECEIPT ? 42 : 26), panelWidth - 24,
                 0xFFDDDDDD);
+        if (page == Page.REASONS && customReasonBox != null) {
+            gui.drawString(font, label("custom_label"), left + 12, customReasonBox.getY() - 11, 0xFFB8C0C8);
+        }
         super.render(gui, mouseX, mouseY, partialTick);
     }
 

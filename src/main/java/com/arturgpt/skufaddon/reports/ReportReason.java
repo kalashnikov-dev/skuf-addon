@@ -1,5 +1,7 @@
 package com.arturgpt.skufaddon.reports;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -10,6 +12,8 @@ public enum ReportReason {
     VIBE("vibe", 4, "Испортил вайб в сауне"),
     RADIATION("radiation", 8, "Списал фид на радиацию"),
     DENIAL("denial", 16, "Сказал «ваще похуй» и сжёг кабель");
+
+    public static final int MAX_CUSTOM_REASON_LEN = 120;
 
     public final String key;
     public final int bit;
@@ -27,6 +31,34 @@ public enum ReportReason {
             known |= reason.bit;
         }
         return mask != 0 && (mask & ~known) == 0;
+    }
+
+    public static String sanitizeCustomReason(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String clean = raw.replaceAll("[\\p{Cntrl}\\s]+", " ").trim();
+        if (clean.length() > MAX_CUSTOM_REASON_LEN) {
+            return clean.substring(0, MAX_CUSTOM_REASON_LEN).trim();
+        }
+        return clean;
+    }
+
+    public static boolean validSubmission(int mask, @Nullable String customReason) {
+        boolean hasCustom = !sanitizeCustomReason(customReason).isEmpty();
+        if (mask == 0) {
+            return hasCustom;
+        }
+        return valid(mask);
+    }
+
+    public static List<String> formatReportReasons(int mask, @Nullable String customReason) {
+        List<String> out = describeMaskRu(mask);
+        String custom = sanitizeCustomReason(customReason);
+        if (!custom.isEmpty()) {
+            out.add(custom);
+        }
+        return out;
     }
 
     public static List<String> describeMaskRu(int mask) {

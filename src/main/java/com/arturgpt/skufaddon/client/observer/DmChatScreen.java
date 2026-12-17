@@ -682,9 +682,10 @@ public final class DmChatScreen extends Screen {
             cursorY += b.bubbleH() + 5;
         }
         if (DmChatClient.isThinking() && cursorY + 14 >= viewTop && cursorY <= viewBottom) {
-            long dots = (System.currentTimeMillis() / 350L) % 4L;
-            String suffix = ".".repeat((int) dots);
-            g.drawString(font, "Бог А думает" + suffix, left + PAD + 4, cursorY + 2, theme.thinkingText());
+            long nowMs = System.currentTimeMillis();
+            int dots = (int) ((nowMs / 350L) % 4L);
+            String label = DmChatClient.statusLabel(DmChatClient.effectiveStage(nowMs), dots);
+            g.drawString(font, label, left + PAD + 4, cursorY + 2, theme.thinkingText());
         }
         g.disableScissor();
 

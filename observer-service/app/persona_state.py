@@ -248,9 +248,26 @@ class MoodEngine:
             target = "pohui" if (self.state.current == "ugar" and self.state.intensity >= 0.85) else "ugar"
             bump = 0.22
         elif "player_report" in types:
-            # F8 report / blaming -> 'Не потеем'
-            target = "no_sweat"
-            bump = 0.20
+            # F8 report / blaming -> 'Не потеем'; self-report hits harder & escalates into 'Пот'
+            has_self_report = any(
+                ev.get("type") == "player_report"
+                and (
+                    bool((ev.get("payload") or {}).get("self_report"))
+                    or str((ev.get("payload") or {}).get("target") or "").strip().lower()
+                    in {"бог а", "bog a", "boga", "артур"}
+                )
+                for ev in events
+            )
+            if has_self_report:
+                if self.state.current == "no_sweat" and self.state.intensity >= 0.80:
+                    target = "pot"
+                    bump = 0.30
+                else:
+                    target = "no_sweat"
+                    bump = 0.32
+            else:
+                target = "no_sweat"
+                bump = 0.20
         elif "quest_milestone" in types or has_afk_or_silence:
             # Players chilling / smoothly progressing / AFK -> counter-phase 'Пот'
             target = "pot"
