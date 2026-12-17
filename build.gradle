@@ -110,6 +110,13 @@ legacyForge {
             programArguments.addAll('--refresh-dependencies')
             systemProperty('forge.enabledGameTestNamespaces', project.mod_id)
         }
+        client2 {
+            client()
+            sourceSet = sourceSets.main
+            gameDirectory = project.file('run/client_b')
+            programArguments.addAll('--username', 'Arsen')
+            systemProperty('forge.enabledGameTestNamespaces', project.mod_id)
+        }
         devClient {
             client()
             sourceSet = sourceSets.test
@@ -117,6 +124,15 @@ legacyForge {
             systemProperty('forge.enabledGameTestNamespaces', project.mod_id)
             systemProperty('skufaddon.devBridge', 'true')
             systemProperty('skufaddon.devBridgePort', '8089')
+        }
+        devClient2 {
+            client()
+            sourceSet = sourceSets.test
+            gameDirectory = project.file('run/client_b')
+            programArguments.addAll('--username', 'Arsen')
+            systemProperty('forge.enabledGameTestNamespaces', project.mod_id)
+            systemProperty('skufaddon.devBridge', 'true')
+            systemProperty('skufaddon.devBridgePort', '8090')
         }
         server {
             server()

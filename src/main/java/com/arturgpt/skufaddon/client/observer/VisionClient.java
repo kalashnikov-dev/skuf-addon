@@ -1,6 +1,7 @@
 package com.arturgpt.skufaddon.client.observer;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.observer.ServerVisionAssembler;
 import com.arturgpt.skufaddon.observer.VisionNetwork;
 
 import net.minecraft.client.KeyMapping;
@@ -53,7 +54,7 @@ public final class VisionClient {
             GLFW.GLFW_KEY_F9,
             "itemGroup.skufaddon");
 
-    private record PendingCapture(int requestId, String caption) {}
+    private record PendingCapture(int requestId, String caption, boolean waitForNoScreen, Runnable onCaptured) {}
 
     private static final AtomicReference<PendingCapture> PENDING = new AtomicReference<>(null);
     private static final ExecutorService ENCODE_POOL = Executors.newSingleThreadExecutor(r -> {
@@ -74,7 +75,12 @@ public final class VisionClient {
     private VisionClient() {}
 
     public static void enqueueCapture(int requestId, String caption) {
-        PENDING.set(new PendingCapture(requestId, caption != null ? caption : ""));
+        PENDING.set(new PendingCapture(requestId, caption != null ? caption : "", false, null));
+    }
+
+    public static void enqueueCleanDmCapture(String caption, Runnable onCaptured) {
+        String raw = ServerVisionAssembler.DM_VISION_PREFIX + (caption != null ? caption.trim() : "");
+        PENDING.set(new PendingCapture(0, raw, true, onCaptured));
     }
 
     @SubscribeEvent
@@ -104,15 +110,25 @@ public final class VisionClient {
         if (mc.level == null || mc.player == null || mc.getConnection() == null) {
             return;
         }
+        if (job.waitForNoScreen() && mc.screen != null) {
+            PENDING.compareAndSet(null, job);
+            return;
+        }
 
         BufferedImage captured;
         try (NativeImage nativeImg = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             captured = toBufferedImageRgb(nativeImg);
         } catch (Throwable t) {
             SkufAddon.LOGGER.warn("[Observer/Vision] screenshot capture failed: {}", t.toString());
+            if (job.onCaptured() != null) {
+                mc.execute(job.onCaptured());
+            }
             return;
         }
 
+        if (job.onCaptured() != null) {
+            mc.execute(job.onCaptured());
+        }
         ENCODE_POOL.execute(() -> encodeAndSend(captured, job.requestId(), job.caption()));
     }
 

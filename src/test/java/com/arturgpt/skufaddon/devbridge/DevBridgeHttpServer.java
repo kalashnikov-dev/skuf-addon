@@ -65,6 +65,14 @@ final class DevBridgeHttpServer {
                 String world = body.has("world") ? body.get("world").getAsString() : "";
                 return ClientDevBridge.joinWorld(world);
             }));
+            http.createContext("/join_server", ex -> handlePostWrite(ex, body -> {
+                String host = body.has("host") && !body.get("host").isJsonNull() ? body.get("host").getAsString() :
+                        "127.0.0.1";
+                int targetPort = body.has("port") && !body.get("port").isJsonNull() ? body.get("port").getAsInt() :
+                        25565;
+                return ClientDevBridge.joinServer(host, targetPort);
+            }));
+            http.createContext("/dm_state", ex -> handleGet(ex, ClientDevBridge::getDmState));
             http.createContext("/screenshot", ex -> handlePost(ex, false, body -> {
                 String label = body.has("name") ? body.get("name").getAsString() : "";
                 return ClientDevBridge.takeScreenshot(label);

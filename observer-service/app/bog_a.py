@@ -103,10 +103,22 @@ def format_game_event(
     if etype == "chat" and "message" in data:
         msg = sanitize_input(str(data["message"]), max_len=600)
         if bool(data.get("private")):
+            if bool(data.get("voice_input")):
+                return (
+                    f"[ЛС от {who}] {who} шепчет в микрофон в личку (остальные игроки НЕ видят): {msg}",
+                    mentioned,
+                )
             return f"[ЛС от {who}] {who} пишет тебе в личку (остальные игроки НЕ видят): {msg}", mentioned
         return f"{who}: {msg}", mentioned
 
     if etype == "vision":
+        if bool(data.get("private")):
+            caption = sanitize_input(str(data.get("caption") or data.get("message") or ""), max_len=240)
+            return (
+                f"[ЛС от {who}] {who} показывает экран в личку (остальные игроки НЕ видят): "
+                f"{caption or 'скрин экрана'}",
+                mentioned,
+            )
         if bool(data.get("auto_peek")):
             if who and who != "кто-то" and who not in mentioned:
                 mentioned.append(who)

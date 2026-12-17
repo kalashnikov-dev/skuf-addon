@@ -2,11 +2,9 @@ package com.arturgpt.skufaddon.observer;
 
 import com.arturgpt.skufaddon.SkufAddon;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.advancements.Advancement;
 import net.minecraft.advancements.DisplayInfo;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -273,9 +271,9 @@ public final class ObserverEvents {
         if (player == null || clean.isEmpty() || player.getServer() == null) {
             return;
         }
-        player.sendSystemMessage(
-                Component.literal("[ЛС → Бог А] ").withStyle(ChatFormatting.LIGHT_PURPLE)
-                        .append(Component.literal(clean).withStyle(ChatFormatting.WHITE)));
+        long nowSec = System.currentTimeMillis() / 1000L;
+        DmChatNetwork.pushMessage(player, new DmChatNetwork.DmEntry(0L, false, false, nowSec, clean), true);
+        DmChatNetwork.pushStatus(player, true);
         JsonObject guideSnapshot = ObserverGuideContext.isGuideQuery(clean) ?
                 ObserverGuideContext.captureSnapshot(player, clean) : null;
         ObserverHttpClient.sendPrivateChatEvent(player.getServer(), player, clean, guideSnapshot);

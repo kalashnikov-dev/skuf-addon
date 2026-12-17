@@ -9,12 +9,14 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -226,6 +228,9 @@ public final class ObserverHttpClient {
         payload.addProperty("message", message.trim());
         payload.addProperty("private", true);
         payload.addProperty("recipient", playerName);
+        if (DmChatNetwork.isDmTtsEnabled(playerUuid)) {
+            payload.addProperty("tts", true);
+        }
         if (guideSnapshot != null) {
             payload.add("guide_snapshot", guideSnapshot);
         }
@@ -517,6 +522,14 @@ public final class ObserverHttpClient {
                         fullPcm,
                         sr));
             }
+            if (isPrivateHolder[0] && server.isRunning()) {
+                server.execute(() -> {
+                    ServerPlayer sp = server.getPlayerList().getPlayer(playerUuid);
+                    if (sp != null && !sp.hasDisconnected()) {
+                        DmChatNetwork.pushStatus(sp, false);
+                    }
+                });
+            }
         }
     }
 
@@ -530,9 +543,12 @@ public final class ObserverHttpClient {
             if (isPrivate) {
                 ServerPlayer target = server.getPlayerList().getPlayer(playerUuid);
                 if (target != null && !target.hasDisconnected()) {
-                    target.sendSystemMessage(
-                            Component.literal("[Голос ЛС → Бог А] ").withStyle(ChatFormatting.LIGHT_PURPLE)
-                                    .append(Component.literal(transcript).withStyle(ChatFormatting.GRAY)));
+                    long nowSec = System.currentTimeMillis() / 1000L;
+                    DmChatNetwork.pushMessage(
+                            target,
+                            new DmChatNetwork.DmEntry(0L, false, true, nowSec, transcript),
+                            true);
+                    DmChatNetwork.pushStatus(target, true);
                 }
                 return;
             }
@@ -623,12 +639,16 @@ public final class ObserverHttpClient {
                     return; // Шёпот оффлайн-игрока не сливаем в общий чат
                 }
                 if (transcript != null && !transcript.isBlank()) {
-                    target.sendSystemMessage(
-                            Component.literal("[Голос ЛС → Бог А] ").withStyle(ChatFormatting.LIGHT_PURPLE)
-                                    .append(Component.literal(transcript.trim()).withStyle(ChatFormatting.GRAY)));
+                    long nowSec = System.currentTimeMillis() / 1000L;
+                    DmChatNetwork.pushMessage(
+                            target,
+                            new DmChatNetwork.DmEntry(0L, false, true, nowSec, transcript.trim()),
+                            true);
                 }
                 if (comment != null && !comment.isBlank()) {
                     sendPrivate(server, playerUuid, comment);
+                } else {
+                    DmChatNetwork.pushStatus(target, false);
                 }
                 if (pcmBytes != null) {
                     VoiceNetwork.sendPcmToPlayer(target, pcmBytes, sampleRate);
@@ -703,6 +723,45 @@ public final class ObserverHttpClient {
             payload.add("guide_snapshot", guideSnapshot);
         }
         sendEventAndAnnounce(server, player, "vision", payload, false, true);
+    }
+
+    /** Отправить приватный кадр экрана (из кнопки «Глянь» окна F7) строго в личку игроку. */
+    public static void sendPrivateVisionEvent(
+                                              MinecraftServer server,
+                                              ServerPlayer player,
+                                              @Nullable String caption,
+                                              byte[] jpegBytes,
+                                              @Nullable JsonObject guideSnapshot) {
+        if (!ObserverConfig.ENABLED.get() || server == null || player == null ||
+                jpegBytes == null || jpegBytes.length == 0) {
+            return;
+        }
+        String playerName = player.getGameProfile().getName();
+        JsonObject payload = new JsonObject();
+        payload.addProperty("private", true);
+        payload.addProperty("recipient", playerName);
+        if (DmChatNetwork.isDmTtsEnabled(player.getUUID())) {
+            payload.addProperty("tts", true);
+        }
+        if (caption != null && !caption.isBlank()) {
+            payload.addProperty("caption", caption.trim());
+        }
+        payload.addProperty("image_mime", "image/jpeg");
+        payload.addProperty("image_b64", Base64.getEncoder().encodeToString(jpegBytes));
+        if (guideSnapshot != null) {
+            payload.add("guide_snapshot", guideSnapshot);
+        }
+        DmChatNetwork.pushStatus(player, true);
+        JsonObject event = buildEventObject(
+                playerName,
+                "vision",
+                payload,
+                player.level().dimension().location().toString(),
+                player.blockPosition());
+        JsonArray events = new JsonArray();
+        events.add(event);
+        postEventsAsync(server, CHAT_WORKER, events, captureOnlinePlayers(server), "dm-vision:" + playerName,
+                player.getUUID());
     }
 
     /**
@@ -885,6 +944,14 @@ public final class ObserverHttpClient {
                 if (finalWaitCue != null) {
                     finalWaitCue.cancel(false);
                 }
+                if (privateRecipientUuid != null && server.isRunning()) {
+                    server.execute(() -> {
+                        ServerPlayer sp = server.getPlayerList().getPlayer(privateRecipientUuid);
+                        if (sp != null && !sp.hasDisconnected()) {
+                            DmChatNetwork.pushStatus(sp, false);
+                        }
+                    });
+                }
             }
         });
     }
@@ -923,24 +990,77 @@ public final class ObserverHttpClient {
         if (target == null || target.hasDisconnected()) {
             return;
         }
-        sendPrivateLine(target, prefix, lines.get(0));
-        for (int i = 1; i < lines.size(); i++) {
-            final String line = lines.get(i);
-            final long delayMs = STACCATO_LINE_DELAY_MS * i;
-            STACCATO_SCHEDULER.schedule(
-                    () -> {
-                        if (server.isRunning()) {
-                            server.execute(() -> {
-                                ServerPlayer p = server.getPlayerList().getPlayer(recipientUuid);
-                                if (p != null) {
-                                    sendPrivateLine(p, prefix, line);
-                                }
-                            });
-                        }
-                    },
-                    delayMs,
-                    TimeUnit.MILLISECONDS);
+        long nowSec = System.currentTimeMillis() / 1000L;
+        String joined = String.join("\n", lines);
+        DmChatNetwork.pushMessage(target, new DmChatNetwork.DmEntry(0L, true, false, nowSec, joined), true);
+        DmChatNetwork.pushStatus(target, false);
+    }
+
+    public record DmHistoryPage(List<DmChatNetwork.DmEntry> entries, boolean hasMore, long oldestId) {}
+
+    public static void fetchDmHistoryAsync(
+                                           MinecraftServer server,
+                                           ServerPlayer player,
+                                           int limit,
+                                           long beforeId,
+                                           Consumer<@Nullable DmHistoryPage> onResult) {
+        if (server == null || player == null) {
+            onResult.accept(null);
+            return;
         }
+        fetchDmHistoryPayload(server, player.getGameProfile().getName(), limit, beforeId, onResult);
+    }
+
+    static void fetchDmHistoryPayload(
+                                      MinecraftServer server,
+                                      String playerName,
+                                      int limit,
+                                      long beforeId,
+                                      Consumer<@Nullable DmHistoryPage> onResult) {
+        if (!ObserverConfig.ENABLED.get() || server == null || playerName == null || playerName.isBlank()) {
+            onResult.accept(new DmHistoryPage(List.of(), false, 0L));
+            return;
+        }
+        int clamped = Math.max(1, Math.min(limit, 200));
+        String encodedPlayer = URLEncoder.encode(playerName.trim(), StandardCharsets.UTF_8);
+        StringBuilder path = new StringBuilder("/boga/dm/history?player=")
+                .append(encodedPlayer)
+                .append("&limit=")
+                .append(clamped);
+        if (beforeId > 0L) {
+            path.append("&before_id=").append(beforeId);
+        }
+        callJsonEndpointAsync(server, "GET", path.toString(), null, json -> {
+            if (json == null) {
+                onResult.accept(new DmHistoryPage(List.of(), false, 0L));
+                return;
+            }
+            boolean hasMore = json.has("has_more") && !json.get("has_more").isJsonNull() &&
+                    json.get("has_more").getAsBoolean();
+            long oldestId = json.has("oldest_id") && !json.get("oldest_id").isJsonNull() ?
+                    json.get("oldest_id").getAsLong() : 0L;
+            List<DmChatNetwork.DmEntry> list = new ArrayList<>();
+            if (json.has("messages") && json.get("messages").isJsonArray()) {
+                for (JsonElement el : json.getAsJsonArray("messages")) {
+                    if (!el.isJsonObject()) {
+                        continue;
+                    }
+                    JsonObject obj = el.getAsJsonObject();
+                    long id = obj.has("id") && !obj.get("id").isJsonNull() ? obj.get("id").getAsLong() : 0L;
+                    String role = extractNullableString(obj, "role");
+                    boolean fromBogA = "assistant".equalsIgnoreCase(role);
+                    boolean voice = obj.has("voice") && !obj.get("voice").isJsonNull() &&
+                            obj.get("voice").getAsBoolean();
+                    long ts = obj.has("ts") && !obj.get("ts").isJsonNull() ?
+                            (long) obj.get("ts").getAsDouble() : 0L;
+                    String text = extractNullableString(obj, "text");
+                    if (text != null && !text.isBlank()) {
+                        list.add(new DmChatNetwork.DmEntry(id, fromBogA, voice, ts, text));
+                    }
+                }
+            }
+            onResult.accept(new DmHistoryPage(list, hasMore, oldestId));
+        });
     }
 
     private static void broadcast(MinecraftServer server, String comment) {

@@ -650,6 +650,30 @@ class SqliteMemoryStore:
                 ).fetchall()
             return [dict(r) for r in reversed(rows)]
 
+    def history_page(
+        self,
+        *,
+        scope: str,
+        limit: int = 100,
+        before_id: int | None = None,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Return paginated ascending history rows for one exact scope + has_more flag."""
+        clamped = max(1, min(int(limit), 200))
+        with self._lock:
+            if before_id is not None and int(before_id) > 0:
+                rows = self._conn.execute(
+                    "SELECT * FROM history WHERE scope = ? AND id < ? ORDER BY id DESC LIMIT ?",
+                    (scope, int(before_id), clamped + 1),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM history WHERE scope = ? ORDER BY id DESC LIMIT ?",
+                    (scope, clamped + 1),
+                ).fetchall()
+        has_more = len(rows) > clamped
+        trimmed = rows[:clamped]
+        return [dict(r) for r in reversed(trimmed)], has_more
+
     def search_history(
         self,
         query: str,

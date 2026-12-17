@@ -1,5 +1,6 @@
 package com.arturgpt.skufaddon;
 
+import com.arturgpt.skufaddon.client.observer.DmChatScreen;
 import com.arturgpt.skufaddon.client.render.SkufOverheatRenderer;
 import com.arturgpt.skufaddon.common.data.SkufBlocks;
 import com.arturgpt.skufaddon.common.data.SkufComponentMachines;
@@ -9,6 +10,7 @@ import com.arturgpt.skufaddon.common.data.SkufMultiblockMachines;
 import com.arturgpt.skufaddon.common.data.SkufRecipeTypes;
 import com.arturgpt.skufaddon.common.data.SkufSingleblockMachines;
 import com.arturgpt.skufaddon.common.data.SkufSounds;
+import com.arturgpt.skufaddon.observer.DmChatNetwork;
 import com.arturgpt.skufaddon.observer.ObserverConfig;
 import com.arturgpt.skufaddon.observer.ObserverEvents;
 import com.arturgpt.skufaddon.observer.VisionNetwork;
@@ -46,6 +48,7 @@ public class SkufAddon {
         ReportNetwork.init();
         VisionNetwork.init();
         VoiceNetwork.init();
+        DmChatNetwork.init();
         ModLoadingContext.get().registerConfig(
                 ModConfig.Type.COMMON,
                 ObserverConfig.SPEC,
@@ -88,7 +91,10 @@ public class SkufAddon {
     }
 
     private void clientSetup(final FMLClientSetupEvent event) {
-        event.enqueueWork(SkufOverheatRenderer::init);
+        event.enqueueWork(() -> {
+            SkufOverheatRenderer.init();
+            DmChatScreen.registerHooks();
+        });
     }
 
     private void addMaterialRegistries(MaterialRegistryEvent event) {

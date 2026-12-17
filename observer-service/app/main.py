@@ -1215,9 +1215,11 @@ async def receive_events(body: EventsRequest):
     pipe = get_pipeline()
     resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
 
-    # Detect Private DM (@а / /boga dm): isolates memory scope & never leaks into global or other DMs
+    # Detect Private DM (@а / /boga dm / F7 private look): isolates memory scope & never leaks into global or other DMs
     private_events = [
-        e for e in body.events if e.type == "chat" and isinstance(e.payload, dict) and bool(e.payload.get("private"))
+        e
+        for e in body.events
+        if e.type in {"chat", "vision"} and isinstance(e.payload, dict) and bool(e.payload.get("private"))
     ]
     is_private_turn = bool(private_events)
     private_recipient: str | None = None
@@ -1416,7 +1418,10 @@ async def receive_events(body: EventsRequest):
         voice_name: str | None = None
         voice_model: str | None = None
         voice_svc = get_live_voice()
-        if voice_svc.is_active():
+        skip_private_tts = is_private_turn and not any(
+            bool((ev.payload or {}).get("tts")) for ev in private_events
+        )
+        if voice_svc.is_active() and not skip_private_tts:
             voice_lock = get_voice_lock()
             voice_acquired = False
             try:
@@ -1487,6 +1492,52 @@ async def submit_feedback(body: FeedbackRequest):
         return {"ok": True, **rec}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+_DM_PREFIX_RE = re.compile(
+    r"^\s*(?:\[ЛС\s+от\s+[^\]]+\]\s*)?(?:\S+\s+(?:пишет\s+тебе|шепчет\s+в\s+микрофон|показывает\s+экран)\s+в\s+личку(?:\s*\([^)]*\))?\s*:\s*)?",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _format_dm_history_row(row: dict[str, Any]) -> dict[str, Any]:
+    raw_role = str(row.get("role") or "")
+    raw_text = str(row.get("text") or "").strip()
+    is_assistant = raw_role == "observer"
+    is_voice = (not is_assistant) and ("шепчет в микрофон" in raw_text or "[голос" in raw_text.lower())
+    clean = raw_text if is_assistant else _DM_PREFIX_RE.sub("", raw_text, count=1).strip()
+    return {
+        "id": int(row.get("id") or 0),
+        "role": "assistant" if is_assistant else "user",
+        "text": clean or raw_text,
+        "voice": is_voice,
+        "ts": float(row.get("ts") or 0.0),
+    }
+
+
+@app.get("/boga/dm/history", dependencies=[Depends(require_events_auth)])
+async def get_boga_dm_history(player: str, limit: int = 100, before_id: int | None = None):
+    """Return paginated private DM history for one player from SQLite memory.db."""
+    clean_player = (player or "").strip()
+    if not clean_player:
+        raise HTTPException(status_code=400, detail="player is required")
+    canon = clean_player
+    if bog_arthur is not None:
+        canon = bog_arthur.corpus.lorebook.resolve_nickname(clean_player).strip() or clean_player
+    scope = private_scope(canon)
+    pipe = get_pipeline()
+    if not pipe.ready or pipe.store is None:
+        return {"ok": True, "scope": scope, "messages": [], "has_more": False, "oldest_id": 0}
+    rows, has_more = pipe.store.history_page(scope=scope, limit=limit, before_id=before_id)
+    messages = [_format_dm_history_row(r) for r in rows]
+    oldest_id = int(messages[0]["id"]) if messages else 0
+    return {
+        "ok": True,
+        "scope": scope,
+        "messages": messages,
+        "has_more": has_more,
+        "oldest_id": oldest_id,
+    }
 
 
 @app.get("/boga/status", dependencies=[Depends(require_events_auth)])

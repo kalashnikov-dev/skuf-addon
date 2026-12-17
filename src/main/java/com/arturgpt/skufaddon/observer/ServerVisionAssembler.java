@@ -43,6 +43,7 @@ public final class ServerVisionAssembler {
     public static final String AUTO_PEEK_PREFIX = "__AUTO_PEEK__:";
     public static final String FORCE_PEEK_PREFIX = "__FORCE_PEEK__:";
     public static final String LIVE_CALL_PREFIX = "__LIVE_CALL__:";
+    public static final String DM_VISION_PREFIX = "__DM_VISION__:";
 
     private static volatile long cooldownMs = DEFAULT_COOLDOWN_MS;
     private static volatile long testAutoPeekCooldownMs = -1L;
@@ -143,6 +144,17 @@ public final class ServerVisionAssembler {
         } else {
             PEEK_DISABLED_PLAYERS.add(playerId);
         }
+    }
+
+    public static boolean isDmVisionCaption(@Nullable String caption) {
+        return caption != null && caption.startsWith(DM_VISION_PREFIX);
+    }
+
+    public static String stripDmVisionPrefix(@Nullable String caption) {
+        if (!isDmVisionCaption(caption)) {
+            return caption != null ? caption.trim() : "";
+        }
+        return caption.substring(DM_VISION_PREFIX.length()).trim();
     }
 
     @Nullable
@@ -376,6 +388,18 @@ public final class ServerVisionAssembler {
         PeekDirective peek = parsePeekCaption(effCaption);
         server.execute(() -> {
             if (!server.isRunning()) {
+                return;
+            }
+            if (isDmVisionCaption(effCaption)) {
+                String cleanCap = stripDmVisionPrefix(effCaption);
+                long nowSec = System.currentTimeMillis() / 1000L;
+                String dmShown = cleanCap.isEmpty() ? "[скрин экрана]" : "[скрин экрана] " + cleanCap;
+                DmChatNetwork.pushMessage(
+                        player,
+                        new DmChatNetwork.DmEntry(0L, false, false, nowSec, dmShown),
+                        true);
+                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, cleanCap);
+                ObserverHttpClient.sendPrivateVisionEvent(server, player, cleanCap, jpeg, snapshot);
                 return;
             }
             if (peek != null) {

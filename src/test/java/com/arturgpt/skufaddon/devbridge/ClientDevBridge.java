@@ -1,7 +1,11 @@
 package com.arturgpt.skufaddon.devbridge;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.client.observer.DmChatClient;
+import com.arturgpt.skufaddon.client.observer.DmChatScreen;
+import com.arturgpt.skufaddon.client.observer.DmUiConfig;
 import com.arturgpt.skufaddon.client.observer.VoiceClient;
+import com.arturgpt.skufaddon.observer.DmChatNetwork;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
 import com.arturgpt.skufaddon.observer.VoiceCallManager;
 import com.arturgpt.skufaddon.observer.VoiceMicManager;
@@ -14,8 +18,10 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -446,6 +452,67 @@ public final class ClientDevBridge {
             res.addProperty("ok", true);
             res.addProperty("loading_world", worldId);
             return res;
+        });
+    }
+
+    static JsonObject joinServer(String host, int port) throws Exception {
+        String cleanHost = (host == null || host.isBlank()) ? "127.0.0.1" : host.trim();
+        int effPort = port > 0 ? port : 25565;
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Already in a world");
+                return err;
+            }
+            String addr = cleanHost + ":" + effPort;
+            ServerData data = new ServerData("LocalTest", addr, false);
+            ConnectScreen.startConnecting(mc.screen, mc, new ServerAddress(cleanHost, effPort), data, false);
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("connecting_to", addr);
+            return res;
+        });
+    }
+
+    static JsonObject getDmState() throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            JsonObject out = new JsonObject();
+            out.addProperty("ok", true);
+            out.addProperty("screen_open", mc.screen instanceof DmChatScreen);
+            if (mc.screen instanceof DmChatScreen dmScreen) {
+                out.addProperty("scroll_y", dmScreen.getScrollY());
+                out.addProperty("max_scroll", dmScreen.getMaxScroll());
+                out.addProperty("panel_w", dmScreen.getPanelW());
+                out.addProperty("panel_h", dmScreen.getPanelH());
+            }
+            DmUiConfig cfg = DmUiConfig.get();
+            out.addProperty("theme", cfg.themeId);
+            out.addProperty("overlay_mode", cfg.overlayMode);
+            out.addProperty("dm_tts", cfg.dmTtsEnabled);
+            out.addProperty("entry_count", DmChatClient.getEntryCount());
+            out.addProperty("unread_count", DmChatClient.getUnreadCount());
+            out.addProperty("last_text", DmChatClient.getLastText());
+            out.addProperty("thinking", DmChatClient.isThinking());
+            out.addProperty("mic_mode", DmChatClient.micMode());
+            out.addProperty("in_call", DmChatClient.isInCall());
+            out.addProperty("has_more", DmChatClient.hasMore());
+            out.addProperty("history_loaded", DmChatClient.isHistoryLoaded());
+            JsonArray arr = new JsonArray();
+            List<DmChatNetwork.DmEntry> entries = DmChatClient.snapshotEntries();
+            int start = Math.max(0, entries.size() - 20);
+            for (int i = start; i < entries.size(); i++) {
+                DmChatNetwork.DmEntry e = entries.get(i);
+                JsonObject item = new JsonObject();
+                item.addProperty("from_boga", e.fromBogA());
+                item.addProperty("voice", e.voice());
+                item.addProperty("text", e.text());
+                arr.add(item);
+            }
+            out.add("entries", arr);
+            return out;
         });
     }
 
