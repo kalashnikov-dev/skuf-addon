@@ -247,15 +247,15 @@ class RagPipeline:
         fact_count = 0
         rendered_fact_texts: set[str] = set()
 
-        # 1) Active durable T1 facts (keyword + strict scope filter)
+        # 1) Active durable T1 facts (keyword/stem + strict scope filter + private priority)
         if self.facts is not None:
             fact_count = self.facts.count()
+            selected_facts = self.facts.select_for_prompt(query=query, allowed_scopes=allowed_scopes)
             fact_block = self.facts.as_prompt_block(query=query, allowed_scopes=allowed_scopes)
             if fact_block:
                 parts.append(fact_block)
-                for f in self.facts.by_tier("T1"):
-                    if normalize_scope(f.scope) in allowed_scopes:
-                        rendered_fact_texts.add(f.text.strip().lower())
+            for f in selected_facts:
+                rendered_fact_texts.add(f.text.strip().lower())
 
         # 2) Unified SQLite FTS5 (+ optional sqlite-vec RRF when semantic_ready & adaptive gate)
         if self.retriever is not None:
@@ -293,6 +293,48 @@ class RagPipeline:
             memory_hits=memory_hits,
             fact_count=fact_count,
         )
+
+    def find_similar_facts(self, text: str, *, scope: str = GLOBAL_SCOPE, limit: int = 3) -> list[str]:
+        """Find top active T1 facts in exact scope for write-time conflict detection."""
+        if not self.ready or self.facts is None or limit <= 0:
+            return []
+        resolved_scope = normalize_scope(scope)
+        out: list[str] = []
+        seen: set[str] = set()
+        if self.store is not None:
+            qvec: list[float] | None = None
+            if self.semantic_ready and self.store.vec_ready:
+                try:
+                    qvec = embed_query((text or "")[:2000]) or None
+                except Exception:
+                    qvec = None
+            try:
+                hits = self.store.search_facts(
+                    text,
+                    query_vector=qvec,
+                    allowed_scopes={resolved_scope},
+                    limit=limit,
+                )
+                for hit in hits:
+                    ft = str(hit.get("text") or "").strip()
+                    if ft and ft not in seen:
+                        seen.add(ft)
+                        out.append(ft)
+            except Exception:
+                logger.exception("store.search_facts failed during conflict lookup")
+
+        for f in self.facts.find_similar_active(text, scope=resolved_scope, limit=limit):
+            if f.text and f.text not in seen:
+                seen.add(f.text)
+                out.append(f.text)
+            if len(out) >= limit:
+                break
+        return out[:limit]
+
+    def invalidate_fact(self, text: str, *, reason: str = "superseded", scope: str = GLOBAL_SCOPE) -> bool:
+        if not self.ready or self.facts is None:
+            return False
+        return self.facts.invalidate(text, reason=reason, scope=scope)
 
     def touch_activity(self) -> None:
         self.last_activity_ts = time.time()

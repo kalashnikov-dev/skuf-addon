@@ -1035,13 +1035,21 @@ async def _prepare_turn_inputs(
                 remembered = parse_memory_command(msg)
                 if remembered:
                     gate_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router
+                    existing_facts = pipe.find_similar_facts(remembered, scope=turn_scope, limit=3)
                     gate = await asyncio.to_thread(
                         validate_explicit_memory,
                         gate_router,
                         remembered,
                         player=e.player,
+                        existing_facts=existing_facts,
                     )
                     if gate.verdict == "commit":
+                        for old_text in gate.supersede_texts:
+                            if pipe.invalidate_fact(old_text, reason="superseded", scope=turn_scope):
+                                _safe_print(
+                                    f"[observer] superseded old fact scope={turn_scope}: '{old_text[:60]}'",
+                                    flush=True,
+                                )
                         added = pipe.remember_fact(
                             gate.fact or remembered,
                             player=e.player,

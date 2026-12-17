@@ -22,6 +22,31 @@ from app.security import check_memory_write_safety
 logger = logging.getLogger("observer.rag.facts")
 
 GLOBAL_SCOPE = "global"
+_CYRILLIC_WORD_RE = re.compile(r"^[а-я]+$")
+
+
+def _ru_stem(token: str) -> str:
+    """Lightweight Russian suffix trimmer covering common case/plural inflections."""
+    norm = (token or "").lower().replace("ё", "е")
+    if not _CYRILLIC_WORD_RE.fullmatch(norm):
+        return norm
+    if len(norm) >= 6:
+        return norm[:-2]
+    if len(norm) >= 4:
+        return norm[:-1]
+    return norm
+
+
+def _format_relative_age(ts: float, now: float | None = None) -> str:
+    cur = time.time() if now is None else now
+    age = max(0.0, cur - float(ts or 0.0))
+    if age < 90.0:
+        return "только что"
+    if age < 3600.0:
+        return f"{int(age // 60)} мин назад"
+    if age < 172800.0:
+        return f"{int(age // 3600)} ч назад"
+    return f"{int(age // 86400)} дн назад"
 
 
 def normalize_scope(scope: str | None) -> str:
@@ -497,6 +522,103 @@ class FactStore:
                 items = [f for f in items if normalize_scope(f.scope) == norm_scope]
             return len(items)
 
+    def select_for_prompt(
+        self,
+        query: str | None = None,
+        limit: int | None = None,
+        *,
+        allowed_scopes: set[str] | None = None,
+        private_always_limit: int = 5,
+    ) -> list[Fact]:
+        """Select active T1 facts for prompt injection with Russian stemming and private priority."""
+        allowed = {normalize_scope(s) for s in allowed_scopes} if allowed_scopes is not None else {GLOBAL_SCOPE}
+        facts = [f for f in self.by_tier("T1") if normalize_scope(f.scope) in allowed]
+        if not facts:
+            return []
+
+        matched: list[Fact]
+        if query:
+            tokens = set(re.findall(r"\w+", query.lower()))
+            stop_words = {"как", "что", "где", "кто", "или", "это", "ты", "бог", "чем", "мне", "его", "нам", "все", "тут"}
+            keywords = {t for t in tokens if len(t) > 2 and t not in stop_words}
+            if keywords:
+                stems = {_ru_stem(k) for k in keywords} | {k.replace("ё", "е") for k in keywords}
+                matched = []
+                for f in facts:
+                    text_norm = f.text.lower().replace("ё", "е")
+                    subj_norm = (f.subject or "").lower().replace("ё", "е")
+                    player_norm = (f.source_player or "").lower().replace("ё", "е")
+                    if (
+                        any(s in text_norm for s in stems if s)
+                        or (player_norm and player_norm in keywords)
+                        or (subj_norm and any(s in subj_norm for s in stems if s))
+                    ):
+                        matched.append(f)
+            else:
+                matched = []
+        else:
+            matched = list(facts)
+
+        has_private_scope = any(s != GLOBAL_SCOPE for s in allowed)
+        selected_keys: set[tuple[str, str]] = {(normalize_scope(f.scope), _normalize(f.text)) for f in matched}
+        if has_private_scope and private_always_limit > 0:
+            private_facts = sorted(
+                (f for f in facts if normalize_scope(f.scope) != GLOBAL_SCOPE),
+                key=lambda f: float(f.ts or 0.0),
+                reverse=True,
+            )[:private_always_limit]
+            for pf in private_facts:
+                pk = (normalize_scope(pf.scope), _normalize(pf.text))
+                if pk not in selected_keys:
+                    matched.append(pf)
+                    selected_keys.add(pk)
+
+        if not matched:
+            return []
+
+        matched.sort(
+            key=lambda f: (
+                0 if normalize_scope(f.scope) != GLOBAL_SCOPE else 1,
+                -float(f.ts or 0.0),
+            )
+        )
+        if limit is not None:
+            matched = matched[:limit]
+        return matched
+
+    def find_similar_active(self, text: str, *, scope: str = GLOBAL_SCOPE, limit: int = 3) -> list[Fact]:
+        """Find top active T1 facts in exact scope sharing stems (or newest if scope is small)."""
+        resolved_scope = normalize_scope(scope)
+        active = sorted(
+            self.by_tier("T1", scope=resolved_scope),
+            key=lambda f: float(f.ts or 0.0),
+            reverse=True,
+        )
+        if not active or limit <= 0:
+            return []
+        tokens = set(re.findall(r"\w+", (text or "").lower()))
+        stop_words = {"как", "что", "где", "кто", "или", "это", "ты", "бог", "чем", "мне", "его", "нам", "все", "тут"}
+        keywords = {t for t in tokens if len(t) > 2 and t not in stop_words}
+        stems = {_ru_stem(k) for k in keywords} | {k.replace("ё", "е") for k in keywords}
+
+        scored: list[tuple[int, float, Fact]] = []
+        for f in active:
+            t_norm = f.text.lower().replace("ё", "е")
+            hits = sum(1 for s in stems if s and s in t_norm)
+            if hits > 0:
+                scored.append((hits, float(f.ts or 0.0), f))
+        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        out = [item[2] for item in scored[:limit]]
+        if len(out) < limit and len(active) <= limit:
+            seen = {_normalize(f.text) for f in out}
+            for f in active:
+                if _normalize(f.text) not in seen:
+                    out.append(f)
+                    seen.add(_normalize(f.text))
+                if len(out) >= limit:
+                    break
+        return out
+
     def as_prompt_block(
         self,
         query: str | None = None,
@@ -505,32 +627,15 @@ class FactStore:
         allowed_scopes: set[str] | None = None,
     ) -> str:
         """Компактный блок активных T1-фактов для инъекции в контекст (strict scope filter)."""
-        allowed = {normalize_scope(s) for s in allowed_scopes} if allowed_scopes is not None else {GLOBAL_SCOPE}
-        facts = [f for f in self.by_tier("T1") if normalize_scope(f.scope) in allowed]
+        facts = self.select_for_prompt(query=query, limit=limit, allowed_scopes=allowed_scopes)
         if not facts:
             return ""
-        if query:
-            tokens = set(re.findall(r"\w+", query.lower()))
-            stop_words = {"как", "что", "где", "кто", "или", "это", "ты", "бог", "чем", "мне", "его", "нам", "все", "тут"}
-            keywords = {t for t in tokens if len(t) > 2 and t not in stop_words}
-            if keywords:
-                matched = [
-                    f for f in facts
-                    if any(k in f.text.lower() for k in keywords)
-                    or (f.source_player and f.source_player.lower() in keywords)
-                    or (f.subject and f.subject.lower() in keywords)
-                ]
-                facts = matched
-            else:
-                facts = []
-        if not facts:
-            return ""
-        if limit is not None:
-            facts = facts[-limit:]
+        now = time.time()
         lines = ["Что ты уже знаешь (запомненные факты):"]
         for f in facts:
             who = f" (от {f.source_player})" if f.source_player else ""
             priv = "[личное] " if normalize_scope(f.scope) != GLOBAL_SCOPE else ""
+            age = _format_relative_age(f.ts, now=now)
             tag = f"[{f.tag}] " if f.tag and f.tag != "Факт" else ""
-            lines.append(f"- {priv}{tag}{f.text}{who}")
+            lines.append(f"- {priv}[{age}] {tag}{f.text}{who}")
         return "\n".join(lines)
