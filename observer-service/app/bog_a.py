@@ -30,7 +30,9 @@ from typing import Any, Callable
 
 from dotenv import load_dotenv
 
+from app.complexity import classify_turn
 from app.corpus import CorpusBundle, RetICLHit, load_corpus
+from app.guide import is_guide_query
 from app.router import (
     ContentBlockedError,
     LLMRouter,
@@ -62,6 +64,8 @@ class ObserveResult:
     reticl_hits: int = 0
     temperature: float = 1.0
     events_text: str = ""
+    reasoning_effort: str = ""
+    complexity_category: str = ""
 
 
 def _fewshot_messages(fewshots: list[dict[str, str]], limit: int) -> list[dict[str, str]]:
@@ -368,6 +372,7 @@ class BogA:
         guide_context: str,
         dynamic_hints: list[str] | None = None,
         temperature: float,
+        reasoning_effort: str | None = None,
         image_b64: str | None = None,
         image_mime: str = "image/jpeg",
     ) -> tuple[str | None, str | None, str, int]:
@@ -425,6 +430,7 @@ class BogA:
                         route,
                         messages,
                         temperature=temperature,
+                        reasoning_effort=reasoning_effort,
                     )
                     self.router.breaker.record_success(route.key)
                     safe_reply = guard_output(res.content, canary=self.canary)
@@ -456,6 +462,8 @@ class BogA:
         guide_context: str = "",
         dynamic_hints: list[str] | None = None,
         temp_delta: float = 0.0,
+        reasoning_effort: str | None = None,
+        has_guide: bool | None = None,
         image_b64: str | None = None,
         image_mime: str = "image/jpeg",
     ) -> ObserveResult:
@@ -464,14 +472,30 @@ class BogA:
 
         events_text, players, payload_guide = self._format_events(events, online_players)
         merged_guide = "\n".join(p for p in (guide_context.strip(), payload_guide) if p)
+        eff_has_guide = (
+            bool(has_guide)
+            if has_guide is not None
+            else (
+                bool(payload_guide)
+                or is_guide_query(events_text)
+                or ("рецепт:" in merged_guide.lower())
+            )
+        )
+        decision = classify_turn(
+            events,
+            has_image=bool(image_b64),
+            has_guide=eff_has_guide,
+            events_text=events_text,
+        )
+        eff_effort = reasoning_effort or decision.effort
 
         lore_block, lore_names = self.corpus.lorebook.build_lorebook_block(events_text, players=players)
         reticl_hits: list[RetICLHit] = []
         if self.corpus.reticl is not None and self.corpus.reticl_k > 0:
             reticl_hits = self.corpus.reticl.search(events_text, top_k=self.corpus.reticl_k)
 
-        base_temp = choose_temperature(events_text, has_guide=bool(merged_guide), default_banter=self.temperature)
-        temp = base_temp if merged_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
+        base_temp = choose_temperature(events_text, has_guide=eff_has_guide, default_banter=self.temperature)
+        temp = base_temp if eff_has_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
         reply, model_used, stage, latency_ms = self._call_with_reactive_degradation(
             events_text,
             lorebook_block=lore_block,
@@ -480,6 +504,7 @@ class BogA:
             guide_context=merged_guide,
             dynamic_hints=dynamic_hints,
             temperature=temp,
+            reasoning_effort=eff_effort,
             image_b64=image_b64,
             image_mime=image_mime,
         )
@@ -492,6 +517,8 @@ class BogA:
             reticl_hits=len(reticl_hits),
             temperature=temp,
             events_text=events_text,
+            reasoning_effort=eff_effort,
+            complexity_category=decision.category,
         )
 
     def observe_stream(
@@ -503,6 +530,8 @@ class BogA:
         guide_context: str = "",
         dynamic_hints: list[str] | None = None,
         temp_delta: float = 0.0,
+        reasoning_effort: str | None = None,
+        has_guide: bool | None = None,
         image_b64: str | None = None,
         image_mime: str = "image/jpeg",
         result_holder: dict[str, Any] | None = None,
@@ -515,13 +544,29 @@ class BogA:
 
         events_text, players, payload_guide = self._format_events(events, online_players)
         merged_guide = "\n".join(p for p in (guide_context.strip(), payload_guide) if p)
+        eff_has_guide = (
+            bool(has_guide)
+            if has_guide is not None
+            else (
+                bool(payload_guide)
+                or is_guide_query(events_text)
+                or ("рецепт:" in merged_guide.lower())
+            )
+        )
+        decision = classify_turn(
+            events,
+            has_image=bool(image_b64),
+            has_guide=eff_has_guide,
+            events_text=events_text,
+        )
+        eff_effort = reasoning_effort or decision.effort
         lore_block, lore_names = self.corpus.lorebook.build_lorebook_block(events_text, players=players)
         reticl_hits: list[RetICLHit] = []
         if self.corpus.reticl is not None and self.corpus.reticl_k > 0:
             reticl_hits = self.corpus.reticl.search(events_text, top_k=self.corpus.reticl_k)
 
-        base_temp = choose_temperature(events_text, has_guide=bool(merged_guide), default_banter=self.temperature)
-        temp = base_temp if merged_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
+        base_temp = choose_temperature(events_text, has_guide=eff_has_guide, default_banter=self.temperature)
+        temp = base_temp if eff_has_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
 
         eff_hints = list(dynamic_hints) if dynamic_hints else []
         if image_b64 and not any("[ВОПРОС ПО НЕДАВНЕМУ СКРИНШОТУ]" in h for h in eff_hints):
@@ -573,7 +618,12 @@ class BogA:
                 emitted_parts: list[str] = []
                 t0 = time.perf_counter()
                 try:
-                    for delta in self.router.stream_route(route, messages, temperature=temp):
+                    for delta in self.router.stream_route(
+                        route,
+                        messages,
+                        temperature=temp,
+                        reasoning_effort=eff_effort,
+                    ):
                         emitted_parts.append(delta)
                         yield delta
                     latency_ms = int((time.perf_counter() - t0) * 1000)
@@ -589,6 +639,8 @@ class BogA:
                             reticl_hits=len(reticl_hits),
                             temperature=temp,
                             events_text=events_text,
+                            reasoning_effort=eff_effort,
+                            complexity_category=decision.category,
                         )
                     return
                 except Exception as exc:
@@ -606,6 +658,8 @@ class BogA:
                                 reticl_hits=len(reticl_hits),
                                 temperature=temp,
                                 events_text=events_text,
+                                reasoning_effort=eff_effort,
+                                complexity_category=decision.category,
                             )
                         return
                     if is_content_403(exc) or isinstance(exc, ContentBlockedError):

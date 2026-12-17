@@ -34,6 +34,7 @@ class ProviderConfig:
     supports_reasoning_effort: bool = False
     supports_reasoning_body: bool = False
     default_reasoning_effort: str = ""
+    max_reasoning_effort: str = ""
     default_max_tokens: int | None = 800
     timeout_sec: float = 35.0
     extra_headers: dict[str, str] = field(default_factory=dict)
@@ -68,6 +69,7 @@ DEFAULT_PROVIDERS: dict[str, ProviderConfig] = {
         anonymous_key="anonymous",
         supports_reasoning_body=True,
         default_reasoning_effort="low",
+        max_reasoning_effort="medium",
         default_max_tokens=2500,
         timeout_sec=40.0,
     ),
@@ -77,6 +79,7 @@ DEFAULT_PROVIDERS: dict[str, ProviderConfig] = {
         api_key_env="OPENROUTER_API_KEY",
         supports_reasoning_body=True,
         default_reasoning_effort="low",
+        max_reasoning_effort="medium",
         default_max_tokens=2500,
         timeout_sec=40.0,
     ),
@@ -138,6 +141,23 @@ class ContentBlockedError(RuntimeError):
 
 class EmptyCompletionError(RuntimeError):
     """Raised when provider returns HTTP 200 with empty content (silent failure)."""
+
+
+_EFFORT_RANK: dict[str, int] = {
+    "minimal": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "xhigh": 4,
+}
+
+
+def _cap_effort(effort: str, max_effort: str) -> str:
+    eff = (effort or "").strip().lower()
+    cap = (max_effort or "").strip().lower()
+    if eff in _EFFORT_RANK and cap in _EFFORT_RANK and _EFFORT_RANK[eff] > _EFFORT_RANK[cap]:
+        return cap
+    return effort
 
 
 def _strip(val: str | None) -> str:
@@ -311,6 +331,7 @@ class LLMRouter:
             api_key_env="OPENROUTER_API_KEY",
             supports_reasoning_body=True,
             default_reasoning_effort=or_effort,
+            max_reasoning_effort=_strip(os.getenv("OPENROUTER_MAX_REASONING_EFFORT")) or "medium",
             default_max_tokens=int(_strip(os.getenv("OPENROUTER_MAX_TOKENS")) or "2500"),
             timeout_sec=float(_strip(os.getenv("OPENROUTER_HTTP_TIMEOUT")) or "40"),
         )
@@ -346,6 +367,7 @@ class LLMRouter:
                                 supports_reasoning_effort=bool(pcfg.get("supports_reasoning_effort", False)),
                                 supports_reasoning_body=bool(pcfg.get("supports_reasoning_body", False)),
                                 default_reasoning_effort=str(pcfg.get("default_reasoning_effort") or ""),
+                                max_reasoning_effort=str(pcfg.get("max_reasoning_effort") or ""),
                                 default_max_tokens=int(pcfg.get("default_max_tokens") or 800),
                                 timeout_sec=float(pcfg.get("timeout_sec") or 35.0),
                             )
@@ -427,7 +449,7 @@ class LLMRouter:
         }
         if stream:
             kwargs["stream"] = True
-        effort = reasoning_effort or cfg.default_reasoning_effort
+        effort = _cap_effort(reasoning_effort or cfg.default_reasoning_effort, cfg.max_reasoning_effort)
         mid_low = route.model_id.lower()
 
         if "gpt-5" in mid_low:
@@ -511,7 +533,7 @@ class LLMRouter:
         # Reasoning models (e.g. nemotron-3.5-super-vl) can either exhaust max_tokens inside hidden
         # thinking (finish_reason='length') or occasionally emit EOS right after thinking
         # (finish_reason='stop', content=''). Retry once before failing over to next route.
-        if not content and finish_reason in {"length", "stop", ""}:
+        if not content and finish_reason in {"length", "stop", "", "malformed_response"}:
             if finish_reason == "length":
                 retry_key = "max_completion_tokens" if "max_completion_tokens" in kwargs else "max_tokens"
                 if retry_key in kwargs:

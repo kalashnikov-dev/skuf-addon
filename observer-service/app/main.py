@@ -20,6 +20,7 @@ import re
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime
@@ -36,6 +37,7 @@ load_dotenv(_SERVICE_ROOT / ".env")
 
 from app.azure_client import azure_configured  # noqa: E402
 from app.bog_a import BogA  # noqa: E402
+from app.complexity import ComplexityDecision, InterjectionPicker, classify_turn  # noqa: E402
 from app.dossier import PlayerDossierStore, RecentEventLedger  # noqa: E402
 from app.foundry import strip_quotes  # noqa: E402
 from app.guide import format_scene_telemetry, get_game_guide, is_guide_query  # noqa: E402
@@ -91,6 +93,7 @@ event_ledger: RecentEventLedger | None = None
 live_voice: LiveVoiceService | None = None
 voice_stt: VoiceSttService | None = None
 voice_call_manager: VoiceCallManager | None = None
+interjection_picker: InterjectionPicker | None = None
 _vision_cache: VisionMemoryCache | None = None
 _playback_tracker: VoicePlaybackTracker | None = None
 _turn_coalescer: ScopeTurnCoalescer | None = None
@@ -388,6 +391,68 @@ def get_vision_cache() -> VisionMemoryCache:
     if _vision_cache is None:
         _vision_cache = VisionMemoryCache()
     return _vision_cache
+
+
+def get_interjection_picker() -> InterjectionPicker:
+    global interjection_picker
+    if interjection_picker is None:
+        cd = float(strip_quotes(os.getenv("INTERJECTION_COOLDOWN_SEC") or "") or "18.0")
+        interjection_picker = InterjectionPicker(cooldown_sec=cd)
+    return interjection_picker
+
+
+def _interjection_race_sec() -> float:
+    ms_raw = strip_quotes(os.getenv("INTERJECTION_RACE_MS") or "") or "600"
+    try:
+        ms = max(0.0, float(ms_raw))
+    except ValueError:
+        ms = 600.0
+    return ms / 1000.0
+
+
+async def _drain_stream_with_interjection(
+    delta_q: asyncio.Queue[tuple[str, Any]],
+    *,
+    decision: ComplexityDecision,
+    on_delta: Callable[[str], Any] | None = None,
+    on_interjection: Callable[[str], Any] | None = None,
+) -> tuple[list[str], Exception | None]:
+    """Drain (kind, val) stream queue, firing a race interjection if first delta takes > race_sec."""
+    full_parts: list[str] = []
+    stream_err: Exception | None = None
+    first_seen = False
+    race_fired = False
+    race_sec = _interjection_race_sec()
+
+    while True:
+        if not first_seen and not race_fired and decision.allow_interjection and on_interjection is not None and race_sec > 0:
+            try:
+                kind, val = await asyncio.wait_for(delta_q.get(), timeout=race_sec)
+            except asyncio.TimeoutError:
+                race_fired = True
+                mood_code = str(get_mood_engine().snapshot().get("current") or "ugar")
+                filler = get_interjection_picker().pick(decision.category, mood_code=mood_code)
+                if filler:
+                    res = on_interjection(filler)
+                    if asyncio.iscoroutine(res):
+                        await res
+                continue
+        else:
+            kind, val = await delta_q.get()
+
+        if kind == "delta":
+            first_seen = True
+            full_parts.append(val)
+            if on_delta is not None:
+                res = on_delta(val)
+                if asyncio.iscoroutine(res):
+                    await res
+        elif kind == "err":
+            stream_err = val
+        elif kind == "end":
+            break
+
+    return full_parts, stream_err
 
 
 _VISUAL_RECALL_RE = re.compile(
@@ -1101,6 +1166,11 @@ async def _prepare_turn_inputs(
         or " ".join(vision_captions)
         or " ".join(f"{e.player} {e.type}" for e in body.events)
     )
+    has_guide_query = (
+        any(is_guide_query(m) for _, m in chat_entries)
+        or any(is_guide_query(c) for c in vision_captions)
+        or any(bool((ev.get("payload") or {}).get("guide_context")) for ev in events_dicts)
+    )
     guide_context = ""
     if guide_snapshot is not None or any(is_guide_query(m) for _, m in chat_entries):
         try:
@@ -1161,6 +1231,7 @@ async def _prepare_turn_inputs(
         "chat_entries": chat_entries,
         "query_text": query_text,
         "guide_context": guide_context,
+        "has_guide_query": has_guide_query,
         "guide_snapshot": guide_snapshot,
         "memory_block": memory_block,
         "dynamic_hints": dynamic_hints,
@@ -1169,6 +1240,55 @@ async def _prepare_turn_inputs(
 
 @app.post("/events", response_model=EventsResponse, dependencies=[Depends(require_events_auth)])
 async def receive_events(body: EventsRequest):
+    return await _execute_events_turn(body)
+
+
+@app.post("/events/stream", dependencies=[Depends(require_events_auth)])
+async def receive_events_stream(body: EventsRequest):
+    """Stream optional race interjection followed by final EventsResponse as NDJSON."""
+    out_q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    async def _gen():
+        async def _runner() -> None:
+            try:
+                async def _emit_interjection(filler: str, is_priv: bool, recip: str | None) -> None:
+                    await out_q.put(
+                        {
+                            "type": "interjection",
+                            "comment": filler,
+                            "private": is_priv,
+                            "recipient": recip,
+                        }
+                    )
+
+                resp = await _execute_events_turn(body, interjection_sink=_emit_interjection)
+                await out_q.put({"type": "result", **resp.model_dump()})
+            except Exception as exc:
+                logger.exception("/events/stream failed: %s", type(exc).__name__)
+                await out_q.put({"type": "result", "comment": None})
+            finally:
+                await out_q.put(None)
+
+        task = asyncio.create_task(_runner())
+        try:
+            while True:
+                item = await out_q.get()
+                if item is None:
+                    break
+                yield _ndjson_line(item)
+            await task
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(_gen(), media_type="application/x-ndjson")
+
+
+async def _execute_events_turn(
+    body: EventsRequest,
+    *,
+    interjection_sink: Callable[[str, bool, str | None], Any] | None = None,
+) -> EventsResponse:
     kinds = ", ".join(f"{e.player}:{e.type}" for e in body.events) or "(empty)"
     _safe_print(f"[observer] /events received: {kinds}", flush=True)
     logger.info("/events received: %s", kinds)
@@ -1341,18 +1461,83 @@ async def receive_events(body: EventsRequest):
                 vision_b64 = look_b64
                 vision_mime = look_mime
 
+        has_guide_turn = bool(prep["has_guide_query"])
+        turn_decision = classify_turn(
+            events_dicts,
+            has_image=bool(vision_b64),
+            has_guide=has_guide_turn,
+            events_text=query_text,
+        )
         try:
-            obs = await asyncio.to_thread(
-                bog_arthur.observe_detailed,
-                events_dicts,
-                body.online_players,
-                memory_block or None,
-                guide_context=guide_context,
-                dynamic_hints=dynamic_hints,
-                temp_delta=get_mood_engine().temperature_delta(),
-                image_b64=vision_b64,
-                image_mime=vision_mime,
-            )
+            if interjection_sink is not None and turn_decision.allow_interjection:
+                loop = asyncio.get_running_loop()
+                ev_delta_q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+                ev_holder: dict[str, Any] = {}
+                t_ev0 = time.perf_counter()
+
+                def _run_ev_stream() -> None:
+                    try:
+                        for delta in bog_arthur.observe_stream(
+                            events_dicts,
+                            body.online_players,
+                            memory_block or None,
+                            guide_context=guide_context,
+                            dynamic_hints=dynamic_hints,
+                            temp_delta=get_mood_engine().temperature_delta(),
+                            reasoning_effort=turn_decision.effort,
+                            has_guide=has_guide_turn,
+                            image_b64=vision_b64,
+                            image_mime=vision_mime,
+                            result_holder=ev_holder,
+                        ):
+                            loop.call_soon_threadsafe(ev_delta_q.put_nowait, ("delta", delta))
+                    except Exception as exc:
+                        loop.call_soon_threadsafe(ev_delta_q.put_nowait, ("err", exc))
+                    finally:
+                        loop.call_soon_threadsafe(ev_delta_q.put_nowait, ("end", None))
+
+                ev_thread = asyncio.create_task(asyncio.to_thread(_run_ev_stream))
+
+                async def _on_ev_interjection(filler: str) -> None:
+                    res_cb = interjection_sink(filler, is_private_turn, private_recipient)
+                    if asyncio.iscoroutine(res_cb):
+                        await res_cb
+
+                full_parts, stream_err = await _drain_stream_with_interjection(
+                    ev_delta_q,
+                    decision=turn_decision,
+                    on_interjection=_on_ev_interjection,
+                )
+                await ev_thread
+                obs = ev_holder.get("result")
+                if stream_err is not None and not full_parts:
+                    raise stream_err
+                if obs is None:
+                    from app.bog_a import ObserveResult
+
+                    obs = ObserveResult(
+                        reply="".join(full_parts),
+                        model_used=bog_arthur.model_id,
+                        stage="stream",
+                        latency_ms=int((time.perf_counter() - t_ev0) * 1000),
+                        events_text=query_text,
+                        reasoning_effort=turn_decision.effort,
+                        complexity_category=turn_decision.category,
+                    )
+            else:
+                obs = await asyncio.to_thread(
+                    bog_arthur.observe_detailed,
+                    events_dicts,
+                    body.online_players,
+                    memory_block or None,
+                    guide_context=guide_context,
+                    dynamic_hints=dynamic_hints,
+                    temp_delta=get_mood_engine().temperature_delta(),
+                    reasoning_effort=turn_decision.effort,
+                    has_guide=has_guide_turn,
+                    image_b64=vision_b64,
+                    image_mime=vision_mime,
+                )
         except Exception as exc:
             logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)
             _safe_print(f"[observer] BogA.observe error: {exc}", flush=True)
@@ -2354,6 +2539,13 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             if look_hint:
                 stream_hints.append(look_hint)
 
+            stream_has_guide = bool(prep["has_guide_query"])
+            stream_decision = classify_turn(
+                events_dicts,
+                has_image=bool(look_b64),
+                has_guide=stream_has_guide,
+                events_text=stt_res.text,
+            )
             loop = asyncio.get_running_loop()
             delta_q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
             result_holder: dict[str, Any] = {}
@@ -2367,6 +2559,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         guide_context=prep["guide_context"],
                         dynamic_hints=stream_hints,
                         temp_delta=get_mood_engine().temperature_delta(),
+                        reasoning_effort=stream_decision.effort,
+                        has_guide=stream_has_guide,
                         image_b64=look_b64,
                         image_mime=look_mime,
                         result_holder=result_holder,
@@ -2386,17 +2580,22 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 full_parts: list[str] = []
                 stream_err: Exception | None = None
                 try:
-                    while True:
-                        kind, val = await delta_q.get()
-                        if kind == "delta":
-                            full_parts.append(val)
-                            if voice_active:
-                                for cl in cbuf.push(val):
-                                    await clause_q.put(cl)
-                        elif kind == "err":
-                            stream_err = val
-                        elif kind == "end":
-                            break
+                    async def _on_voice_delta(val: str) -> None:
+                        if voice_active:
+                            for cl in cbuf.push(val):
+                                await clause_q.put(cl)
+
+                    async def _on_voice_interjection(filler: str) -> None:
+                        await out_q.put(("ndjson", {"type": "text", "comment": filler, "interjection": True}))
+                        if voice_active:
+                            await clause_q.put(filler)
+
+                    full_parts, stream_err = await _drain_stream_with_interjection(
+                        delta_q,
+                        decision=stream_decision,
+                        on_delta=_on_voice_delta,
+                        on_interjection=_on_voice_interjection,
+                    )
                     await thread_task
                     if voice_active:
                         rem = cbuf.flush()

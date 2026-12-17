@@ -473,11 +473,13 @@ public final class ObserverHttpClient {
                     }
                     case "text" -> {
                         String comment = extractNullableString(obj, "comment");
+                        boolean isInterjection = obj.has("interjection") && !obj.get("interjection").isJsonNull() &&
+                                obj.get("interjection").getAsBoolean();
                         if (comment != null && !comment.isBlank()) {
                             boolean priv = isPrivateHolder[0];
                             server.execute(() -> {
                                 if (priv) {
-                                    sendPrivate(server, playerUuid, comment);
+                                    sendPrivate(server, playerUuid, comment, !isInterjection);
                                 } else {
                                     broadcast(server, comment);
                                 }
@@ -916,33 +918,48 @@ public final class ObserverHttpClient {
         executor.execute(() -> {
             try {
                 int timeoutSec = ObserverConfig.REQUEST_TIMEOUT_SECONDS.get();
+                String trimmedBase = trimSlash(baseUrl);
                 SkufAddon.LOGGER.info(
-                        "[Observer] POST {}/events [{}] ({} bytes, timeout {}s)",
-                        trimSlash(baseUrl),
+                        "[Observer] POST {}/events/stream [{}] ({} bytes, timeout {}s)",
+                        trimmedBase,
                         tag,
                         jsonBytes.length,
                         timeoutSec);
 
-                HttpRequest.Builder req = HttpRequest.newBuilder()
-                        .uri(URI.create(trimSlash(baseUrl) + "/events"))
-                        .timeout(Duration.ofSeconds(timeoutSec))
-                        .header("Content-Type", "application/json; charset=utf-8")
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(jsonBytes));
-
-                if (apiKey != null && !apiKey.isBlank()) {
-                    req.header("Authorization", "Bearer " + apiKey);
-                }
-
-                HttpResponse<String> response = HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString());
-                if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    SkufAddon.LOGGER.warn(
-                            "[Observer] Python returned HTTP {}: {}",
-                            response.statusCode(),
-                            response.body());
+                HttpResponse<Stream<String>> streamResp = HTTP.send(
+                        buildEventsPostRequest(trimmedBase + "/events/stream", apiKey, timeoutSec, jsonBytes),
+                        HttpResponse.BodyHandlers.ofLines());
+                int streamCode = streamResp.statusCode();
+                if (streamCode == 404 || streamCode == 405 || streamCode == 501) {
+                    HttpResponse<String> unaryResp = HTTP.send(
+                            buildEventsPostRequest(trimmedBase + "/events", apiKey, timeoutSec, jsonBytes),
+                            HttpResponse.BodyHandlers.ofString());
+                    if (unaryResp.statusCode() < 200 || unaryResp.statusCode() >= 300) {
+                        SkufAddon.LOGGER.warn(
+                                "[Observer] Python returned HTTP {}: {}",
+                                unaryResp.statusCode(),
+                                unaryResp.body());
+                        return;
+                    }
+                    announceEventsResponse(server, unaryResp.body(), true, privateRecipientUuid);
                     return;
                 }
-
-                announceEventsResponse(server, response.body(), true, privateRecipientUuid);
+                if (streamCode < 200 || streamCode >= 300) {
+                    SkufAddon.LOGGER.warn("[Observer] Python /events/stream returned HTTP {}", streamCode);
+                    return;
+                }
+                try (Stream<String> lines = streamResp.body()) {
+                    consumeEventsStreamLines(lines, (comment, isInterjection, rawLine) -> {
+                        if (isInterjection) {
+                            if (finalWaitCue != null) {
+                                finalWaitCue.cancel(false);
+                            }
+                            announceInterjectionLine(server, rawLine, comment, privateRecipientUuid);
+                        } else {
+                            announceEventsResponse(server, rawLine, true, privateRecipientUuid);
+                        }
+                    });
+                }
             } catch (Exception e) {
                 // Fail-open: игра живёт, даже если Python выключен
                 SkufAddon.LOGGER.warn("[Observer] Failed to reach Python sidecar: {}", e.toString());
@@ -960,6 +977,90 @@ public final class ObserverHttpClient {
                     });
                 }
             }
+        });
+    }
+
+    private static HttpRequest buildEventsPostRequest(
+                                                      String url,
+                                                      @Nullable String apiKey,
+                                                      int timeoutSec,
+                                                      byte[] jsonBytes) {
+        HttpRequest.Builder req = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(Duration.ofSeconds(timeoutSec))
+                .header("Content-Type", "application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(jsonBytes));
+        if (apiKey != null && !apiKey.isBlank()) {
+            req.header("Authorization", "Bearer " + apiKey);
+        }
+        return req.build();
+    }
+
+    @FunctionalInterface
+    interface EventsStreamLineConsumer {
+
+        void onLine(String comment, boolean isInterjection, String rawLine);
+    }
+
+    static void consumeEventsStreamLines(Stream<String> lines, EventsStreamLineConsumer consumer) {
+        if (lines == null || consumer == null) {
+            return;
+        }
+        lines.forEach(line -> {
+            String trimmed = (line == null) ? "" : line.trim();
+            if (trimmed.isEmpty()) {
+                return;
+            }
+            JsonObject obj;
+            try {
+                obj = JsonParser.parseString(trimmed).getAsJsonObject();
+            } catch (Exception e) {
+                SkufAddon.LOGGER.warn("[Observer] Malformed NDJSON line in /events/stream: {}", trimmed);
+                return;
+            }
+            String type = extractNullableString(obj, "type");
+            String comment = extractNullableString(obj, "comment");
+            if (type == null || "result".equalsIgnoreCase(type)) {
+                consumer.onLine(comment == null ? "" : comment, false, trimmed);
+                return;
+            }
+            if ("interjection".equalsIgnoreCase(type) && comment != null && !comment.isBlank()) {
+                consumer.onLine(comment, true, trimmed);
+            }
+        });
+    }
+
+    private static void announceInterjectionLine(
+                                                 MinecraftServer server,
+                                                 String rawLine,
+                                                 String comment,
+                                                 @Nullable UUID privateRecipientUuid) {
+        if (comment == null || comment.isBlank()) {
+            return;
+        }
+        JsonObject parsed = null;
+        try {
+            parsed = JsonParser.parseString(rawLine).getAsJsonObject();
+        } catch (Exception ignored) {}
+        boolean isPrivate = privateRecipientUuid != null ||
+                (parsed != null && parsed.has("private") && !parsed.get("private").isJsonNull() &&
+                        parsed.get("private").getAsBoolean());
+        String respRecipient = parsed != null ? extractNullableString(parsed, "recipient") : null;
+        server.execute(() -> {
+            if (isPrivate) {
+                UUID targetUuid = privateRecipientUuid;
+                if (targetUuid == null && respRecipient != null && !respRecipient.isBlank()) {
+                    ServerPlayer byName = server.getPlayerList().getPlayerByName(respRecipient);
+                    if (byName != null) {
+                        targetUuid = byName.getUUID();
+                    }
+                }
+                if (targetUuid != null) {
+                    sendPrivate(server, targetUuid, comment, false);
+                }
+                return;
+            }
+            broadcast(server, comment);
         });
     }
 
@@ -984,6 +1085,14 @@ public final class ObserverHttpClient {
     }
 
     private static void sendPrivate(MinecraftServer server, @Nullable UUID recipientUuid, String comment) {
+        sendPrivate(server, recipientUuid, comment, true);
+    }
+
+    private static void sendPrivate(
+                                    MinecraftServer server,
+                                    @Nullable UUID recipientUuid,
+                                    String comment,
+                                    boolean clearThinking) {
         if (recipientUuid == null || comment == null || comment.isBlank()) {
             return;
         }
@@ -1000,7 +1109,7 @@ public final class ObserverHttpClient {
         long nowSec = System.currentTimeMillis() / 1000L;
         String joined = String.join("\n", lines);
         DmChatNetwork.pushMessage(target, new DmChatNetwork.DmEntry(0L, true, false, nowSec, joined), true);
-        DmChatNetwork.pushStatus(target, false);
+        DmChatNetwork.pushStatus(target, !clearThinking);
     }
 
     public record DmHistoryPage(List<DmChatNetwork.DmEntry> entries, boolean hasMore, long oldestId) {}

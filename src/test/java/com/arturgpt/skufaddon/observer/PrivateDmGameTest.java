@@ -108,4 +108,74 @@ public final class PrivateDmGameTest {
             }
         });
     }
+
+    @GameTest(batch = "observer_private_dm", template = "empty_5x5", timeoutTicks = 160)
+    public static void eventsStreamHandlesNdjsonAndFallsBackOn404(GameTestHelper helper) {
+        CopyOnWriteArrayList<String> paths = new CopyOnWriteArrayList<>();
+        HttpServer mock;
+        try {
+            mock = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (IOException e) {
+            helper.fail("Failed to bind mock HTTP server: " + e);
+            return;
+        }
+        mock.createContext("/events/stream", ex -> {
+            ex.getRequestBody().readAllBytes();
+            paths.add("/events/stream");
+            byte[] err = "not found".getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(404, err.length);
+            ex.getResponseBody().write(err);
+            ex.close();
+        });
+        mock.createContext("/events", ex -> {
+            ex.getRequestBody().readAllBytes();
+            paths.add("/events");
+            byte[] resp = "{\"comment\":\"фоллбэк сработал\"}".getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, resp.length);
+            ex.getResponseBody().write(resp);
+            ex.close();
+        });
+        mock.start();
+
+        boolean prevEnabled = ObserverConfig.ENABLED.get();
+        String prevUrl = ObserverConfig.BASE_URL.get();
+        ObserverConfig.ENABLED.set(true);
+        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + mock.getAddress().getPort());
+
+        MinecraftServer server = helper.getLevel().getServer();
+        ObserverHttpClient.sendPrivateChatEventPayload(
+                server,
+                "Dev",
+                UUID.randomUUID(),
+                "почему станок не работает?",
+                null);
+
+        helper.succeedWhen(() -> {
+            if (paths.size() < 2) {
+                helper.fail("Waiting for /events/stream then 404 fallback /events, got: " + paths);
+                return;
+            }
+            mock.stop(0);
+            ObserverConfig.ENABLED.set(prevEnabled);
+            ObserverConfig.BASE_URL.set(prevUrl);
+
+            if (!"/events/stream".equals(paths.get(0)) || !"/events".equals(paths.get(1))) {
+                helper.fail("Expected [/events/stream, /events], got: " + paths);
+                return;
+            }
+            java.util.List<String> dispatched = new java.util.ArrayList<>();
+            ObserverHttpClient.consumeEventsStreamLines(
+                    java.util.stream.Stream.of(
+                            "{\"type\":\"interjection\",\"comment\":\"ща гляну\",\"private\":false}",
+                            "{\"type\":\"result\",\"comment\":\"зеленый выход проверь\",\"private\":false}"),
+                    (text, isInterjection, rawLine) -> dispatched.add(
+                            (isInterjection ? "INT:" : "RES:") + text));
+            if (dispatched.size() != 2 ||
+                    !"INT:ща гляну".equals(dispatched.get(0)) ||
+                    !"RES:зеленый выход проверь".equals(dispatched.get(1))) {
+                helper.fail("Unexpected NDJSON stream dispatch: " + dispatched);
+            }
+        });
+    }
 }
