@@ -115,6 +115,50 @@ def is_voice_vision_trigger(text: str, *, is_followup: bool = False) -> bool:
     return False
 
 
+_VOICE_VISUAL_SCENE_RE = re.compile(
+    r"(?:баз[ауые]|постройк\w*|\bдом\b|\bдом[аеу]\b|\bцех\w*|красив\w*|выгляж\w*|выгляд\w*|скин\w*"
+    r"|пейзаж\w*|\bвид\b|интерьер\w*|декор\w*|дизайн\w*|архитектур\w*|скрин\w*|фотк\w*|картинк\w*"
+    r"|что\s+на\s+фоне|какого\s+цвета)",
+    re.IGNORECASE | re.UNICODE,
+)
+_VOICE_DATA_QUESTION_RE = re.compile(
+    r"(?:слот\w*|хотбар\w*|инвентар\w*|в\s+руке|в\s+руках|от\s+какого\s+лица|первого\s+лица"
+    r"|третьего\s+лица|камер\w*|почему\s+.{0,36}?(?:не\s+работ|встал|стоит|молчит)"
+    r"|станок|станк\w*|машин\w*|сундук\w*|\bхп\b|здоровь\w*|эффект\w*|биом\w*|координат\w*"
+    r"|сколько\s+(?:у\s+меня|тут|вокруг|здесь|рядом)|\bjei\b|\bemi\b|рецепт\w*|крафт\w*"
+    r"|что\s+(?:у\s+меня|лежит|там|здесь|тут)|ч[её]\s+лежит)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def should_request_voice_screenshot(
+    text: str,
+    guide_snapshot: dict | None = None,
+    *,
+    is_followup: bool = False,
+) -> bool:
+    """Smart-Skip: True only if a vision phrase really needs a JPEG (visual scene / unknown mod GUI).
+
+    Data questions (slots, hotbar, camera, machines, known GUIs, JEI) are answered from fresh telemetry.
+    Mirrors Java ServerVisionAssembler.decideVisionMode().
+    """
+    if not is_voice_vision_trigger(text, is_followup=is_followup):
+        return False
+    gui = guide_snapshot.get("client_gui") if isinstance(guide_snapshot, dict) else None
+    screen_open = bool(isinstance(gui, dict) and gui.get("screen_open"))
+    known_gui = bool(isinstance(gui, dict) and gui.get("known_gui"))
+    if screen_open and not known_gui:
+        return True
+    clean = (text or "").strip()
+    if _VOICE_VISUAL_SCENE_RE.search(clean):
+        return True
+    if _VOICE_DATA_QUESTION_RE.search(clean):
+        return False
+    if screen_open:
+        return False
+    return True
+
+
 def _parse_models(raw: str | None) -> tuple[str, ...]:
     if not raw or not raw.strip():
         return DEFAULT_STT_MODELS

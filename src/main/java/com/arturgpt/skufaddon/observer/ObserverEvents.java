@@ -271,12 +271,27 @@ public final class ObserverEvents {
         if (player == null || clean.isEmpty() || player.getServer() == null) {
             return;
         }
+        MinecraftServer server = player.getServer();
         long nowSec = System.currentTimeMillis() / 1000L;
         DmChatNetwork.pushMessage(player, new DmChatNetwork.DmEntry(0L, false, false, nowSec, clean), true);
         DmChatNetwork.pushStatus(player, true);
-        JsonObject guideSnapshot = ObserverGuideContext.isGuideQuery(clean) ?
-                ObserverGuideContext.captureSnapshot(player, clean) : null;
-        ObserverHttpClient.sendPrivateChatEvent(player.getServer(), player, clean, guideSnapshot);
+        boolean isGuide = ObserverGuideContext.isGuideQuery(clean);
+        boolean hasContainer = player.containerMenu != null && player.containerMenu != player.inventoryMenu;
+        if (ServerVisionAssembler.shouldRequestClientGuiTelemetry(clean, hasContainer)) {
+            ServerVisionAssembler.requestClientGuiTelemetry(player, 300L, clientGui -> {
+                if (player.hasDisconnected() || !server.isRunning()) {
+                    return;
+                }
+                JsonObject snap = isGuide ? ObserverGuideContext.captureSnapshot(player, clean) :
+                        ObserverGuideContext.captureSceneTelemetry(player);
+                ServerVisionAssembler.mergeClientGui(snap, clientGui);
+                ObserverHttpClient.sendPrivateChatEvent(server, player, clean, snap);
+            });
+            return;
+        }
+        JsonObject guideSnapshot = isGuide ? ObserverGuideContext.captureSnapshot(player, clean) :
+                ObserverGuideContext.captureSceneTelemetry(player);
+        ObserverHttpClient.sendPrivateChatEvent(server, player, clean, guideSnapshot);
     }
 
     /**
@@ -318,36 +333,35 @@ public final class ObserverEvents {
             return;
         }
 
-        if (ObserverGuideContext.isGuideQuery(raw) && player.getServer() != null) {
+        if (player.getServer() != null) {
+            final MinecraftServer srv = player.getServer();
+            final boolean isGuide = ObserverGuideContext.isGuideQuery(raw);
             // ServerChatEvent может выполняться в async chat-потоке, где Level.getBlockEntity() возвращает null.
             // Собираем снимок строго на Server main thread, чтобы читать сундуки, машины и FTB Quests.
-            player.getServer().execute(() -> {
+            srv.execute(() -> {
+                boolean hasContainer = player.containerMenu != null &&
+                        player.containerMenu != player.inventoryMenu;
+                if (ServerVisionAssembler.shouldRequestClientGuiTelemetry(raw, hasContainer)) {
+                    ServerVisionAssembler.requestClientGuiTelemetry(player, 300L, clientGui -> {
+                        if (player.hasDisconnected() || !srv.isRunning()) {
+                            return;
+                        }
+                        JsonObject snap = isGuide ? ObserverGuideContext.captureSnapshot(player, raw) :
+                                ObserverGuideContext.captureSceneTelemetry(player);
+                        ServerVisionAssembler.mergeClientGui(snap, clientGui);
+                        JsonObject payload = new JsonObject();
+                        payload.addProperty("message", raw);
+                        payload.add("guide_snapshot", snap);
+                        ObserverHttpClient.sendEventAndAnnounce(srv, player, "chat", payload, false, true);
+                    });
+                    return;
+                }
+                JsonObject snap = isGuide ? ObserverGuideContext.captureSnapshot(player, raw) :
+                        ObserverGuideContext.captureSceneTelemetry(player);
                 JsonObject payload = new JsonObject();
                 payload.addProperty("message", raw);
-                payload.add("guide_snapshot", ObserverGuideContext.captureSnapshot(player, raw));
-                ObserverHttpClient.sendEventAndAnnounce(
-                        player.getServer(),
-                        player,
-                        "chat",
-                        payload,
-                        false,
-                        true);
-            });
-            return;
-        }
-
-        if (player.getServer() != null) {
-            player.getServer().execute(() -> {
-                JsonObject payload = new JsonObject();
-                payload.addProperty("message", raw);
-                payload.add("guide_snapshot", ObserverGuideContext.captureSceneTelemetry(player));
-                ObserverHttpClient.sendEventAndAnnounce(
-                        player.getServer(),
-                        player,
-                        "chat",
-                        payload,
-                        false,
-                        true);
+                payload.add("guide_snapshot", snap);
+                ObserverHttpClient.sendEventAndAnnounce(srv, player, "chat", payload, false, true);
             });
             return;
         }

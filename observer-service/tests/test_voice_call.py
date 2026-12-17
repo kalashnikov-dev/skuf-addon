@@ -647,6 +647,86 @@ def test_ws_voice_call_look_at_screen_tool_sends_video_frame(
     assert "Сундук" in str(fake_sess.tool_responses[0].response)
 
 
+def test_ws_voice_call_look_at_screen_response_includes_scene_context(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import base64
+    import json
+
+    main_mod = _setup_test_app_env(monkeypatch, tmp_path)
+    fake_jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 64 + b"\xff\xd9"
+    fake_sess = _FakeCallLiveSession(
+        script=[
+            SimpleNamespace(
+                server_content=None,
+                tool_call=SimpleNamespace(
+                    function_calls=[SimpleNamespace(id="vis-2", name="look_at_screen", args={"reason": "станок"})]
+                ),
+                session_resumption_update=None,
+                go_away=None,
+            ),
+        ],
+        after_tool_script=[
+            SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=b"\x05\x06" * 480))]),
+                    input_transcription=SimpleNamespace(text="Артур глянь"),
+                    output_transcription=SimpleNamespace(text="вижу станок"),
+                    interrupted=False,
+                    turn_complete=True,
+                ),
+                tool_call=None,
+                session_resumption_update=None,
+                go_away=None,
+            ),
+        ],
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(live=SimpleNamespace(connect=lambda *, model, config: fake_sess))
+    )
+    mgr = VoiceCallManager(
+        api_key="test-gemini-key",
+        models=("gemini-4-live",),
+        client_factory=lambda _k: fake_client,
+        idle_timeout_sec=10.0,
+        max_duration_sec=60.0,
+    )
+    monkeypatch.setattr(main_mod.VoiceCallManager, "from_env", lambda: mgr)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/voice/call") as ws:
+            ws.send_json({"type": "start", "player": "Dev", "mode": "private"})
+            assert ws.receive_json()["type"] == "ready"
+
+            seen_assistant = False
+            while not seen_assistant:
+                msg = ws.receive()
+                if msg.get("text"):
+                    ev = json.loads(msg["text"])
+                    if ev["type"] == "vision_request":
+                        ws.send_json(
+                            {
+                                "type": "vision_frame",
+                                "jpeg_b64": base64.b64encode(fake_jpeg).decode("ascii"),
+                                "looking_at": "Макератор (LV)",
+                                "guide_snapshot": {
+                                    "vitals": {"hp": 8.0, "max_hp": 20.0, "food": 6},
+                                    "client_gui": {"camera": "third_person_back"},
+                                },
+                            }
+                        )
+                    elif ev["type"] == "transcript" and ev["role"] == "assistant":
+                        seen_assistant = True
+
+            ws.send_json({"type": "hangup"})
+            assert ws.receive_json()["type"] == "ended"
+
+    resp = str(fake_sess.tool_responses[0].response)
+    assert "scene_context" in resp
+    assert "HP 8" in resp
+    assert "третьего лица" in resp
+
+
 def test_ws_voice_call_pickup_greeting_seeds_history_and_records_call_end(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -25,7 +25,7 @@ except ImportError:  # pragma: no cover - optional runtime dependency fallback
 
 from app.dossier import PlayerDossierStore, RecentEventLedger
 from app.foundry import strip_quotes
-from app.guide import GameGuide
+from app.guide import GameGuide, get_game_guide
 from app.persona_state import MOOD_SPECS
 from app.rag.facts import GLOBAL_SCOPE, private_scope
 from app.rag.pipeline import RagPipeline
@@ -964,11 +964,21 @@ class VoiceCallManager:
                                 if vision_tasks is not None:
                                     vision_tasks.add(vt)
                                     vt.add_done_callback(vision_tasks.discard)
-                            return {
+                            result: dict[str, Any] = {
                                 "ok": True,
                                 "bytes": len(jpeg_bytes),
                                 "looking_at": looking_at or "скриншот отправлен в видеопоток",
                             }
+                            frame_snap = frame_msg.get("guide_snapshot")
+                            if isinstance(frame_snap, dict) and frame_snap:
+                                try:
+                                    scene_ctx = get_game_guide().build_guide_context("", frame_snap)
+                                except Exception:
+                                    scene_ctx = ""
+                                scene_ctx = scene_ctx.split("ПРАВИЛО ГИДА")[0].strip()
+                                if scene_ctx:
+                                    result["scene_context"] = scene_ctx[:700]
+                            return result
 
                         async def _dispatch_tool_calls(
                             live_session: Any,

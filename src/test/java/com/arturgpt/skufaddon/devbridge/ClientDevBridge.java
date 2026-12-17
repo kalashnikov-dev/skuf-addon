@@ -27,6 +27,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelSummary;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.ForgeHooksClient;
 import net.minecraftforge.client.event.ClientChatReceivedEvent;
 import net.minecraftforge.event.GameShuttingDownEvent;
 import net.minecraftforge.event.TickEvent;
@@ -336,7 +337,13 @@ public final class ClientDevBridge {
                     mc.screen.onClose();
                     handled = true;
                 } else {
-                    handled = mc.screen.keyPressed(glfw, 0, 0);
+                    handled = ForgeHooksClient.onScreenKeyPressedPre(mc.screen, glfw, 0, 0);
+                    if (!handled) {
+                        handled = mc.screen.keyPressed(glfw, 0, 0);
+                    }
+                    if (!handled) {
+                        handled = ForgeHooksClient.onScreenKeyPressedPost(mc.screen, glfw, 0, 0);
+                    }
                 }
             } else {
                 if (glfw == GLFW.GLFW_KEY_ESCAPE) {

@@ -64,6 +64,137 @@ def is_guide_query(text: str) -> bool:
     return bool(_GUIDE_QUERY_RE.search(s))
 
 
+
+_CAMERA_LABELS = {
+    "first_person": "вид от первого лица",
+    "third_person_back": "вид от третьего лица (со спины)",
+    "third_person_front": "вид от третьего лица (спереди)",
+}
+
+
+def _num(value: Any) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, float):
+        return f"{value:.1f}"
+    return str(value)
+
+
+def _format_vitals(vitals: Any) -> str:
+    if not isinstance(vitals, dict) or not vitals:
+        return ""
+    parts: list[str] = []
+    if vitals.get("hp") is not None:
+        parts.append(f"HP {_num(vitals['hp'])}/{_num(vitals.get('max_hp', 20))}")
+    if vitals.get("food") is not None:
+        parts.append(f"еда {_num(vitals['food'])}/20")
+    if vitals.get("armor"):
+        parts.append(f"броня {_num(vitals['armor'])}")
+    for key, label in (
+        ("on_fire", "горит"),
+        ("in_lava", "в лаве"),
+        ("underwater", "под водой"),
+        ("riding", "верхом"),
+        ("crouching", "крадётся"),
+    ):
+        if vitals.get(key):
+            parts.append(label)
+    effects = vitals.get("effects")
+    if isinstance(effects, list) and effects:
+        eff_txt = ", ".join(
+            f"{e.get('name', '?')} ({e.get('sec', 0)}с)" for e in effects[:6] if isinstance(e, dict)
+        )
+        if eff_txt:
+            parts.append("эффекты: " + eff_txt)
+    return ", ".join(parts)
+
+
+def _format_gt_machine(machine: Any) -> str:
+    if not isinstance(machine, dict) or not machine:
+        return ""
+    parts: list[str] = []
+    name = str(machine.get("name") or "").strip()
+    tier = str(machine.get("tier") or "").strip()
+    if name or tier:
+        parts.append((name + (f" [{tier}]" if tier else "")).strip())
+    if machine.get("is_formed") is False:
+        parts.append("мультиблок не собран")
+    status = str(machine.get("status") or "").strip()
+    if status:
+        if status == "WAITING" and machine.get("waiting_reason"):
+            parts.append(f"статус WAITING: {machine['waiting_reason']}")
+        elif status == "WORKING" and machine.get("progress_pct") is not None:
+            parts.append(f"статус WORKING {machine['progress_pct']}%")
+        else:
+            parts.append(f"статус {status}")
+    if machine.get("recipe"):
+        parts.append(f"рецепт: {machine['recipe']}")
+    if machine.get("energy_capacity"):
+        parts.append(f"энергия {machine.get('energy_stored', 0)}/{machine['energy_capacity']} EU")
+    fluids = machine.get("fluids")
+    if isinstance(fluids, list) and fluids:
+        fl_txt = ", ".join(
+            f"{f.get('name', '?')} {f.get('amount_mb', 0)}мБ" for f in fluids[:6] if isinstance(f, dict)
+        )
+        if fl_txt:
+            parts.append("жидкости: " + fl_txt)
+    if machine.get("facade_tilt"):
+        parts.append(f"тильт {machine['facade_tilt']}")
+    return "; ".join(parts)
+
+
+def _format_open_container(cont: Any) -> str:
+    if not isinstance(cont, dict) or not cont:
+        return ""
+    parts: list[str] = []
+    mt = str(cont.get("menu_type") or "").strip()
+    parts.append(f"Открыт контейнер/GUI ({mt})" if mt else "Открыт контейнер/GUI")
+    slots = cont.get("slots")
+    if isinstance(slots, list) and slots:
+        sl_txt = ", ".join(
+            f"{s.get('name', '?')} x{s.get('count', 1)}" for s in slots[:18] if isinstance(s, dict)
+        )
+        if sl_txt:
+            parts.append("слоты: " + sl_txt)
+    carried = cont.get("carried")
+    if isinstance(carried, dict) and carried.get("name"):
+        parts.append(f"на курсоре: {carried['name']} x{carried.get('count', 1)}")
+    gt = _format_gt_machine(cont.get("gt_machine"))
+    if gt:
+        parts.append("машина: " + gt)
+    return "; ".join(parts)
+
+
+def _format_client_gui(gui: Any) -> str:
+    if not isinstance(gui, dict) or not gui:
+        return ""
+    parts: list[str] = []
+    cam = _CAMERA_LABELS.get(str(gui.get("camera") or ""))
+    if cam:
+        parts.append(cam)
+    if gui.get("screen_open"):
+        title = str(gui.get("screen_title") or gui.get("screen_class") or "").strip()
+        parts.append(f"открыт экран «{title}»" if title else "открыт экран")
+    hov = gui.get("hovered_slot")
+    if isinstance(hov, dict) and hov.get("name"):
+        tips = hov.get("tooltip")
+        tip_txt = f" ({'; '.join(str(t) for t in tips[:2])})" if isinstance(tips, list) and tips else ""
+        parts.append(f"под курсором слот: {hov['name']} x{hov.get('count', 1)}{tip_txt}")
+    jei = gui.get("jei")
+    if isinstance(jei, dict) and jei:
+        j_parts: list[str] = []
+        hi = jei.get("hovered_ingredient")
+        if isinstance(hi, dict) and hi.get("name"):
+            j_parts.append(f"под курсором {hi['name']}")
+        if jei.get("recipe_screen_open"):
+            j_parts.append("открыт экран рецепта")
+        if jei.get("search_text"):
+            j_parts.append(f"поиск «{jei['search_text']}»")
+        if j_parts:
+            parts.append("JEI: " + ", ".join(j_parts))
+    return "; ".join(parts)
+
+
 class GameGuide:
     """Searchable static quest/basics guide + live Java snapshot formatter."""
 
@@ -181,6 +312,9 @@ class GameGuide:
                     look_str += f"; внутри контейнера лежит: {c_txt}"
                 else:
                     look_str += "; внутри контейнера пусто"
+            gt_txt = _format_gt_machine(look.get("gt_machine"))
+            if gt_txt:
+                look_str += "; машина: " + gt_txt
             lines.append(look_str)
 
         inv = snap.get("inventory") or []
@@ -232,6 +366,16 @@ class GameGuide:
         nearby_mach = snap.get("nearby_machines") or []
         if nearby_mach:
             lines.append("Рядом машины/механизмы: " + ", ".join(str(x) for x in nearby_mach[:8]))
+
+        vit_txt = _format_vitals(snap.get("vitals"))
+        if vit_txt:
+            lines.append("Состояние игрока: " + vit_txt)
+        cont_txt = _format_open_container(snap.get("open_container"))
+        if cont_txt:
+            lines.append(cont_txt)
+        gui_txt = _format_client_gui(snap.get("client_gui"))
+        if gui_txt:
+            lines.append("Клиент игрока: " + gui_txt)
 
         # Live FTB Quests frontier from ServerQuestFile
         ftb = snap.get("ftb_quests")
@@ -321,6 +465,15 @@ def format_scene_telemetry(guide_snapshot: dict[str, Any] | None) -> tuple[str, 
         scene_bits.append("рядом мобы: " + _format_nearby_entities(snap["nearby_entities"], limit=16))
     if snap.get("nearby_machines"):
         scene_bits.append("рядом машины: " + ", ".join(str(x) for x in snap["nearby_machines"][:6]))
+    gui = snap.get("client_gui")
+    if isinstance(gui, dict):
+        cam = _CAMERA_LABELS.get(str(gui.get("camera") or ""))
+        if cam:
+            scene_bits.append(cam)
+    if isinstance(look_block, dict):
+        gt_txt = _format_gt_machine(look_block.get("gt_machine"))
+        if gt_txt:
+            scene_bits.append("станок: " + gt_txt)
     return biome, looking_at, pos, "; ".join(scene_bits)
 
 

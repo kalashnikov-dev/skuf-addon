@@ -267,17 +267,24 @@ public final class ObserverHttpClient {
         final BlockPos pPos = player.blockPosition();
         server.execute(() -> {
             ServerPlayer sp = server.getPlayerList().getPlayer(pUuid);
-            JsonObject sceneSnap = sp != null ? ObserverGuideContext.captureSceneTelemetry(sp) : null;
-            sendVoiceInputPayload(
-                    server,
-                    pName,
-                    pUuid,
-                    wavBytes,
-                    whispering,
-                    micMode,
-                    dim,
-                    pPos,
-                    sceneSnap);
+            if (sp == null) {
+                sendVoiceInputPayload(server, pName, pUuid, wavBytes, whispering, micMode, dim, pPos, null);
+                return;
+            }
+            ServerVisionAssembler.requestClientGuiTelemetry(sp, 250L, clientGui -> {
+                JsonObject sceneSnap = ObserverGuideContext.captureSceneTelemetry(sp);
+                ServerVisionAssembler.mergeClientGui(sceneSnap, clientGui);
+                sendVoiceInputPayload(
+                        server,
+                        pName,
+                        pUuid,
+                        wavBytes,
+                        whispering,
+                        micMode,
+                        dim,
+                        pPos,
+                        sceneSnap);
+            });
         });
     }
 

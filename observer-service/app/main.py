@@ -55,7 +55,11 @@ from app.router import LLMRouter  # noqa: E402
 from app.trajectories import TrajectoryLogger  # noqa: E402
 from app.voice_call import VoiceCallManager  # noqa: E402
 from app.voice_live import SAMPLE_RATE, ClauseBuffer, LiveVoiceService  # noqa: E402
-from app.voice_stt import VoiceSttService, is_voice_vision_trigger, should_trigger_voice_turn  # noqa: E402
+from app.voice_stt import (  # noqa: E402
+    VoiceSttService,
+    should_request_voice_screenshot,
+    should_trigger_voice_turn,
+)
 from app.voice_turn_queue import (  # noqa: E402
     QueuedUtterance,
     ScopeTurnCoalescer,
@@ -1725,7 +1729,9 @@ async def receive_voice_input(body: VoiceInputRequest):
         flush=True,
     )
 
-    if is_voice_vision_trigger(stt_res.text, is_followup=(reason == "follow_up")):
+    if should_request_voice_screenshot(
+        stt_res.text, body.guide_snapshot, is_followup=(reason == "follow_up")
+    ):
         _safe_print(
             f"[observer] /voice/input {body.player}: vision_trigger ({stt_res.model}) -> {stt_res.text[:80]!r}",
             flush=True,
@@ -1891,7 +1897,9 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             )
             return
 
-        if is_voice_vision_trigger(stt_res.text, is_followup=(reason == "follow_up")):
+        if should_request_voice_screenshot(
+        stt_res.text, body.guide_snapshot, is_followup=(reason == "follow_up")
+    ):
             _safe_print(
                 f"[observer] /voice/input/stream {body.player}: vision_trigger ({stt_res.model}) -> {stt_res.text[:80]!r}",
                 flush=True,

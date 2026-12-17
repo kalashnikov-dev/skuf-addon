@@ -57,6 +57,33 @@ public final class VisionNetwork {
         }
     }
 
+    public record ClientGuiTelemetryRequest(int requestId) {
+
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(requestId);
+        }
+
+        static ClientGuiTelemetryRequest read(FriendlyByteBuf buf) {
+            return new ClientGuiTelemetryRequest(buf.readVarInt());
+        }
+    }
+
+    public record ClientGuiTelemetryResponse(int requestId, String json) {
+
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(requestId);
+            String s = json != null ? json : "{}";
+            if (s.length() > 4096) {
+                s = "{}";
+            }
+            buf.writeUtf(s, 4096);
+        }
+
+        static ClientGuiTelemetryResponse read(FriendlyByteBuf buf) {
+            return new ClientGuiTelemetryResponse(buf.readVarInt(), buf.readUtf(4096));
+        }
+    }
+
     private VisionNetwork() {}
 
     public static void init() {
@@ -79,6 +106,23 @@ public final class VisionNetwork {
                         msg.data(),
                         msg.caption()))
                 .add();
+
+        CHANNEL.messageBuilder(ClientGuiTelemetryRequest.class, 2, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ClientGuiTelemetryRequest::write)
+                .decoder(ClientGuiTelemetryRequest::read)
+                .consumerMainThread((msg, ctx) -> DistExecutor.unsafeRunWhenOn(
+                        Dist.CLIENT,
+                        () -> () -> VisionClient.handleGuiTelemetryRequest(msg.requestId())))
+                .add();
+
+        CHANNEL.messageBuilder(ClientGuiTelemetryResponse.class, 3, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(ClientGuiTelemetryResponse::write)
+                .decoder(ClientGuiTelemetryResponse::read)
+                .consumerMainThread((msg, ctx) -> ServerVisionAssembler.handleClientGuiTelemetryResponse(
+                        ctx.get().getSender(),
+                        msg.requestId(),
+                        msg.json()))
+                .add();
     }
 
     public static void sendCaptureRequest(ServerPlayer player, int requestId, String caption) {
@@ -90,5 +134,16 @@ public final class VisionNetwork {
 
     public static void sendChunkToServer(int requestId, int index, int total, byte[] data, String caption) {
         CHANNEL.sendToServer(new CaptureChunk(requestId, index, total, data, caption));
+    }
+
+    public static void sendGuiTelemetryRequest(ServerPlayer player, int requestId) {
+        if (player == null) {
+            return;
+        }
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new ClientGuiTelemetryRequest(requestId));
+    }
+
+    public static void sendGuiTelemetryResponse(int requestId, String json) {
+        CHANNEL.sendToServer(new ClientGuiTelemetryResponse(requestId, json));
     }
 }

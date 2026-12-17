@@ -551,3 +551,26 @@ def test_gigaam_offline_first_cache_and_warmup(monkeypatch) -> None:
     assert len(calls) == 2
     assert calls[0]["local_files_only"] is True
     assert calls[1]["local_files_only"] is False
+
+
+def test_should_request_voice_screenshot_smart_skip() -> None:
+    from app.voice_stt import should_request_voice_screenshot
+
+    known_gui = {"client_gui": {"screen_open": True, "known_gui": True}}
+    unknown_gui = {"client_gui": {"screen_open": True, "known_gui": False}}
+
+    # Data questions -> Smart-Skip (no JPEG)
+    assert should_request_voice_screenshot("артур посмотри что у меня в третьем слоте") is False
+    assert should_request_voice_screenshot("артур от какого лица ты меня видишь") is False
+    assert should_request_voice_screenshot("артур глянь почему станок не работает", known_gui) is False
+
+    # Visual / bare look / build -> screenshot
+    assert should_request_voice_screenshot("артур зацени базу") is True
+    assert should_request_voice_screenshot("артур зацени") is True
+    assert should_request_voice_screenshot("посмотри дом") is True
+
+    # Unknown mod GUI forces screenshot even for craft question
+    assert should_request_voice_screenshot("артур посмотри почему не крафтится", unknown_gui) is True
+
+    # Not a vision phrase at all
+    assert should_request_voice_screenshot("артур привет как дела") is False

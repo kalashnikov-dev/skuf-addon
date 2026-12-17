@@ -4,16 +4,29 @@ import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.observer.ServerVisionAssembler;
 import com.arturgpt.skufaddon.observer.VisionNetwork;
 
+import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.controls.KeyBindsScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.registries.ForgeRegistries;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import org.lwjgl.glfw.GLFW;
@@ -24,6 +37,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Iterator;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -83,6 +97,86 @@ public final class VisionClient {
         PENDING.set(new PendingCapture(0, raw, true, onCaptured));
     }
 
+    public static void handleGuiTelemetryRequest(int requestId) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.getConnection() == null) {
+            return;
+        }
+        JsonObject snap = collectClientGuiSnapshot(mc);
+        VisionNetwork.sendGuiTelemetryResponse(requestId, snap.toString());
+    }
+
+    static JsonObject collectClientGuiSnapshot(Minecraft mc) {
+        JsonObject out = new JsonObject();
+        try {
+            CameraType cam = mc.options != null ? mc.options.getCameraType() : CameraType.FIRST_PERSON;
+            out.addProperty("camera", switch (cam) {
+                case THIRD_PERSON_BACK -> "third_person_back";
+                case THIRD_PERSON_FRONT -> "third_person_front";
+                default -> "first_person";
+            });
+
+            Screen screen = mc.screen;
+            out.addProperty("screen_open", screen != null);
+            if (screen != null) {
+                String clsName = screen.getClass().getName();
+                out.addProperty("screen_class", screen.getClass().getSimpleName());
+                String title = screen.getTitle() != null ? screen.getTitle().getString().trim() : "";
+                if (title.length() > 80) {
+                    title = title.substring(0, 80);
+                }
+                if (!title.isEmpty()) {
+                    out.addProperty("screen_title", title);
+                }
+                boolean knownGui = clsName.startsWith("net.minecraft.client.gui.screens.inventory.") ||
+                        clsName.startsWith("com.lowdragmc.lowdraglib.gui.modular.") ||
+                        clsName.startsWith("mezz.jei.") ||
+                        screen instanceof DmChatScreen;
+                out.addProperty("known_gui", knownGui);
+
+                if (screen instanceof AbstractContainerScreen<?> acs) {
+                    Slot hovered = acs.getSlotUnderMouse();
+                    if (hovered != null && hovered.hasItem()) {
+                        ItemStack stack = hovered.getItem();
+                        JsonObject hovObj = new JsonObject();
+                        ResourceLocation key = ForgeRegistries.ITEMS.getKey(stack.getItem());
+                        if (key != null) {
+                            hovObj.addProperty("id", key.toString());
+                        }
+                        hovObj.addProperty("name", stack.getHoverName().getString());
+                        hovObj.addProperty("count", stack.getCount());
+                        try {
+                            List<Component> lines = Screen.getTooltipFromItem(mc, stack);
+                            JsonArray tipArr = new JsonArray();
+                            for (int i = 1; i < lines.size() && tipArr.size() < 2; i++) {
+                                String lineTxt = lines.get(i).getString().trim();
+                                if (lineTxt.isEmpty()) {
+                                    continue;
+                                }
+                                if (lineTxt.length() > 120) {
+                                    lineTxt = lineTxt.substring(0, 120);
+                                }
+                                tipArr.add(lineTxt);
+                            }
+                            if (tipArr.size() > 0) {
+                                hovObj.add("tooltip", tipArr);
+                            }
+                        } catch (Throwable ignored) {}
+                        out.add("hovered_slot", hovObj);
+                    }
+                }
+            }
+
+            JsonObject jei = JeiGuiBridge.capture();
+            if (jei != null && !jei.entrySet().isEmpty()) {
+                out.add("jei", jei);
+            }
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer/Vision] client GUI snapshot failed: {}", t.toString());
+        }
+        return out;
+    }
+
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {
@@ -95,6 +189,31 @@ public final class VisionClient {
                 mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю..."), true);
             }
         }
+    }
+
+    @SubscribeEvent
+    public static void onScreenKeyPressed(ScreenEvent.KeyPressed.Pre event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) {
+            return;
+        }
+        Screen screen = event.getScreen();
+        if (screen == null || screen instanceof ChatScreen || screen instanceof DmChatScreen ||
+                screen instanceof KeyBindsScreen) {
+            return;
+        }
+        InputConstants.Key pressed = InputConstants.getKey(event.getKeyCode(), event.getScanCode());
+        if (!LOOK_KEY.isActiveAndMatches(pressed)) {
+            return;
+        }
+        boolean isFunctionKey = event.getKeyCode() >= GLFW.GLFW_KEY_F1 &&
+                event.getKeyCode() <= GLFW.GLFW_KEY_F25;
+        if (screen.getFocused() instanceof EditBox && !isFunctionKey) {
+            return;
+        }
+        enqueueCapture(0, "");
+        mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю..."), true);
+        event.setCanceled(true);
     }
 
     @SubscribeEvent
@@ -114,6 +233,8 @@ public final class VisionClient {
             PENDING.compareAndSet(null, job);
             return;
         }
+
+        VisionNetwork.sendGuiTelemetryResponse(0, collectClientGuiSnapshot(mc).toString());
 
         BufferedImage captured;
         try (NativeImage nativeImg = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {

@@ -580,6 +580,9 @@ public final class VoiceCallManager {
                 msg.addProperty("looking_at", name + (id.isEmpty() ? "" : " (" + id + ")"));
             }
         }
+        if (snapshot != null && !snapshot.entrySet().isEmpty()) {
+            msg.add("guide_snapshot", snapshot);
+        }
         enqueueText(call, msg.toString());
     }
 }

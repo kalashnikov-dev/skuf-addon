@@ -5,8 +5,11 @@ import com.arturgpt.skufaddon.SkufAddon;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.common.util.FakePlayer;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +21,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
@@ -60,6 +64,38 @@ public final class ServerVisionAssembler {
                     "|\\bчто\\s+(?:сейчас\\s+|именно\\s+)?(?:на\\s+экране|передо?\\s+мной)\\b" +
                     "|^\\s*а\\s+сейчас\\s*\\??\\s*$)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    private static final Pattern VISUAL_SCENE_WORDS = Pattern.compile(
+            "(?:баз[ауые]|постройк\\w*|\\bдом\\b|\\bдом[аеу]\\b|\\bцех\\w*|красив\\w*|выгляж\\w*|выгляд\\w*|скин\\w*" +
+                    "|пейзаж\\w*|\\bвид\\b|интерьер\\w*|декор\\w*|дизайн\\w*|архитектур\\w*|скрин\\w*|фотк\\w*" +
+                    "|картинк\\w*|экран\\w*\\s+целиком|покаж\\w*\\s+экран|что\\s+на\\s+фоне|какого\\s+цвета)",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    private static final Pattern DATA_SPECIFIC_WORDS = Pattern.compile(
+            "(?:слот\\w*|хотбар\\w*|инвентар\\w*|в\\s+руке|в\\s+руках|от\\s+какого\\s+лица|первого\\s+лица" +
+                    "|третьего\\s+лица|камер\\w*|почему\\s+[^\\n]{0,36}(?:не\\s+работ|встал|стоит|молчит)" +
+                    "|станок|станк\\w*|машин\\w*|сундук\\w*|\\bхп\\b|здоровь\\w*|эффект\\w*|биом\\w*|координат\\w*" +
+                    "|сколько\\s+(?:у\\s+меня|тут|вокруг|здесь|рядом)|\\bjei\\b|\\bemi\\b|рецепт\\w*|крафт\\w*" +
+                    "|что\\s+(?:у\\s+меня|лежит|там|здесь|тут|в\\s+(?:\\S+\\s+)?слот)|че\\s+лежит|чё\\s+лежит)",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    private static final Pattern CLIENT_TELEMETRY_HINT = Pattern.compile(
+            "(?:от\\s+какого\\s+лица|первого\\s+лица|третьего\\s+лица|камер\\w*|слот\\w*|хотбар\\w*|инвентар\\w*" +
+                    "|экран\\w*|\\bгуи\\b|\\bgui\\b|\\bjei\\b|\\bemi\\b|мышк\\w*|курсор\\w*|крафт\\w*|рецепт\\w*" +
+                    "|станок|станк\\w*|машин\\w*|сундук\\w*|\\bхп\\b|здоровь\\w*|эффект\\w*)",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    public enum VisionMode {
+        DATA_ONLY,
+        SCREENSHOT_AND_DATA
+    }
+
+    private record PendingGuiRequest(UUID playerId, Consumer<JsonObject> callback, ScheduledFuture<?> timeoutTask) {}
+
+    private record CachedClientGui(JsonObject json, long tsMs) {}
+
+    private static final Map<Integer, PendingGuiRequest> PENDING_GUI_REQUESTS = new ConcurrentHashMap<>();
+    private static final Map<UUID, CachedClientGui> LAST_CLIENT_GUI = new ConcurrentHashMap<>();
 
     private static final ScheduledExecutorService FALLBACK_TIMER = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "skuf-vision-timer");
@@ -185,6 +221,13 @@ public final class ServerVisionAssembler {
             }
         }
         PENDING_REQUESTS.clear();
+        for (PendingGuiRequest guiReq : PENDING_GUI_REQUESTS.values()) {
+            if (guiReq.timeoutTask() != null) {
+                guiReq.timeoutTask().cancel(false);
+            }
+        }
+        PENDING_GUI_REQUESTS.clear();
+        LAST_CLIENT_GUI.clear();
         LIVE_CALL_CALLBACKS.clear();
         UPLOADS.clear();
         LAST_VISION_MS.clear();
@@ -195,6 +238,7 @@ public final class ServerVisionAssembler {
             return;
         }
         UPLOADS.remove(playerId);
+        LAST_CLIENT_GUI.remove(playerId);
         PENDING_REQUESTS.entrySet().removeIf(entry -> {
             if (playerId.equals(entry.getValue().playerId())) {
                 ScheduledFuture<?> task = entry.getValue().fallbackTask();
@@ -206,6 +250,138 @@ public final class ServerVisionAssembler {
             }
             return false;
         });
+        PENDING_GUI_REQUESTS.entrySet().removeIf(entry -> {
+            if (playerId.equals(entry.getValue().playerId())) {
+                ScheduledFuture<?> task = entry.getValue().timeoutTask();
+                if (task != null) {
+                    task.cancel(false);
+                }
+                return true;
+            }
+            return false;
+        });
+    }
+
+    /** Определяет, нужен ли реальный JPEG-скрин или достаточно свежих данных (Smart-Skip). */
+    public static VisionMode decideVisionMode(
+                                              @Nullable String message,
+                                              @Nullable JsonObject clientGui,
+                                              boolean explicitManual) {
+        if (explicitManual) {
+            return VisionMode.SCREENSHOT_AND_DATA;
+        }
+        boolean screenOpen = clientGui != null && clientGui.has("screen_open") &&
+                clientGui.get("screen_open").getAsBoolean();
+        boolean knownGui = clientGui != null && clientGui.has("known_gui") &&
+                clientGui.get("known_gui").getAsBoolean();
+        if (screenOpen && !knownGui) {
+            return VisionMode.SCREENSHOT_AND_DATA;
+        }
+        String text = message != null ? message.trim() : "";
+        if (VISUAL_SCENE_WORDS.matcher(text).find()) {
+            return VisionMode.SCREENSHOT_AND_DATA;
+        }
+        if (DATA_SPECIFIC_WORDS.matcher(text).find()) {
+            return VisionMode.DATA_ONLY;
+        }
+        if (screenOpen) {
+            return VisionMode.DATA_ONLY;
+        }
+        return VisionMode.SCREENSHOT_AND_DATA;
+    }
+
+    /** Нужно ли дёргать лёгкий клиентский мини-снимок (0 мс на обычной болтовне). */
+    public static boolean shouldRequestClientGuiTelemetry(@Nullable String message, boolean hasOpenContainer) {
+        if (hasOpenContainer) {
+            return true;
+        }
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        return isVisionTrigger(message) ||
+                ObserverGuideContext.isGuideQuery(message) ||
+                CLIENT_TELEMETRY_HINT.matcher(message).find();
+    }
+
+    public static void mergeClientGui(JsonObject snapshot, @Nullable JsonObject clientGui) {
+        if (snapshot != null && clientGui != null && !clientGui.entrySet().isEmpty()) {
+            snapshot.add("client_gui", clientGui);
+        }
+    }
+
+    @Nullable
+    public static JsonObject getRecentClientGui(@Nullable UUID playerId) {
+        if (playerId == null) {
+            return null;
+        }
+        CachedClientGui cached = LAST_CLIENT_GUI.get(playerId);
+        if (cached == null || (System.currentTimeMillis() - cached.tsMs()) > 3_500L) {
+            return null;
+        }
+        return cached.json();
+    }
+
+    public static void requestClientGuiTelemetry(
+                                                 @Nullable ServerPlayer player,
+                                                 long timeoutMs,
+                                                 Consumer<JsonObject> onComplete) {
+        if (onComplete == null) {
+            return;
+        }
+        if (player == null || player.getServer() == null || !player.getServer().isRunning() ||
+                player.connection == null || player instanceof FakePlayer) {
+            onComplete.accept(new JsonObject());
+            return;
+        }
+        int reqId = NEXT_REQUEST_ID.getAndIncrement();
+        if (reqId <= 0) {
+            NEXT_REQUEST_ID.set(1);
+            reqId = NEXT_REQUEST_ID.getAndIncrement();
+        }
+        final int finalReqId = reqId;
+        MinecraftServer server = player.getServer();
+        long waitMs = Math.max(50L, timeoutMs);
+        ScheduledFuture<?> timeoutTask = FALLBACK_TIMER.schedule(() -> {
+            PendingGuiRequest expired = PENDING_GUI_REQUESTS.remove(finalReqId);
+            if (expired == null) {
+                return;
+            }
+            if (server.isRunning()) {
+                server.execute(() -> expired.callback().accept(new JsonObject()));
+            }
+        }, waitMs, TimeUnit.MILLISECONDS);
+        PENDING_GUI_REQUESTS.put(finalReqId, new PendingGuiRequest(player.getUUID(), onComplete, timeoutTask));
+        VisionNetwork.sendGuiTelemetryRequest(player, finalReqId);
+    }
+
+    public static void handleClientGuiTelemetryResponse(
+                                                        @Nullable ServerPlayer player,
+                                                        int requestId,
+                                                        @Nullable String rawJson) {
+        if (player == null) {
+            return;
+        }
+        JsonObject parsed = new JsonObject();
+        if (rawJson != null && !rawJson.isBlank()) {
+            try {
+                JsonElement el = JsonParser.parseString(rawJson);
+                if (el != null && el.isJsonObject()) {
+                    parsed = el.getAsJsonObject();
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (!parsed.entrySet().isEmpty()) {
+            LAST_CLIENT_GUI.put(player.getUUID(), new CachedClientGui(parsed, System.currentTimeMillis()));
+        }
+        if (requestId > 0) {
+            PendingGuiRequest pending = PENDING_GUI_REQUESTS.remove(requestId);
+            if (pending != null) {
+                if (pending.timeoutTask() != null) {
+                    pending.timeoutTask().cancel(false);
+                }
+                pending.callback().accept(parsed);
+            }
+        }
     }
 
     /** Явный запрос посмотреть экран/базу, не срабатывает на обычный чат («бог а привет», «посмотри в вики»). */
@@ -218,7 +394,7 @@ public final class ServerVisionAssembler {
                 DIRECT_LOOK_PHRASE.matcher(trimmed).find();
     }
 
-    /** Запрос кадра по триггеру из чата с автоматическим фоллбэком в обычный чат при таймауте клиента. */
+    /** Запрос кадра по триггеру из чата с Smart-Skip (если достаточно данных) и фоллбэком при таймауте. */
     public static void requestFromChat(ServerPlayer player, String message) {
         if (player == null || player.getServer() == null) {
             return;
@@ -226,6 +402,29 @@ public final class ServerVisionAssembler {
         if (!ObserverConfig.ENABLED.get()) {
             return;
         }
+        requestClientGuiTelemetry(player, 300L, clientGui -> {
+            if (player.hasDisconnected() || player.getServer() == null || !player.getServer().isRunning()) {
+                return;
+            }
+            if (decideVisionMode(message, clientGui, false) == VisionMode.DATA_ONLY) {
+                SkufAddon.LOGGER.info(
+                        "[Observer/Vision] Smart-Skip DATA_ONLY for {}: '{}'",
+                        player.getGameProfile().getName(),
+                        message.trim());
+                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, message);
+                mergeClientGui(snapshot, clientGui);
+                JsonObject payload = new JsonObject();
+                payload.addProperty("message", message);
+                payload.addProperty("smart_skip", true);
+                payload.add("guide_snapshot", snapshot);
+                ObserverHttpClient.sendEventAndAnnounce(player.getServer(), player, "chat", payload, false, true);
+                return;
+            }
+            dispatchChatScreenshotRequest(player, message);
+        });
+    }
+
+    private static void dispatchChatScreenshotRequest(ServerPlayer player, String message) {
         long now = System.currentTimeMillis();
         Long last = LAST_VISION_MS.get(player.getUUID());
         if (last != null && (now - last) < cooldownMs) {
@@ -372,6 +571,7 @@ public final class ServerVisionAssembler {
         MinecraftServer server = player.getServer();
         String effCaption = res.caption();
         byte[] jpeg = res.jpegBytes();
+        JsonObject cachedGui = getRecentClientGui(player.getUUID());
         if (effCaption.startsWith(LIVE_CALL_PREFIX)) {
             BiConsumer<byte[], JsonObject> cb = LIVE_CALL_CALLBACKS.remove(res.requestId());
             if (cb != null) {
@@ -380,6 +580,7 @@ public final class ServerVisionAssembler {
                         return;
                     }
                     JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, "live_call");
+                    mergeClientGui(snapshot, cachedGui);
                     cb.accept(jpeg, snapshot);
                 });
             }
@@ -399,11 +600,13 @@ public final class ServerVisionAssembler {
                         new DmChatNetwork.DmEntry(0L, false, false, nowSec, dmShown),
                         true);
                 JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, cleanCap);
+                mergeClientGui(snapshot, cachedGui);
                 ObserverHttpClient.sendPrivateVisionEvent(server, player, cleanCap, jpeg, snapshot);
                 return;
             }
             if (peek != null) {
                 JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, peek.reason());
+                mergeClientGui(snapshot, cachedGui);
                 ObserverHttpClient.sendAutoPeekVisionEvent(
                         server,
                         player,
@@ -414,6 +617,7 @@ public final class ServerVisionAssembler {
                 return;
             }
             JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, effCaption);
+            mergeClientGui(snapshot, cachedGui);
             ObserverHttpClient.sendVisionEvent(server, player, effCaption, jpeg, snapshot);
         });
     }

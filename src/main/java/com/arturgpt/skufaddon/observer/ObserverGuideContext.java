@@ -1,26 +1,42 @@
 package com.arturgpt.skufaddon.observer;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.common.machine.singleblock.tilt.SkufTiltRecipeLogic;
 
 import com.gregtechceu.gtceu.api.GTValues;
+import com.gregtechceu.gtceu.api.blockentity.MetaMachineBlockEntity;
+import com.gregtechceu.gtceu.api.capability.forge.GTCapability;
 import com.gregtechceu.gtceu.api.capability.recipe.FluidRecipeCapability;
 import com.gregtechceu.gtceu.api.capability.recipe.ItemRecipeCapability;
+import com.gregtechceu.gtceu.api.machine.MetaMachine;
+import com.gregtechceu.gtceu.api.machine.TieredEnergyMachine;
+import com.gregtechceu.gtceu.api.machine.feature.IRecipeLogicMachine;
+import com.gregtechceu.gtceu.api.machine.feature.ITieredMachine;
+import com.gregtechceu.gtceu.api.machine.multiblock.MultiblockControllerMachine;
+import com.gregtechceu.gtceu.api.machine.trait.RecipeLogic;
 import com.gregtechceu.gtceu.api.recipe.GTRecipe;
 import com.gregtechceu.gtceu.api.recipe.RecipeHelper;
 import com.gregtechceu.gtceu.api.recipe.content.Content;
 import com.gregtechceu.gtceu.api.recipe.ingredient.FluidIngredient;
 import com.gregtechceu.gtceu.api.recipe.ingredient.SizedIngredient;
 
+import com.lowdragmc.lowdraglib.gui.modular.ModularUI;
+import com.lowdragmc.lowdraglib.gui.modular.ModularUIContainer;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Sheep;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.CraftingRecipe;
@@ -38,6 +54,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.fluids.FluidStack;
+import net.minecraftforge.fluids.capability.IFluidHandler;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -205,6 +222,206 @@ public final class ObserverGuideContext {
         if (nearbyMachines.size() > 0) {
             snap.add("nearby_machines", nearbyMachines);
         }
+
+        JsonObject vitals = captureVitals(player);
+        if (vitals != null) {
+            snap.add("vitals", vitals);
+        }
+        JsonObject openContainer = captureOpenContainer(player);
+        if (openContainer != null) {
+            snap.add("open_container", openContainer);
+        }
+    }
+
+    private static JsonObject captureVitals(ServerPlayer player) {
+        try {
+            JsonObject vit = new JsonObject();
+            vit.addProperty("hp", Math.round(player.getHealth() * 10.0) / 10.0);
+            vit.addProperty("max_hp", Math.round(player.getMaxHealth() * 10.0) / 10.0);
+            vit.addProperty("food", player.getFoodData().getFoodLevel());
+            vit.addProperty("armor", player.getArmorValue());
+            if (player.isOnFire()) {
+                vit.addProperty("on_fire", true);
+            }
+            if (player.isInLava()) {
+                vit.addProperty("in_lava", true);
+            }
+            if (player.isUnderWater()) {
+                vit.addProperty("underwater", true);
+            }
+            if (player.isPassenger()) {
+                vit.addProperty("riding", true);
+            }
+            if (player.isCrouching()) {
+                vit.addProperty("crouching", true);
+            }
+            JsonArray effs = new JsonArray();
+            for (MobEffectInstance inst : player.getActiveEffects()) {
+                if (effs.size() >= 6) {
+                    break;
+                }
+                JsonObject eObj = new JsonObject();
+                eObj.addProperty("name", inst.getEffect().getDisplayName().getString());
+                eObj.addProperty("sec", Math.max(0, inst.getDuration() / 20));
+                effs.add(eObj);
+            }
+            if (effs.size() > 0) {
+                vit.add("effects", effs);
+            }
+            return vit;
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer] vitals capture skipped: {}", t.toString());
+            return null;
+        }
+    }
+
+    private static JsonObject captureOpenContainer(ServerPlayer player) {
+        try {
+            AbstractContainerMenu menu = player.containerMenu;
+            if (menu == null || menu == player.inventoryMenu) {
+                return null;
+            }
+            JsonObject obj = new JsonObject();
+            try {
+                ResourceLocation menuKey = ForgeRegistries.MENU_TYPES.getKey(menu.getType());
+                if (menuKey != null) {
+                    obj.addProperty("menu_type", menuKey.toString());
+                }
+            } catch (Throwable ignored) {
+                obj.addProperty("menu_type", menu.getClass().getSimpleName());
+            }
+
+            ItemStack carried = menu.getCarried();
+            if (!carried.isEmpty()) {
+                obj.add("carried", describeItem(carried));
+            }
+
+            JsonArray slots = new JsonArray();
+            var playerInv = player.getInventory();
+            int limit = Math.min(menu.slots.size(), 96);
+            for (int i = 0; i < limit && slots.size() < 18; i++) {
+                Slot slot = menu.slots.get(i);
+                if (slot == null || slot.container == playerInv || !slot.hasItem()) {
+                    continue;
+                }
+                ItemStack st = slot.getItem();
+                JsonObject sObj = new JsonObject();
+                sObj.addProperty("slot", i);
+                sObj.addProperty("name", formatStackLabel(st));
+                sObj.addProperty("count", st.getCount());
+                slots.add(sObj);
+            }
+            if (slots.size() > 0) {
+                obj.add("slots", slots);
+            }
+
+            if (menu instanceof ModularUIContainer mui) {
+                ModularUI ui = mui.getModularUI();
+                if (ui != null && ui.holder instanceof MetaMachine machine) {
+                    JsonObject gt = captureGtMachineState(machine);
+                    if (gt != null) {
+                        obj.add("gt_machine", gt);
+                    }
+                }
+            }
+            return obj;
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer] open_container capture skipped: {}", t.toString());
+            return null;
+        }
+    }
+
+    private static JsonObject captureGtMachineState(MetaMachine machine) {
+        if (machine == null) {
+            return null;
+        }
+        try {
+            JsonObject obj = new JsonObject();
+            BlockState bs = machine.getBlockState();
+            if (bs != null) {
+                obj.addProperty("name", bs.getBlock().getName().getString());
+            }
+            if (machine instanceof ITieredMachine tiered) {
+                int tier = tiered.getTier();
+                String tierName = (tier >= 0 && tier < GTValues.VN.length) ? GTValues.VN[tier] : ("T" + tier);
+                obj.addProperty("tier", tierName);
+            }
+            if (machine instanceof MultiblockControllerMachine multi) {
+                obj.addProperty("is_formed", multi.isFormed());
+            }
+            if (machine instanceof IRecipeLogicMachine rlm) {
+                RecipeLogic logic = rlm.getRecipeLogic();
+                if (logic != null) {
+                    RecipeLogic.Status status = logic.getStatus();
+                    obj.addProperty("status", status != null ? status.name() : "UNKNOWN");
+                    if (status == RecipeLogic.Status.WAITING) {
+                        Component waiting = logic.getWaitingReason();
+                        if (waiting != null && !waiting.getString().isBlank()) {
+                            obj.addProperty("waiting_reason", waiting.getString());
+                        }
+                    }
+                    if (status == RecipeLogic.Status.WORKING) {
+                        obj.addProperty("progress_pct", (int) Math.round(logic.getProgressPercent() * 100.0));
+                    }
+                    GTRecipe lastRecipe = logic.getLastRecipe();
+                    if (lastRecipe != null && lastRecipe.recipeType != null &&
+                            lastRecipe.recipeType.registryName != null) {
+                        List<ItemStack> outs = extractGtItems(lastRecipe.getOutputContents(ItemRecipeCapability.CAP));
+                        List<String> outFluids = extractGtFluids(
+                                lastRecipe.getOutputContents(FluidRecipeCapability.CAP));
+                        String recipeDesc = !outs.isEmpty() ? formatStackLabel(outs.get(0)) :
+                                (!outFluids.isEmpty() ? outFluids.get(0) :
+                                        lastRecipe.recipeType.registryName.getPath());
+                        obj.addProperty("recipe", recipeDesc);
+                    }
+                    // Strictly expose ONLY facade tilt (never hiddenTilt!)
+                    if (logic instanceof SkufTiltRecipeLogic tiltLogic) {
+                        int facadeTilt = tiltLogic.getTiltLevel();
+                        if (facadeTilt > 0) {
+                            obj.addProperty("facade_tilt", facadeTilt);
+                        }
+                    }
+                }
+            }
+
+            if (machine instanceof TieredEnergyMachine tem && tem.energyContainer != null) {
+                obj.addProperty("energy_stored", tem.energyContainer.getEnergyStored());
+                obj.addProperty("energy_capacity", tem.energyContainer.getEnergyCapacity());
+            } else if (machine.getHolder() != null) {
+                machine.getHolder().self().getCapability(GTCapability.CAPABILITY_ENERGY_CONTAINER).ifPresent(ec -> {
+                    obj.addProperty("energy_stored", ec.getEnergyStored());
+                    obj.addProperty("energy_capacity", ec.getEnergyCapacity());
+                });
+            }
+
+            if (machine.getHolder() != null) {
+                machine.getHolder().self().getCapability(ForgeCapabilities.FLUID_HANDLER).ifPresent(fh -> {
+                    JsonArray fluids = collectFluidTanks(fh, 6);
+                    if (fluids.size() > 0) {
+                        obj.add("fluids", fluids);
+                    }
+                });
+            }
+            return obj;
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer] gt_machine capture skipped: {}", t.toString());
+            return null;
+        }
+    }
+
+    private static JsonArray collectFluidTanks(IFluidHandler handler, int limit) {
+        JsonArray arr = new JsonArray();
+        int tanks = Math.min(handler.getTanks(), 16);
+        for (int i = 0; i < tanks && arr.size() < limit; i++) {
+            FluidStack fs = handler.getFluidInTank(i);
+            if (fs != null && !fs.isEmpty()) {
+                JsonObject fObj = new JsonObject();
+                fObj.addProperty("name", fs.getDisplayName().getString());
+                fObj.addProperty("amount_mb", fs.getAmount());
+                arr.add(fObj);
+            }
+        }
+        return arr;
     }
 
     private static String formatStackLabel(ItemStack stack) {
@@ -278,6 +495,14 @@ public final class ObserverGuideContext {
                 obj.addProperty("id", key.toString());
             }
             obj.addProperty("name", state.getBlock().getName().getString());
+
+            BlockEntity be = player.level().getBlockEntity(pos);
+            if (be instanceof MetaMachineBlockEntity mmbe) {
+                JsonObject gt = captureGtMachineState(mmbe.getMetaMachine());
+                if (gt != null) {
+                    obj.add("gt_machine", gt);
+                }
+            }
 
             if (includeContents) {
                 JsonArray contents = captureBlockContents(player, pos, state);

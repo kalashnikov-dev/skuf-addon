@@ -170,3 +170,68 @@ def test_events_endpoint_wires_guide_snapshot_into_boga_guide_context(monkeypatc
     assert "guide_snapshot" not in user_prompt
 
 
+
+
+def _rich_snapshot() -> dict:
+    return {
+        "vitals": {
+            "hp": 8.0,
+            "max_hp": 20.0,
+            "food": 6,
+            "armor": 10,
+            "on_fire": True,
+            "effects": [{"name": "Отравление", "sec": 12}],
+        },
+        "looking_at": {
+            "id": "gtceu:lv_macerator",
+            "name": "Макератор (LV)",
+            "gt_machine": {
+                "name": "Макератор (LV)",
+                "tier": "LV",
+                "status": "WAITING",
+                "waiting_reason": "Не хватает энергии",
+                "energy_stored": 0,
+                "energy_capacity": 512,
+                "fluids": [{"name": "Вода", "amount_mb": 1000}],
+                "facade_tilt": 35,
+            },
+        },
+        "open_container": {
+            "menu_type": "minecraft:generic_9x3",
+            "carried": {"name": "Алмаз", "count": 2},
+            "slots": [{"slot": 0, "name": "Уголь", "count": 12}],
+        },
+        "client_gui": {
+            "camera": "third_person_back",
+            "screen_open": True,
+            "screen_title": "Сундук",
+            "known_gui": True,
+            "hovered_slot": {"name": "Уголь", "count": 12, "tooltip": ["Топливо"]},
+            "jei": {
+                "hovered_ingredient": {"name": "Скуфитовый слиток"},
+                "recipe_screen_open": True,
+                "search_text": "скуфит",
+            },
+        },
+    }
+
+
+def test_game_guide_formats_vitals_gt_machine_open_container_and_client_gui() -> None:
+    from app.guide import GameGuide
+
+    ctx = GameGuide().build_guide_context("почему станок не работает", _rich_snapshot())
+    assert "HP 8" in ctx and "еда 6" in ctx and "горит" in ctx and "Отравление" in ctx
+    assert "LV" in ctx and "WAITING" in ctx and "Не хватает энергии" in ctx
+    assert "Вода" in ctx and "35" in ctx
+    assert "Алмаз" in ctx and "Уголь" in ctx
+    assert "третьего лица" in ctx
+    assert "Сундук" in ctx and "Топливо" in ctx
+    assert "Скуфитовый слиток" in ctx and "скуфит" in ctx
+
+
+def test_format_scene_telemetry_includes_camera_and_machine_status() -> None:
+    from app.guide import format_scene_telemetry
+
+    _biome, _look, _pos, scene = format_scene_telemetry(_rich_snapshot())
+    assert "третьего лица" in scene
+    assert "WAITING" in scene
