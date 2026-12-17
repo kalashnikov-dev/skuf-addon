@@ -1,6 +1,6 @@
 # ArthurTech / SkufAddon — План Сезона 1 (Steam → IV)
 
-> **Статус:** активный рабочий план (принят 2026-12-14). Заменяет как точку входа старый 800-строчный [roadmap.md](roadmap.md) и 10-тировый [masterplan.md](masterplan.md).  
+> **Статус:** активный рабочий план (принят 2026-12-14). Заменяет как точку входа старые [archive/roadmap.md](archive/roadmap.md) и [archive/masterplan.md](archive/masterplan.md).  
 > **Окно:** ~4 недели (перерыв до нового акта Valorant). **База:** GregTech Community Pack Modern `1.14.5` (`GTCEu 7.5.1`, `Forge 1.20.1`).
 
 ## 1. Цель и модель релиза

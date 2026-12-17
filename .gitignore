@@ -37,6 +37,7 @@ run-data/
 /src/generated/resources/.cache/*
 
 # local reference / notes
+docs/*.local.md
 .tmp-gtceu-src/
 .tmp-gt/
 mds/
