@@ -158,13 +158,20 @@ def _setup_test_app_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
 
 
 class _FakeCallLiveSession:
-    def __init__(self, *, script: list[Any] | None = None, hold_open: asyncio.Event | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        script: list[Any] | None = None,
+        after_tool_script: list[Any] | None = None,
+        hold_open: asyncio.Event | None = None,
+    ) -> None:
         self.sent_audio: list[bytes] = []
         self.sent_video: list[bytes] = []
         self.audio_stream_ends: int = 0
         self.client_contents: list[tuple[str, bool]] = []
         self.tool_responses: list[Any] = []
         self._incoming: asyncio.Queue[Any] = asyncio.Queue()
+        self._after_tool: list[Any] = list(after_tool_script or [])
         self._hold_open = hold_open
         for item in script or []:
             self._incoming.put_nowait(item)
@@ -189,6 +196,10 @@ class _FakeCallLiveSession:
 
     async def send_tool_response(self, *, function_responses: Any) -> None:
         self.tool_responses.extend(function_responses)
+        if self._after_tool:
+            for item in self._after_tool:
+                self._incoming.put_nowait(item)
+            self._after_tool.clear()
 
     def push_server_msg(self, msg: Any) -> None:
         self._incoming.put_nowait(msg)
@@ -222,7 +233,9 @@ def test_ws_voice_call_full_duplex_tools_interrupted_and_hangup(
                 session_resumption_update=None,
                 go_away=None,
             ),
-            # 2. Server delivers input/output transcriptions + audio + turn_complete
+        ],
+        after_tool_script=[
+            # 2. Server delivers input/output transcriptions + audio + turn_complete after tool response
             SimpleNamespace(
                 server_content=SimpleNamespace(
                     model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=out_pcm))]),
@@ -248,7 +261,7 @@ def test_ws_voice_call_full_duplex_tools_interrupted_and_hangup(
                 session_resumption_update=None,
                 go_away=None,
             ),
-        ]
+        ],
     )
 
     fake_client = SimpleNamespace(
@@ -576,6 +589,8 @@ def test_ws_voice_call_look_at_screen_tool_sends_video_frame(
                 session_resumption_update=None,
                 go_away=None,
             ),
+        ],
+        after_tool_script=[
             SimpleNamespace(
                 server_content=SimpleNamespace(
                     model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=b"\x05\x06" * 480))]),
@@ -588,7 +603,7 @@ def test_ws_voice_call_look_at_screen_tool_sends_video_frame(
                 session_resumption_update=None,
                 go_away=None,
             ),
-        ]
+        ],
     )
     fake_client = SimpleNamespace(
         aio=SimpleNamespace(live=SimpleNamespace(connect=lambda *, model, config: fake_sess))
