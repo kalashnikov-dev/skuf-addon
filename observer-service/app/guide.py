@@ -27,10 +27,21 @@ _GUIDE_QUERY_RE = re.compile(
     r"|где\s+(?:копат|найти|взят|искат|квест|рецепт|руда)"
     r"|что\s+(?:это|делат|дальше|нужно|такое|тут)"
     r"|че\s+(?:делат|тут|с\s+этим|с\s+этой|дальше|за\s+блок|за\s+штук)"
-    r"|в\s+сундук\w*|зачем\s+нуж|из\s+чего|рецепт|крафт|квест\w*|скуфит\w*|похуит\w*|жижняк\w*"
-    r"|нормис|честн\w*\s+стал|чпу|jei|emi|грегтех|gtceu|вольтаж|напряжен|помоги\b))",
+    r"|в\s+сундук\w*|зачем\s+нуж|из\s+чего|рецепт|крафт|квест\w*|прогресс\w*|глав[аыеу]?|тир[аы]?"
+    r"|скуфит\w*|похуит\w*|жижняк\w*|нормис|честн\w*\s+стал|чпу|jei|emi|грегтех|gtceu|вольтаж|напряжен"
+    r"|помоги\b|lv\b|mv\b|hv\b|ev\b|luv\b|zpm\b|uhv\b))",
     re.IGNORECASE,
 )
+
+_QUEST_TOPIC_RE = re.compile(
+    r"(?:квест\w*|прогресс\w*|глав[аыеу]?|тир[аы]?|эпох\w*|ветк[аиу]?|\b(?:lv|mv|hv|ev|iv|luv|zpm|uv|uhv)\b)",
+    re.IGNORECASE,
+)
+_PROGRESSION_ASK_RE = re.compile(
+    r"(?:прогресс\w*|дальше|после|потом|начин\w*|с\s+чего|следующ\w*|ещ[её]|глав\w*|тир\w*|этап\w*|ветк\w*)",
+    re.IGNORECASE,
+)
+_TIER_CODE_RE = re.compile(r"\b(steam|lv|mv|hv|ev|iv|luv|zpm|uv|uhv)\b", re.IGNORECASE)
 
 _STOP_WORDS = {
     "как", "что", "где", "куда", "кто", "или", "это", "этим", "этой", "про", "для",
@@ -203,6 +214,7 @@ class GameGuide:
         self.chapters: list[dict[str, Any]] = []
         self.quests: list[dict[str, Any]] = []
         self.quests_by_id: dict[str, dict[str, Any]] = {}
+        self.quests_by_chapter: dict[int, list[dict[str, Any]]] = {}
         self.basics: list[dict[str, Any]] = []
         self._load()
 
@@ -212,9 +224,17 @@ class GameGuide:
             return
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            self.chapters = list(data.get("chapters") or [])
+            self.chapters = sorted(
+                list(data.get("chapters") or []),
+                key=lambda ch: int(ch.get("order_index", 0) or 0),
+            )
             self.quests = list(data.get("quests") or [])
             self.quests_by_id = {str(q.get("id") or ""): q for q in self.quests if q.get("id")}
+            grouped: dict[int, list[dict[str, Any]]] = {}
+            for q in self.quests:
+                ord_key = int(q.get("chapter_order", 0) or 0)
+                grouped.setdefault(ord_key, []).append(q)
+            self.quests_by_chapter = grouped
             self.basics = list(data.get("basics") or [])
         except Exception:
             logger.exception("Failed to load game_guide.json from %s", self.path)
@@ -241,8 +261,11 @@ class GameGuide:
             q_items = {str(t.get("item") or "").lower() for t in (q.get("tasks") or []) if t.get("item")}
             if item_ids and (q_items & item_ids):
                 score += 12
+            ch_title = str(q.get("chapter_title") or "")
             hay = _norm(
-                q.get("title", "")
+                ch_title
+                + " "
+                + q.get("title", "")
                 + " "
                 + q.get("subtitle", "")
                 + " "
@@ -257,6 +280,67 @@ class GameGuide:
                 scored.append((score, q))
         scored.sort(key=lambda x: (x[0], -int(x[1].get("chapter_order", 0))), reverse=True)
         return [q for _, q in scored[:limit]]
+
+    def _build_progression_lines(
+        self,
+        query: str,
+        ftb: dict[str, Any] | None,
+        frontier_ids: set[str],
+    ) -> list[str]:
+        chapters = list(getattr(self, "chapters", []) or [])
+        if not chapters:
+            return []
+        has_ftb = isinstance(ftb, dict) and bool(ftb.get("frontier") or ftb.get("current_chapter"))
+        q_text = query or ""
+        if not has_ftb and not _QUEST_TOPIC_RE.search(q_text):
+            return []
+
+        cur_title = str((ftb or {}).get("current_chapter") or "").strip()
+        cur_order = -1
+        ladder_parts: list[str] = []
+        for ch in chapters:
+            title = str(ch.get("title") or ch.get("id") or "")
+            cnt = int(ch.get("quest_count") or 0)
+            ord_idx = int(ch.get("order_index", 0) or 0)
+            mark = " [сейчас тут]" if cur_title and title.lower() == cur_title.lower() else ""
+            if mark:
+                cur_order = ord_idx
+            ladder_parts.append(f"{ord_idx + 1}. {title} ({cnt}){mark}")
+
+        out = ["Прогрессия глав мода (от старта к финалу): " + " → ".join(ladder_parts)]
+
+        tier_hits = {m.group(1).lower() for m in _TIER_CODE_RE.finditer(q_text)}
+        wants_progression = bool(_PROGRESSION_ASK_RE.search(q_text))
+        if not tier_hits and not wants_progression:
+            return out
+
+        by_ch = getattr(self, "quests_by_chapter", {}) or {}
+        milestone_lines: list[str] = []
+        if tier_hits:
+            for ch in chapters:
+                title = str(ch.get("title") or "")
+                lead_tier = title.split("-", 1)[0].strip().lower()
+                if lead_tier not in tier_hits:
+                    continue
+                ord_idx = int(ch.get("order_index", 0) or 0)
+                ch_quests = [q for q in by_ch.get(ord_idx, []) if str(q.get("id") or "") not in frontier_ids]
+                for q in ch_quests[:3]:
+                    milestone_lines.append(self._format_quest_brief(q))
+        else:
+            start_order = max(0, cur_order)
+            for ch in chapters:
+                ord_idx = int(ch.get("order_index", 0) or 0)
+                if ord_idx < start_order or ord_idx > 5:
+                    continue
+                ch_quests = [q for q in by_ch.get(ord_idx, []) if str(q.get("id") or "") not in frontier_ids]
+                if ch_quests:
+                    milestone_lines.append(self._format_quest_brief(ch_quests[0]))
+                    if ord_idx == start_order + 1 and len(ch_quests) > 1:
+                        milestone_lines.append(self._format_quest_brief(ch_quests[-1]))
+
+        if milestone_lines:
+            out.append("Ключевые квесты следующих этапов:\n  - " + "\n  - ".join(milestone_lines))
+        return out
 
     def _format_quest_brief(self, q: dict[str, Any]) -> str:
         desc = " ".join(q.get("description") or [])
@@ -397,6 +481,8 @@ class GameGuide:
                     else:
                         f_items.append(f"{fq.get('title', qid)} ({fq.get('chapter', '')})")
                 lines.append("Открытые прямо сейчас квесты (следующий шаг):\n  - " + "\n  - ".join(f_items))
+
+        lines.extend(self._build_progression_lines(query, ftb if isinstance(ftb, dict) else None, frontier_ids))
 
         # Live RecipeManager recipes (vanilla + GTCEu GTRecipe)
         recipes = snap.get("recipes") or []

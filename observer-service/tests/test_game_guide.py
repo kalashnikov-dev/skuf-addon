@@ -229,6 +229,49 @@ def test_game_guide_formats_vitals_gt_machine_open_container_and_client_gui() ->
     assert "Скуфитовый слиток" in ctx and "скуфит" in ctx
 
 
+def test_game_guide_progression_includes_chapters_beyond_steam() -> None:
+    from app.guide import GameGuide, is_guide_query
+
+    assert is_guide_query("какая прогрессия в LV и что дальше после steam?") is True
+
+    guide = GameGuide()
+    steam_snap = {
+        "ftb_quests": {
+            "current_chapter": "Steam - Грязный двор",
+            "completed_count": 0,
+            "total_count": 51,
+            "frontier": [{"id": "49C5E0626E9485DA", "title": "1.1 · Скуфит из земли", "chapter": "Steam - Грязный двор"}],
+        }
+    }
+    ctx_prog = guide.build_guide_context(
+        "подскажи с каких квестов начинать и какая по ним прогрессия",
+        steam_snap,
+    )
+    assert "Steam - Грязный двор" in ctx_prog
+    assert "LV - ЧПУ-станкчанин" in ctx_prog
+    assert "MV - Разрабская неоднозначность" in ctx_prog
+    assert "HV - Челябинский Провал" in ctx_prog
+    assert "EV - Сауна Егора" in ctx_prog
+    assert "IV - Абсолютный Похуизм" in ctx_prog
+    assert "2.1 · Тлеющий Пукан" in ctx_prog
+    assert "3.1 · Первый Похуит" in ctx_prog
+
+    # Follow-up without explicit keywords like 'прогрессия' still surfaces next chapters
+    ctx_followup = guide.build_guide_context("посерчи какие еще квесты после этго", steam_snap)
+    assert "LV - ЧПУ-станкчанин" in ctx_followup
+    assert "2.1 · Тлеющий Пукан" in ctx_followup
+
+    # Specific tier lookup works even without FTB snapshot
+    ctx_mv = guide.build_guide_context("какие квесты в MV и HV?")
+    assert "3.1 · Первый Похуит" in ctx_mv
+    assert "4.1 · Запиздош-мейнфрейм" in ctx_mv
+
+    # Routine non-quest queries stay clean without injecting full chapter tree
+    ctx_scene = guide.build_guide_context("какие животные рядом", {"nearby_entities": []})
+    assert "Прогрессия глав" not in ctx_scene
+
+
+
 def test_format_scene_telemetry_includes_camera_and_machine_status() -> None:
     from app.guide import format_scene_telemetry
 
