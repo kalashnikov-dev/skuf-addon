@@ -10,8 +10,10 @@ import dev.architectury.event.EventResult;
 import dev.ftb.mods.ftbquests.events.ObjectCompletedEvent;
 import dev.ftb.mods.ftbquests.quest.Chapter;
 import dev.ftb.mods.ftbquests.quest.Quest;
+import dev.ftb.mods.ftbquests.quest.QuestObjectBase;
 import dev.ftb.mods.ftbquests.quest.ServerQuestFile;
 import dev.ftb.mods.ftbquests.quest.TeamData;
+import dev.ftb.mods.ftbquests.util.TextUtils;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -59,7 +61,7 @@ final class FtbQuestsBridge {
         if (actor == null || actor.getServer() == null) {
             return;
         }
-        String chTitle = chapter.getTitle().getString();
+        String chTitle = serverSafeTitle(chapter);
         JsonObject payload = new JsonObject();
         payload.addProperty("kind", "chapter");
         payload.addProperty("chapter_title", chTitle);
@@ -88,9 +90,9 @@ final class FtbQuestsBridge {
         if (actor == null || actor.getServer() == null) {
             return;
         }
-        String qTitle = quest.getTitle().getString();
+        String qTitle = serverSafeTitle(quest);
         Chapter ch = quest.getChapter();
-        String chTitle = ch != null ? ch.getTitle().getString() : "";
+        String chTitle = ch != null ? serverSafeTitle(ch) : "";
 
         JsonObject payload = new JsonObject();
         payload.addProperty("kind", "quest");
@@ -111,6 +113,20 @@ final class FtbQuestsBridge {
                 ObserverHttpClient.EventPriority.NOTABLE,
                 actor.blockPosition(),
                 actor.level().dimension().location().toString());
+    }
+
+    private static String serverSafeTitle(QuestObjectBase obj) {
+        // QuestObjectBase#getTitle() and #getAltTitle() are @OnlyIn(Dist.CLIENT) in FTB Quests 2001.4.17,
+        // so Forge strips them on dedicated servers. getRawTitle() and TextUtils#parseRawText are server-safe.
+        String raw = obj.getRawTitle();
+        if (raw != null && !raw.isEmpty()) {
+            try {
+                return TextUtils.parseRawText(raw).getString();
+            } catch (Throwable ignored) {
+                return raw;
+            }
+        }
+        return obj.getCodeString();
     }
 
     private static boolean isMilestoneQuest(Quest quest) {
@@ -148,7 +164,7 @@ final class FtbQuestsBridge {
             JsonArray frontier = new JsonArray();
 
             for (Chapter chapter : file.getAllChapters()) {
-                String chTitle = chapter.getTitle().getString();
+                String chTitle = serverSafeTitle(chapter);
                 for (Quest quest : chapter.getQuests()) {
                     if (quest.isOptional()) {
                         continue;
@@ -164,7 +180,7 @@ final class FtbQuestsBridge {
                             JsonObject qObj = new JsonObject();
                             qObj.addProperty("id", quest.getCodeString());
                             qObj.addProperty("chapter", chTitle);
-                            qObj.addProperty("title", quest.getTitle().getString());
+                            qObj.addProperty("title", serverSafeTitle(quest));
                             frontier.add(qObj);
                         }
                     }
@@ -175,7 +191,7 @@ final class FtbQuestsBridge {
                 return null;
             }
             if (currentChapter == null && !file.getAllChapters().isEmpty()) {
-                currentChapter = file.getAllChapters().get(file.getAllChapters().size() - 1).getTitle().getString();
+                currentChapter = serverSafeTitle(file.getAllChapters().get(file.getAllChapters().size() - 1));
             }
 
             JsonObject out = new JsonObject();

@@ -677,6 +677,39 @@ def test_chat_arriving_during_voice_stt_coalesces_into_single_turn(monkeypatch, 
         assert len(seen_prompts) == 1 and "456" in seen_prompts[0]
         assert any(ev.get("type") == "text" for ev in voice_events)
 
+        # Safety check: if voice STT triggers vision_trigger after absorbing chat, chat is flushed before done
+        seen_prompts.clear()
+        stt_entered.clear()
+        release_stt.clear()
+        stt_reply[0] = "артур посмотри на мою базу"
+        voice_events.clear()
+        t_voice3 = threading.Thread(target=run_voice)
+        t_voice3.start()
+        assert stt_entered.wait(timeout=3.0)
+        chat_resp3 = client.post(
+            "/events",
+            json={
+                "online_players": ["Arsen"],
+                "events": [
+                    {
+                        "event_id": "chat-789",
+                        "timestamp": time.time(),
+                        "player": "Arsen",
+                        "type": "chat",
+                        "payload": {"message": "789"},
+                    }
+                ],
+            },
+        )
+        assert chat_resp3.status_code == 200 and chat_resp3.json()["comment"] is None
+        release_stt.set()
+        t_voice3.join(timeout=5.0)
+        assert len(seen_prompts) == 1 and "789" in seen_prompts[0]
+        ev_types = [ev.get("type") for ev in voice_events]
+        assert voice_events[0].get("reason") == "vision_trigger"
+        assert "text" in ev_types and "done" in ev_types
+        assert ev_types.index("text") < ev_types.index("done")
+
     get_pipeline.cache_clear()
     get_rag_settings.cache_clear()
 

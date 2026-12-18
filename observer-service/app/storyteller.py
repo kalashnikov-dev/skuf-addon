@@ -868,7 +868,9 @@ def extract_prank_orders_with_llm(
             turns_lines.append(f"- {pl}: {tx[:180]}")
     history_block = "\n".join(turns_lines) if turns_lines else "(пусто)"
     players_csv = ", ".join(p.strip() for p in online_players if p and p.strip()) or requester
-    effects_csv = ", ".join(sorted(WORLD_CATALOG.keys()))
+    effects_csv = "; ".join(
+        f"{k} ({meta.get('desc_ru', '')})" for k, meta in sorted(WORLD_CATALOG.items())
+    )
 
     sys_msg = (
         "Ты строгий NLU-парсер игровых команд для аддона Minecraft. Возвращай ТОЛЬКО JSON-объект без пояснений.\n"

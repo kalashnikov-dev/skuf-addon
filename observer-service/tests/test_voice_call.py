@@ -146,6 +146,18 @@ def _setup_test_app_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     monkeypatch.setenv("VOICE_ENABLED", "true")
     monkeypatch.setenv("VOICE_STT_ENABLED", "false")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    for leaked_key in (
+        "KILO_API_KEY",
+        "OPENROUTER_API_KEY",
+        "NVIDIA_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "AZURE_OPENAI_API_KEY",
+        "EXTRACT_ROUTES",
+        "DREAM_ROUTES",
+        "VOICE_CALL_MODELS",
+    ):
+        monkeypatch.delenv(leaked_key, raising=False)
     monkeypatch.delenv("EVENTS_API_KEY", raising=False)
 
     from app import main as main_mod
@@ -864,6 +876,33 @@ def test_ws_voice_call_emits_world_action_on_prank_order(monkeypatch: pytest.Mon
         max_duration_sec=60.0,
     )
     monkeypatch.setattr(main_mod.VoiceCallManager, "from_env", lambda: mgr)
+
+    class _FakePrankRouter:
+        ready = True
+        routes = (SimpleNamespace(model_id="fake-nlu"),)
+
+        def complete(self, messages: list[dict[str, Any]], **kwargs: Any) -> SimpleNamespace:
+            return SimpleNamespace(
+                content=json.dumps(
+                    {
+                        "is_order": True,
+                        "cancel": False,
+                        "actions": [
+                            {
+                                "target": "self",
+                                "effect_id": "phantom_creeper",
+                                "unsupported_effect": "",
+                                "note_text": "",
+                                "trigger_type": "immediate",
+                                "trigger_param": "",
+                                "delay_sec": 0,
+                            }
+                        ],
+                    }
+                )
+            )
+
+    monkeypatch.setattr(main_mod.bog_arthur, "router", _FakePrankRouter())
 
     with TestClient(app) as client:
         with client.websocket_connect("/voice/call") as ws:

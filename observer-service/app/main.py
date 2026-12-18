@@ -3008,8 +3008,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             return
 
         if should_request_voice_screenshot(
-        stt_res.text, body.guide_snapshot, is_followup=(reason == "follow_up")
-    ):
+            stt_res.text, body.guide_snapshot, is_followup=(reason == "follow_up")
+        ):
             _safe_print(
                 f"[observer] /voice/input/stream {body.player}: vision_trigger ({stt_res.model}) -> {stt_res.text[:80]!r}",
                 flush=True,
@@ -3027,6 +3027,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     "stt_latency_ms": stt_res.latency_ms,
                 }
             )
+            for fl in await _flush_absorbed_chats_lines(absorbed_chats, online_for_flush, t_req0):
+                yield fl
             yield _ndjson_line(
                 {
                     "type": "done",
