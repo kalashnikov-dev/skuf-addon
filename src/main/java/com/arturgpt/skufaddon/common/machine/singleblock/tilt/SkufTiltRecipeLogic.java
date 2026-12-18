@@ -364,7 +364,9 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
                 gearExploded,
                 nearestSp != null ? nearestSp.getGameProfile().getName() : "none");
 
-        com.arturgpt.skufaddon.observer.ObserverEvents.recordServerMishap();
+        String mishapDetail = machineName + (cablesMelted > 0 ? " расплавила кабелей: " + cablesMelted :
+                (gearExploded > 0 ? " взорвала энергоблоков: " + gearExploded : " разряд тильта"));
+        com.arturgpt.skufaddon.observer.ObserverEvents.recordServerMishap(nearestSp, mishapDetail);
         ObserverHttpClient.sendWorldEvent(
                 sl.getServer(),
                 nearestSp,

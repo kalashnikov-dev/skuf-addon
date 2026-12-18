@@ -29,6 +29,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.stats.Stats;
 import net.minecraft.world.Container;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
@@ -181,6 +182,18 @@ public final class ObserverGuideContext {
     }
 
     private static void appendSceneTelemetry(ServerPlayer player, JsonObject snap) {
+        ItemStack mainHand = player.getMainHandItem();
+        if (!mainHand.isEmpty() && !snap.has("held_item")) {
+            snap.add("held_item", describeItem(mainHand));
+        }
+        try {
+            int ticksSinceRest = player.getStats().getValue(Stats.CUSTOM.get(Stats.TIME_SINCE_REST));
+            long daysSinceRest = ticksSinceRest / 24_000L;
+            if (daysSinceRest >= 1L) {
+                snap.addProperty("days_since_rest", daysSinceRest);
+            }
+        } catch (Throwable ignored) {}
+
         JsonArray hotbar = new JsonArray();
         for (int i = 0; i < 9; i++) {
             ItemStack st = player.getInventory().getItem(i);
@@ -634,6 +647,60 @@ public final class ObserverGuideContext {
             SkufAddon.LOGGER.debug("[Observer] nearby_machines skipped: {}", t.toString());
         }
         return toTopJsonArray(counts, limit);
+    }
+
+    /** Быстрый скан уже загруженных чанков на ближайший проблемный/тильтующий GT-станок (без спавна чанков). */
+    @javax.annotation.Nullable
+    public static String findDistressedNearbyMachine(ServerPlayer player, int radiusBlocks) {
+        if (player == null) {
+            return null;
+        }
+        try {
+            BlockPos pPos = player.blockPosition();
+            int minCx = (pPos.getX() - radiusBlocks) >> 4;
+            int maxCx = (pPos.getX() + radiusBlocks) >> 4;
+            int minCz = (pPos.getZ() - radiusBlocks) >> 4;
+            int maxCz = (pPos.getZ() + radiusBlocks) >> 4;
+            double maxSq = radiusBlocks * (double) radiusBlocks;
+
+            for (int cx = minCx; cx <= maxCx; cx++) {
+                for (int cz = minCz; cz <= maxCz; cz++) {
+                    LevelChunk chunk = player.level().getChunkSource().getChunkNow(cx, cz);
+                    if (chunk == null) {
+                        continue;
+                    }
+                    for (BlockEntity be : chunk.getBlockEntities().values()) {
+                        if (be.getBlockPos().distSqr(pPos) > maxSq || !(be instanceof MetaMachineBlockEntity mmbe)) {
+                            continue;
+                        }
+                        MetaMachine machine = mmbe.getMetaMachine();
+                        if (!(machine instanceof IRecipeLogicMachine rlm)) {
+                            continue;
+                        }
+                        RecipeLogic logic = rlm.getRecipeLogic();
+                        if (logic == null) {
+                            continue;
+                        }
+                        int facadeTilt = (logic instanceof SkufTiltRecipeLogic tiltLogic) ? tiltLogic.getTiltLevel() :
+                                0;
+                        boolean waiting = logic.getStatus() == RecipeLogic.Status.WAITING;
+                        if (facadeTilt > 0 || waiting) {
+                            String name = machine.getBlockState().getBlock().getName().getString();
+                            if (facadeTilt > 0) {
+                                return name + " (тильт=" + facadeTilt + ")";
+                            }
+                            Component reason = logic.getWaitingReason();
+                            String rTxt = (reason != null && !reason.getString().isBlank()) ? reason.getString() :
+                                    "WAITING";
+                            return name + " (" + rTxt + ")";
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer] findDistressedNearbyMachine skipped: {}", t.toString());
+        }
+        return null;
     }
 
     private static JsonArray captureBlockContents(ServerPlayer player, BlockPos pos, BlockState state) {

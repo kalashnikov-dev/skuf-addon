@@ -121,28 +121,50 @@ public final class DmChatGameTest {
 
     @GameTest(batch = "observer_dm_chat", template = "empty_5x5", timeoutTicks = 40)
     public static void syncPrefsThemeAndUiConfigRoundTrip(GameTestHelper helper) {
-        // 1. SyncPrefs packet round-trip + per-UUID server store
-        DmChatNetwork.SyncPrefs orig = new DmChatNetwork.SyncPrefs(true);
+        // 1. SyncPrefs v3 packet round-trip (dmTtsEnabled + proactiveMode) + per-UUID server store
+        DmChatNetwork.SyncPrefs orig = new DmChatNetwork.SyncPrefs(true, DmChatNetwork.PROACTIVE_QUIET);
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         DmChatNetwork.SyncPrefs.write(orig, buf);
         DmChatNetwork.SyncPrefs decoded = DmChatNetwork.SyncPrefs.read(buf);
-        if (!decoded.dmTtsEnabled()) {
-            helper.fail("SyncPrefs codec round-trip failed");
+        if (!decoded.dmTtsEnabled() || !DmChatNetwork.PROACTIVE_QUIET.equals(decoded.proactiveMode())) {
+            helper.fail("SyncPrefs v3 codec round-trip failed");
             return;
         }
         UUID uuid = UUID.randomUUID();
-        if (DmChatNetwork.isDmTtsEnabled(uuid)) {
-            helper.fail("DM TTS should default to false");
+        if (DmChatNetwork.isDmTtsEnabled(uuid) ||
+                !DmChatNetwork.PROACTIVE_ON.equals(DmChatNetwork.getProactiveMode(uuid))) {
+            helper.fail("DM TTS should default false and proactiveMode default 'on'");
             return;
         }
         DmChatNetwork.applyPrefs(uuid, decoded);
-        if (!DmChatNetwork.isDmTtsEnabled(uuid)) {
-            helper.fail("applyPrefs(true) did not enable DM TTS");
+        if (!DmChatNetwork.isDmTtsEnabled(uuid) ||
+                !DmChatNetwork.PROACTIVE_QUIET.equals(DmChatNetwork.getProactiveMode(uuid))) {
+            helper.fail("applyPrefs did not update DM TTS and proactiveMode");
             return;
         }
-        DmChatNetwork.applyPrefs(uuid, new DmChatNetwork.SyncPrefs(false));
-        if (DmChatNetwork.isDmTtsEnabled(uuid)) {
-            helper.fail("applyPrefs(false) did not disable DM TTS");
+        DmChatNetwork.applyPrefs(uuid, new DmChatNetwork.SyncPrefs(false, DmChatNetwork.PROACTIVE_OFF));
+        if (DmChatNetwork.isDmTtsEnabled(uuid) ||
+                !DmChatNetwork.PROACTIVE_OFF.equals(DmChatNetwork.getProactiveMode(uuid))) {
+            helper.fail("applyPrefs(false, off) did not disable DM TTS / proactiveMode");
+            return;
+        }
+        DmChatNetwork.setDmScreenOpen(uuid, true);
+        if (!DmChatNetwork.isDmScreenOpen(uuid)) {
+            helper.fail("Expected DM screen open tracking for UUID");
+            return;
+        }
+        DmChatNetwork.setDmScreenOpen(uuid, false);
+
+        // PushMessage proactive flag round-trip
+        DmChatNetwork.PushMessage pOrig = new DmChatNetwork.PushMessage(
+                new DmChatNetwork.DmEntry(7L, true, false, 123L, "че стоишь"),
+                true,
+                true);
+        FriendlyByteBuf pBuf = new FriendlyByteBuf(Unpooled.buffer());
+        pOrig.write(pBuf);
+        DmChatNetwork.PushMessage pDec = DmChatNetwork.PushMessage.read(pBuf);
+        if (!pDec.proactive() || !pDec.mirrorToChatIfClosed() || !"че стоишь".equals(pDec.entry().text())) {
+            helper.fail("PushMessage proactive codec round-trip failed");
             return;
         }
 
@@ -167,12 +189,18 @@ public final class DmChatGameTest {
             Path cfgPath = tmpDir.resolve("dm-ui.json");
             DmUiConfig cfg = new DmUiConfig();
             if (!"neon".equals(cfg.themeId) || cfg.dmTtsEnabled || !"auto".equals(cfg.overlayMode) ||
-                    cfg.overlayMaxMessages != 4) {
+                    cfg.overlayMaxMessages != 4 || !"on".equals(cfg.proactiveMode)) {
                 helper.fail("Unexpected DmUiConfig defaults");
+                return;
+            }
+            if (!"quiet".equals(cfg.cycleProactiveMode()) || !"off".equals(cfg.cycleProactiveMode()) ||
+                    !"on".equals(cfg.cycleProactiveMode())) {
+                helper.fail("Unexpected cycleProactiveMode sequence");
                 return;
             }
             cfg.themeId = "gt_terminal";
             cfg.dmTtsEnabled = true;
+            cfg.proactiveMode = "quiet";
             cfg.overlayMode = "always";
             cfg.windowW = 9999;
             cfg.windowH = 50;
@@ -185,6 +213,7 @@ public final class DmChatGameTest {
 
             DmUiConfig loaded = DmUiConfig.loadFrom(cfgPath);
             if (!"gt_terminal".equals(loaded.themeId) || !loaded.dmTtsEnabled ||
+                    !"quiet".equals(loaded.proactiveMode) ||
                     !"always".equals(loaded.overlayMode) ||
                     loaded.windowW != 624 || loaded.windowH != 210 ||
                     loaded.overlayW != 150 || loaded.overlayH != 344 ||

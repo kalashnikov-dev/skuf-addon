@@ -22,7 +22,7 @@ from app.rag.embeddings import (
     get_embedding_spec,
 )
 from app.rag.episodes import PROTECTED_INCIDENT_TAGS, maybe_build_episode_for_event
-from app.rag.facts import GLOBAL_SCOPE, FactStore, _normalize, normalize_scope
+from app.rag.facts import GLOBAL_SCOPE, FactStore, _format_relative_age, _normalize, normalize_scope, private_scope
 from app.rag.ingest import ingest_knowledge
 from app.rag.retriever import Retriever, RetrieverProtocol, is_archive_vision_recall, should_use_semantic_vector
 from app.rag.session import SessionMemory
@@ -737,6 +737,60 @@ class RagPipeline:
         if eid and self.semantic_ready:
             self._schedule_episode_vector(eid, summary, resolved_scope)
         return eid
+
+    def pick_proactive_memory_followup(
+        self,
+        player: str,
+        *,
+        min_age_sec: float = 1200.0,
+        now: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Pick an older unresolved T1/T2 fact or plan for proactive DM follow-up."""
+        if not self.ready or self.facts is None:
+            return None
+        who = (player or "").strip()
+        if not who:
+            return None
+        cur = time.time() if now is None else now
+        who_low = who.lower()
+        pscope = private_scope(who)
+
+        candidates: list[tuple[int, float, Any]] = []
+        seen: set[str] = set()
+        for sc in (pscope, GLOBAL_SCOPE):
+            for f in self.facts.all(scope=sc):
+                if getattr(f, "invalid_at", None) is not None:
+                    continue
+                if float(getattr(f, "strength", 1.0)) <= 0.25:
+                    continue
+                age = cur - float(f.ts or 0.0)
+                if age < min_age_sec:
+                    continue
+                if sc == GLOBAL_SCOPE:
+                    src = (f.source_player or "").strip().lower()
+                    subj = (f.subject or "").strip().lower()
+                    if src != who_low and subj != who_low:
+                        continue
+                norm = _normalize(f.text)
+                if not norm or norm in seen:
+                    continue
+                seen.add(norm)
+                tag = (f.tag or "").strip()
+                prio = 0 if tag in {"План", "Цель", "Обещание"} else (1 if f.tier == "T1" else 2)
+                last_acc = float(getattr(f, "last_accessed_ts", 0.0) or f.ts or 0.0)
+                candidates.append((prio, last_acc, f))
+
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        chosen = candidates[0][2]
+        return {
+            "fact_text": chosen.text,
+            "tier": chosen.tier,
+            "tag": chosen.tag,
+            "age_human": _format_relative_age(chosen.ts, now=cur),
+            "scope": chosen.scope,
+        }
 
     def remember_observer_reply(self, comment: str, *, scope: str = GLOBAL_SCOPE) -> None:
         if not self.ready or self.session is None:

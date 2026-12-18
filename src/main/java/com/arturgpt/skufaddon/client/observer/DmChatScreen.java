@@ -34,8 +34,8 @@ public final class DmChatScreen extends Screen {
     private static final int HEADER_H = 26;
     private static final int FOOTER_H = 28;
     private static final int PAD = 8;
-    private static final int POP_W = 196;
-    private static final int POP_H = 168;
+    private static final int POP_W = 204;
+    private static final int POP_H = 162;
     private static final int RESIZE_GRIP = 10;
 
     private int left;
@@ -59,6 +59,7 @@ public final class DmChatScreen extends Screen {
     private Button overlayLinesBtn;
     private Button overlayOpacityBtn;
     private Button ttsBtn;
+    private Button proactiveBtn;
     private Button moveOverlayBtn;
     private Button resetViewBtn;
 
@@ -112,6 +113,7 @@ public final class DmChatScreen extends Screen {
     @Override
     protected void init() {
         DmChatClient.clearUnread();
+        DmChatNetwork.sendQuickAction(DmChatNetwork.ACTION_DM_OPEN);
         DmUiConfig cfg = DmUiConfig.get();
         cfg.clamp(width, height);
         left = cfg.windowX;
@@ -146,23 +148,25 @@ public final class DmChatScreen extends Screen {
 
         // Settings popover widgets (added via addWidget so rendered above z-flushed base screen)
         themeBtn = addWidget(Button.builder(Component.literal(""), b -> cycleTheme())
-                .bounds(0, 0, POP_W - 12, 18).build());
+                .bounds(0, 0, POP_W - 12, 16).build());
         overlayModeBtn = addWidget(Button.builder(Component.literal(""), b -> cycleOverlayMode())
-                .bounds(0, 0, POP_W - 12, 18).build());
+                .bounds(0, 0, POP_W - 12, 16).build());
         overlayLinesBtn = addWidget(Button.builder(Component.literal(""), b -> cycleOverlayLines())
-                .bounds(0, 0, POP_W - 12, 18).build());
+                .bounds(0, 0, POP_W - 12, 16).build());
         overlayOpacityBtn = addWidget(Button.builder(Component.literal(""), b -> cycleOverlayOpacity())
-                .bounds(0, 0, POP_W - 12, 18).build());
+                .bounds(0, 0, POP_W - 12, 16).build());
         ttsBtn = addWidget(Button.builder(Component.literal(""), b -> toggleDmTts())
-                .bounds(0, 0, POP_W - 12, 18).build());
+                .bounds(0, 0, POP_W - 12, 16).build());
+        proactiveBtn = addWidget(Button.builder(Component.literal(""), b -> cycleProactiveMode())
+                .bounds(0, 0, POP_W - 12, 16).build());
         moveOverlayBtn = addWidget(Button.builder(
                 Component.translatable("skufaddon.dm.settings.move_overlay"),
                 b -> openOverlayEditor())
-                .bounds(0, 0, POP_W - 12, 18).build());
+                .bounds(0, 0, POP_W - 12, 16).build());
         resetViewBtn = addWidget(Button.builder(
                 Component.translatable("skufaddon.dm.reset_layout"),
                 b -> resetLayout())
-                .bounds(0, 0, POP_W - 12, 18).build());
+                .bounds(0, 0, POP_W - 12, 16).build());
 
         layoutWidgets();
         syncHeaderControls();
@@ -199,10 +203,11 @@ public final class DmChatScreen extends Screen {
         int popX = Math.max(left + 4, left + panelW - POP_W - 6);
         int popY = top + HEADER_H + 4;
         Button[] popBtns = {
-                themeBtn, overlayModeBtn, overlayLinesBtn, overlayOpacityBtn, ttsBtn, moveOverlayBtn, resetViewBtn
+                themeBtn, overlayModeBtn, overlayLinesBtn, overlayOpacityBtn, ttsBtn, proactiveBtn, moveOverlayBtn,
+                resetViewBtn
         };
         for (int i = 0; i < popBtns.length; i++) {
-            popBtns[i].setPosition(popX + 6, popY + 14 + i * 21);
+            popBtns[i].setPosition(popX + 6, popY + 14 + i * 18);
         }
 
         viewTop = top + HEADER_H + (DmChatClient.hasMore() ? 22 : 4);
@@ -243,9 +248,13 @@ public final class DmChatScreen extends Screen {
             ttsBtn.setMessage(Component.translatable(
                     "skufaddon.dm.settings.tts",
                     Component.translatable(cfg.dmTtsEnabled ? "skufaddon.dm.on" : "skufaddon.dm.off")));
+            proactiveBtn.setMessage(Component.translatable(
+                    "skufaddon.dm.settings.proactive",
+                    Component.translatable("skufaddon.dm.proactive." + cfg.proactiveMode)));
 
             Button[] popBtns = {
-                    themeBtn, overlayModeBtn, overlayLinesBtn, overlayOpacityBtn, ttsBtn, moveOverlayBtn, resetViewBtn
+                    themeBtn, overlayModeBtn, overlayLinesBtn, overlayOpacityBtn, ttsBtn, proactiveBtn, moveOverlayBtn,
+                    resetViewBtn
             };
             for (Button b : popBtns) {
                 b.visible = settingsOpen;
@@ -330,7 +339,15 @@ public final class DmChatScreen extends Screen {
         DmUiConfig cfg = DmUiConfig.get();
         cfg.dmTtsEnabled = !cfg.dmTtsEnabled;
         cfg.save();
-        DmChatNetwork.syncPrefs(cfg.dmTtsEnabled);
+        DmChatNetwork.syncPrefs(cfg.dmTtsEnabled, cfg.proactiveMode);
+        syncHeaderControls();
+    }
+
+    private void cycleProactiveMode() {
+        DmUiConfig cfg = DmUiConfig.get();
+        cfg.cycleProactiveMode();
+        cfg.save();
+        DmChatNetwork.syncPrefs(cfg.dmTtsEnabled, cfg.proactiveMode);
         syncHeaderControls();
     }
 
@@ -559,6 +576,12 @@ public final class DmChatScreen extends Screen {
         super.onClose();
     }
 
+    @Override
+    public void removed() {
+        DmChatNetwork.sendQuickAction(DmChatNetwork.ACTION_DM_CLOSE);
+        super.removed();
+    }
+
     public int getScrollY() {
         return scrollY;
     }
@@ -719,7 +742,8 @@ public final class DmChatScreen extends Screen {
             g.drawString(font, Component.translatable("skufaddon.dm.settings.title"), popX + 7, popY + 4,
                     theme.titleColor());
             Button[] popBtns = {
-                    themeBtn, overlayModeBtn, overlayLinesBtn, overlayOpacityBtn, ttsBtn, moveOverlayBtn, resetViewBtn
+                    themeBtn, overlayModeBtn, overlayLinesBtn, overlayOpacityBtn, ttsBtn, proactiveBtn, moveOverlayBtn,
+                    resetViewBtn
             };
             for (Button btn : popBtns) {
                 btn.render(g, mouseX, mouseY, partialTick);

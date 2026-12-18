@@ -499,6 +499,7 @@ public final class ClientDevBridge {
             out.addProperty("theme", cfg.themeId);
             out.addProperty("overlay_mode", cfg.overlayMode);
             out.addProperty("dm_tts", cfg.dmTtsEnabled);
+            out.addProperty("proactive_mode", cfg.proactiveMode);
             out.addProperty("entry_count", DmChatClient.getEntryCount());
             out.addProperty("unread_count", DmChatClient.getUnreadCount());
             out.addProperty("last_text", DmChatClient.getLastText());

@@ -16,22 +16,13 @@ public final class AutoPeekGameTest {
     private AutoPeekGameTest() {}
 
     @GameTest(template = "empty_5x5", timeoutTicks = 60)
-    public static void autoPeekOptOutAndSentinelDirectiveParsing(GameTestHelper helper) {
+    public static void autoPeekAlwaysEnabledSentinelParsingAndProactiveGuards(GameTestHelper helper) {
         ServerVisionAssembler.resetForTest();
         try {
             UUID player = UUID.randomUUID();
-            if (!ServerVisionAssembler.isPeekEnabled(player)) {
-                helper.fail("Expected peek enabled by default");
-                return;
-            }
-            ServerVisionAssembler.setPeekEnabled(player, false);
-            if (ServerVisionAssembler.isPeekEnabled(player)) {
-                helper.fail("Expected peek disabled after opt-out");
-                return;
-            }
-            ServerVisionAssembler.setPeekEnabled(player, true);
-            if (!ServerVisionAssembler.isPeekEnabled(player)) {
-                helper.fail("Expected peek re-enabled");
+            // Auto-peek opt-out removed: controlled globally by AUTO_PEEK_ENABLED + runtime context guards
+            if (!ServerVisionAssembler.isAutoPeekGloballyEnabled()) {
+                helper.fail("Expected auto-peek globally enabled by default");
                 return;
             }
 
@@ -64,6 +55,24 @@ public final class AutoPeekGameTest {
                 helper.fail("Expected forced auto-peek to bypass vision cooldown");
                 return;
             }
+
+            // Proactive context guard: F7 screen open or proactive=off blocks player eligibility
+            if (!ObserverEvents.isUuidEligibleForProactive(player)) {
+                helper.fail("Expected fresh UUID eligible for proactive DMs");
+                return;
+            }
+            DmChatNetwork.setDmScreenOpen(player, true);
+            if (ObserverEvents.isUuidEligibleForProactive(player)) {
+                helper.fail("Expected open F7 screen to suppress proactive DM trigger");
+                return;
+            }
+            DmChatNetwork.setDmScreenOpen(player, false);
+            DmChatNetwork.setProactiveMode(player, DmChatNetwork.PROACTIVE_OFF);
+            if (ObserverEvents.isUuidEligibleForProactive(player)) {
+                helper.fail("Expected proactive=off to suppress proactive DM trigger");
+                return;
+            }
+            DmChatNetwork.setProactiveMode(player, DmChatNetwork.PROACTIVE_ON);
 
             helper.succeed();
         } finally {

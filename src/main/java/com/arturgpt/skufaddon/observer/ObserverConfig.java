@@ -33,7 +33,7 @@ public final class ObserverConfig {
     /** Захват микрофона игроков из Simple Voice Chat (PTT/VAS + шёпот Shift+V -> ЛС). */
     public static final ForgeConfigSpec.BooleanValue SVC_VOICE_INPUT_ENABLED;
 
-    /** Авто-подглядывание Бога А за экраном игроков (opt-out: /boga peek off). */
+    /** Авто-подглядывание Бога А за экраном игроков (всегда включено вне звонка/GUI). */
     public static final ForgeConfigSpec.BooleanValue AUTO_PEEK_ENABLED;
     public static final ForgeConfigSpec.IntValue AUTO_PEEK_COOLDOWN_MINUTES;
 
@@ -88,8 +88,7 @@ public final class ObserverConfig {
                 .define("svcVoiceInputEnabled", true);
 
         AUTO_PEEK_ENABLED = builder
-                .comment(
-                        "Allow Bog A to quietly request a periodic screen capture during silence/AFK (players can opt out via /boga peek off).")
+                .comment("Allow Bog A to quietly capture screen previews outside calls and open container GUIs.")
                 .define("autoPeekEnabled", true);
 
         AUTO_PEEK_COOLDOWN_MINUTES = builder

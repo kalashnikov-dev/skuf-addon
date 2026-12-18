@@ -61,7 +61,7 @@ def test_recent_event_ledger_tracks_15m_window_and_formats_factcheck() -> None:
     assert "F8=0" in pruned_hint
 
 
-def test_format_game_event_auto_peek_roasts_publicly() -> None:
+def test_format_game_event_auto_peek_roasts_dm() -> None:
     from app.bog_a import format_game_event
 
     txt, mentioned = format_game_event(
@@ -71,7 +71,7 @@ def test_format_game_event_auto_peek_roasts_publicly() -> None:
     )
     assert "ПОДСМОТРЕЛ" in txt
     assert "Dev" in txt
-    assert "ОБЩИЙ ЧАТ" in txt
+    assert "ЛИЧНО в F7" in txt
     assert "тишина 18 мин" in txt
     assert mentioned == ["Dev"]
 
@@ -199,8 +199,11 @@ def test_events_factcheck_ledger_and_auto_peek_gating(monkeypatch, tmp_path) -> 
         )
         assert r3.status_code == 200
         assert r3.json()["comment"] == "норм реакция"
+        assert r3.json()["private"] is True
+        assert r3.json()["recipient"] == "Dev"
+        assert r3.json()["proactive"] is True
         assert "ПОДСМОТРЕЛ ЗА Dev" in boga_prompts[-1]
-        assert "ОБЩИЙ ЧАТ" in boga_prompts[-1]
+        assert "ЛИЧНО в F7" in boga_prompts[-1]
 
         # 4. /boga/status includes recent_ledger
         st = client.get("/boga/status")

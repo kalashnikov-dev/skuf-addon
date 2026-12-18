@@ -26,6 +26,12 @@ public final class DmChatNetwork {
 
     public static final byte ACTION_TOGGLE_CALL = 1;
     public static final byte ACTION_CYCLE_MIC = 2;
+    public static final byte ACTION_DM_OPEN = 3;
+    public static final byte ACTION_DM_CLOSE = 4;
+
+    public static final String PROACTIVE_ON = "on";
+    public static final String PROACTIVE_QUIET = "quiet";
+    public static final String PROACTIVE_OFF = "off";
 
     public static final byte STAGE_IDLE = 0;
     public static final byte STAGE_READING = 1;
@@ -33,7 +39,7 @@ public final class DmChatNetwork {
     public static final byte STAGE_TYPING = 3;
 
     private static final int MAX_TEXT_CHARS = 2048;
-    private static final String VERSION = "2";
+    private static final String VERSION = "3";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             SkufAddon.id("dm_chat"),
             () -> VERSION,
@@ -126,15 +132,16 @@ public final class DmChatNetwork {
         }
     }
 
-    public record PushMessage(DmEntry entry, boolean mirrorToChatIfClosed) {
+    public record PushMessage(DmEntry entry, boolean mirrorToChatIfClosed, boolean proactive) {
 
         void write(FriendlyByteBuf buf) {
             DmEntry.write(entry, buf);
             buf.writeBoolean(mirrorToChatIfClosed);
+            buf.writeBoolean(proactive);
         }
 
         static PushMessage read(FriendlyByteBuf buf) {
-            return new PushMessage(DmEntry.read(buf), buf.readBoolean());
+            return new PushMessage(DmEntry.read(buf), buf.readBoolean(), buf.readBoolean());
         }
     }
 
@@ -156,18 +163,32 @@ public final class DmChatNetwork {
         }
     }
 
-    public record SyncPrefs(boolean dmTtsEnabled) {
+    public record SyncPrefs(boolean dmTtsEnabled, String proactiveMode) {
 
         public static void write(SyncPrefs prefs, FriendlyByteBuf buf) {
             buf.writeBoolean(prefs.dmTtsEnabled());
+            buf.writeUtf(normalizeProactiveMode(prefs.proactiveMode()), 16);
         }
 
         public static SyncPrefs read(FriendlyByteBuf buf) {
-            return new SyncPrefs(buf.readBoolean());
+            return new SyncPrefs(buf.readBoolean(), normalizeProactiveMode(buf.readUtf(16)));
         }
     }
 
     private static final ConcurrentHashMap<UUID, Boolean> DM_TTS_PREFS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<UUID, String> PROACTIVE_PREFS = new ConcurrentHashMap<>();
+    private static final java.util.Set<UUID> OPEN_DM_SCREENS = ConcurrentHashMap.newKeySet();
+
+    public static String normalizeProactiveMode(String mode) {
+        if (mode == null) {
+            return PROACTIVE_ON;
+        }
+        String norm = mode.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (norm) {
+            case PROACTIVE_QUIET, PROACTIVE_OFF -> norm;
+            default -> PROACTIVE_ON;
+        };
+    }
 
     private DmChatNetwork() {}
 
@@ -209,7 +230,8 @@ public final class DmChatNetwork {
                 .decoder(PushMessage::read)
                 .consumerMainThread((msg, ctx) -> DistExecutor.unsafeRunWhenOn(
                         Dist.CLIENT,
-                        () -> () -> DmChatClient.onPushMessage(msg.entry(), msg.mirrorToChatIfClosed())))
+                        () -> () -> DmChatClient.onPushMessage(
+                                msg.entry(), msg.mirrorToChatIfClosed(), msg.proactive())))
                 .add();
 
         CHANNEL.messageBuilder(StatusUpdate.class, 5, NetworkDirection.PLAY_TO_CLIENT)
@@ -233,8 +255,8 @@ public final class DmChatNetwork {
                 .add();
     }
 
-    public static void syncPrefs(boolean dmTtsEnabled) {
-        CHANNEL.sendToServer(new SyncPrefs(dmTtsEnabled));
+    public static void syncPrefs(boolean dmTtsEnabled, String proactiveMode) {
+        CHANNEL.sendToServer(new SyncPrefs(dmTtsEnabled, normalizeProactiveMode(proactiveMode)));
     }
 
     public static void applyPrefs(UUID playerUuid, SyncPrefs prefs) {
@@ -242,10 +264,46 @@ public final class DmChatNetwork {
             return;
         }
         DM_TTS_PREFS.put(playerUuid, prefs.dmTtsEnabled());
+        PROACTIVE_PREFS.put(playerUuid, normalizeProactiveMode(prefs.proactiveMode()));
     }
 
     public static boolean isDmTtsEnabled(UUID playerUuid) {
         return playerUuid != null && Boolean.TRUE.equals(DM_TTS_PREFS.get(playerUuid));
+    }
+
+    public static String getProactiveMode(UUID playerUuid) {
+        if (playerUuid == null) {
+            return PROACTIVE_ON;
+        }
+        return normalizeProactiveMode(PROACTIVE_PREFS.getOrDefault(playerUuid, PROACTIVE_ON));
+    }
+
+    public static void setProactiveMode(UUID playerUuid, String mode) {
+        if (playerUuid != null) {
+            PROACTIVE_PREFS.put(playerUuid, normalizeProactiveMode(mode));
+        }
+    }
+
+    public static boolean isDmScreenOpen(UUID playerUuid) {
+        return playerUuid != null && OPEN_DM_SCREENS.contains(playerUuid);
+    }
+
+    public static void setDmScreenOpen(UUID playerUuid, boolean open) {
+        if (playerUuid == null) {
+            return;
+        }
+        if (open) {
+            OPEN_DM_SCREENS.add(playerUuid);
+        } else {
+            OPEN_DM_SCREENS.remove(playerUuid);
+        }
+    }
+
+    public static void clearPlayerState(UUID playerUuid) {
+        if (playerUuid == null) {
+            return;
+        }
+        OPEN_DM_SCREENS.remove(playerUuid);
     }
 
     public static void requestHistory(long beforeId, int limit) {
@@ -264,10 +322,20 @@ public final class DmChatNetwork {
     }
 
     public static void pushMessage(ServerPlayer target, DmEntry entry, boolean mirrorToChatIfClosed) {
+        pushMessage(target, entry, mirrorToChatIfClosed, false);
+    }
+
+    public static void pushMessage(
+                                   ServerPlayer target,
+                                   DmEntry entry,
+                                   boolean mirrorToChatIfClosed,
+                                   boolean proactive) {
         if (target == null || target.hasDisconnected() || entry == null) {
             return;
         }
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> target), new PushMessage(entry, mirrorToChatIfClosed));
+        CHANNEL.send(
+                PacketDistributor.PLAYER.with(() -> target),
+                new PushMessage(entry, mirrorToChatIfClosed, proactive));
     }
 
     public static int computeReadingMs(String msg) {
@@ -358,6 +426,10 @@ public final class DmChatNetwork {
             };
             VoiceMicManager.setMode(sender.getUUID(), next);
             pushStatus(sender, false);
+        } else if (msg.action() == ACTION_DM_OPEN) {
+            setDmScreenOpen(sender.getUUID(), true);
+        } else if (msg.action() == ACTION_DM_CLOSE) {
+            setDmScreenOpen(sender.getUUID(), false);
         }
     }
 }

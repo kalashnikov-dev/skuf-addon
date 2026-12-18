@@ -140,8 +140,8 @@ def format_game_event(
                 mentioned.append(who)
             reason = sanitize_input(str(data.get("peek_reason") or "тишина на базе"), max_len=120)
             return (
-                f"[ПОДСМОТРЕЛ ЗА {who}] Ты тайком глянул на экран {who} (повод: {reason}). "
-                f"Обратись к {who} по имени В ОБЩИЙ ЧАТ на потеху остальным — "
+                f"[ПОДСМОТРЕЛ ЗА {who} В ЛС] Ты тайком глянул на экран {who} (повод: {reason}). "
+                f"Напиши {who} ЛИЧНО в F7 (остальные игроки не видят) — "
                 "подколи за то, что реально видишь на скрине/постройке/высоте.",
                 mentioned,
             )
@@ -226,17 +226,57 @@ def format_game_event(
             anchors = data.get("anchors")
             anchor = anchors[0] if isinstance(anchors, list) and anchors and isinstance(anchors[0], dict) else {}
         kind = str(anchor.get("kind") or "chat_silence")
+        target_raw = str(anchor.get("player") or data.get("player") or raw_who).strip()
+        target_who = res(target_raw) if target_raw else raw_who
+        if target_who and target_who not in {"кто-то", "server"} and target_who not in mentioned:
+            mentioned.append(target_who)
+        distressed = sanitize_input(str(anchor.get("distressed_machine") or ""), max_len=120)
+        mach_tail = f" (рядом проблемный станок: {distressed})" if distressed else ""
+
+        if kind == "low_vitals":
+            hp = anchor.get("hp", "?")
+            max_hp = anchor.get("max_hp", 20)
+            food = anchor.get("food", "?")
+            hazards: list[str] = []
+            if anchor.get("on_fire"):
+                hazards.append("горит")
+            if anchor.get("underwater"):
+                hazards.append("под водой")
+            haz_txt = f" ({', '.join(hazards)})" if hazards else ""
+            return (
+                f"[ИГРОК ПРИ СМЕРТИ / ГОЛОДЕН] у {target_who} сейчас {hp}/{max_hp} HP, "
+                f"сытость={food}/20{haz_txt}{mach_tail}. Пни или подколи лично в ЛС.",
+                mentioned,
+            )
+        if kind == "single_mishap":
+            detail = sanitize_input(str(anchor.get("detail") or "проблема с базой/станком"), max_len=140)
+            return f"[ОДИНОЧНЫЙ КОСЯК {target_who}] {detail}{mach_tail}. Ткни носом лично в ЛС.", mentioned
+        if kind == "insomnia":
+            days = int(anchor.get("days") or 3)
+            tod = sanitize_input(str(anchor.get("time_of_day") or "night"), max_len=24)
+            return (
+                f"[НОЧНОЙ СКУФ] {target_who} не спал уже {days} дн. (время={tod}){mach_tail} — "
+                "подколи за бессонницу лично в ЛС.",
+                mentioned,
+            )
+        if kind == "memory_followup":
+            fact_txt = sanitize_input(str(anchor.get("fact_text") or ""), max_len=180)
+            age_txt = sanitize_input(str(anchor.get("age_human") or "давно"), max_len=40)
+            if fact_txt:
+                return (
+                    f"[ПАМЯТЬ: ДАВНИЙ ПЛАН/ФАКТ {target_who}] вы это обсуждали ({age_txt}): «{fact_txt}». "
+                    "Вспомни и спроси/подколи лично в ЛС, как продвигается.",
+                    mentioned,
+                )
+            return f"пульс памяти для {target_who}: пора коротко зацепить игрока в ЛС{mach_tail}", mentioned
         if kind == "player_afk":
-            afk_who = res(str(anchor.get("player") or raw_who))
-            if afk_who and afk_who not in {"кто-то", "server"} and afk_who not in mentioned:
-                mentioned.append(afk_who)
             mins = int(anchor.get("minutes") or 10)
-            return f"пульс сервера: {afk_who} стоит AFK уже {mins} мин", mentioned
+            return f"пульс сервера: {target_who} стоит AFK уже {mins} мин{mach_tail}", mentioned
         if kind == "mishap_spree":
             cnt = int(anchor.get("count") or 2)
             return f"пульс сервера: за последние 10 мин уже {cnt} косяков (смерти/кабели)", mentioned
         mins = int(anchor.get("minutes") or 15)
-        return f"пульс сервера: в чате тишина {mins} мин, можно коротко подколоть игроков", mentioned
+        return f"пульс сервера: у {target_who} тишина {mins} мин, можно коротко написать в ЛС{mach_tail}", mentioned
 
     safe_payload = {k: v for k, v in data.items() if k not in {"guide_context", "guide_snapshot"}}
     extra = f" ({json.dumps(safe_payload, ensure_ascii=False)})" if safe_payload else ""

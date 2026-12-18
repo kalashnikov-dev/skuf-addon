@@ -724,7 +724,7 @@ public final class ObserverHttpClient {
     }
 
     /**
-     * Тихий авто-скрин игрока: просит Бога А подколоть игрока публично в общий чат.
+     * Тихий авто-скрин игрока: отправляет vision(auto_peek=true) для персонального ЛС в F7 / HUD-оверлей.
      */
     public static void sendAutoPeekVisionEvent(
                                                MinecraftServer server,
@@ -740,6 +740,7 @@ public final class ObserverHttpClient {
         JsonObject payload = new JsonObject();
         payload.addProperty("auto_peek", true);
         payload.addProperty("force_peek", force);
+        payload.addProperty("proactive_mode", DmChatNetwork.getProactiveMode(player.getUUID()));
         if (reason != null && !reason.isBlank()) {
             payload.addProperty("peek_reason", reason.trim());
         }
@@ -749,6 +750,29 @@ public final class ObserverHttpClient {
             payload.add("guide_snapshot", guideSnapshot);
         }
         sendEventAndAnnounce(server, player, "vision", payload, false, true);
+    }
+
+    /**
+     * Отправить server_pulse в обход 5-минутного ORDINARY-кулдауна (периодичностью управляет Python StorytellerPacer).
+     */
+    public static void sendProactivePulseEvent(
+                                               MinecraftServer server,
+                                               @Nullable ServerPlayer targetPlayer,
+                                               JsonObject payload,
+                                               boolean force) {
+        long cooldownMs = force ? 0L : 45_000L;
+        BlockPos pos = targetPlayer != null ? targetPlayer.blockPosition() : BlockPos.ZERO;
+        String dim = targetPlayer != null ? targetPlayer.level().dimension().location().toString() :
+                "minecraft:overworld";
+        sendImmediateWorldEvent(
+                server,
+                targetPlayer,
+                "server_pulse",
+                payload,
+                force ? "server_pulse_force" : "server_pulse",
+                cooldownMs,
+                pos,
+                dim);
     }
 
     /** Отправить приватный кадр экрана (из кнопки «Глянь» окна F7) строго в личку игроку. */
@@ -1138,6 +1162,16 @@ public final class ObserverHttpClient {
                                     String comment,
                                     boolean clearThinking,
                                     boolean hasVoice) {
+        sendPrivate(server, recipientUuid, comment, clearThinking, hasVoice, false);
+    }
+
+    private static void sendPrivate(
+                                    MinecraftServer server,
+                                    @Nullable UUID recipientUuid,
+                                    String comment,
+                                    boolean clearThinking,
+                                    boolean hasVoice,
+                                    boolean proactive) {
         if (recipientUuid == null || comment == null || comment.isBlank()) {
             return;
         }
@@ -1158,7 +1192,11 @@ public final class ObserverHttpClient {
         }
 
         long nowSec = System.currentTimeMillis() / 1000L;
-        DmChatNetwork.pushMessage(target, new DmChatNetwork.DmEntry(0L, true, hasVoice, nowSec, bubbles.get(0)), true);
+        DmChatNetwork.pushMessage(
+                target,
+                new DmChatNetwork.DmEntry(0L, true, hasVoice, nowSec, bubbles.get(0)),
+                true,
+                proactive);
         if (bubbles.size() == 1) {
             DmChatNetwork.pushStatus(target, !clearThinking);
             return;
@@ -1185,7 +1223,11 @@ public final class ObserverHttpClient {
                         return;
                     }
                     long ts = System.currentTimeMillis() / 1000L;
-                    DmChatNetwork.pushMessage(sp, new DmChatNetwork.DmEntry(0L, true, hasVoice, ts, bubble), true);
+                    DmChatNetwork.pushMessage(
+                            sp,
+                            new DmChatNetwork.DmEntry(0L, true, hasVoice, ts, bubble),
+                            true,
+                            proactive);
                     if (isLast) {
                         PRIVATE_SEQUENCE_PENDING.remove(recipientUuid, gen);
                         DmChatNetwork.pushStage(sp, DmChatNetwork.STAGE_IDLE, 0);
@@ -1195,6 +1237,35 @@ public final class ObserverHttpClient {
                 });
             }, cumulativeMs, TimeUnit.MILLISECONDS);
         }
+    }
+
+    private static void sendPrivateProactiveWithPrelude(
+                                                        MinecraftServer server,
+                                                        UUID targetUuid,
+                                                        String comment,
+                                                        boolean hasVoice,
+                                                        @Nullable byte[] pcmBytes,
+                                                        int sampleRate) {
+        ServerPlayer target = server.getPlayerList().getPlayer(targetUuid);
+        if (target == null || target.hasDisconnected()) {
+            return;
+        }
+        DmChatNetwork.pushStage(target, DmChatNetwork.STAGE_READING, 600);
+        STACCATO_SCHEDULER.schedule(() -> {
+            if (!server.isRunning()) {
+                return;
+            }
+            server.execute(() -> {
+                ServerPlayer sp = server.getPlayerList().getPlayer(targetUuid);
+                if (sp == null || sp.hasDisconnected()) {
+                    return;
+                }
+                sendPrivate(server, targetUuid, comment, true, hasVoice, true);
+                if (pcmBytes != null) {
+                    VoiceNetwork.sendPcmToPlayer(sp, pcmBytes, sampleRate);
+                }
+            });
+        }, 950L, TimeUnit.MILLISECONDS);
     }
 
     static void cancelPendingPrivateDelivery(@Nullable UUID recipientUuid) {
@@ -1598,6 +1669,32 @@ public final class ObserverHttpClient {
         });
     }
 
+    public static void fetchProactiveStatusAsync(
+                                                 MinecraftServer server,
+                                                 String playerMode,
+                                                 Consumer<String> onResult) {
+        if (!ObserverConfig.ENABLED.get() || server == null) {
+            onResult.accept("[Бог А] Observer выключен в конфиге.");
+            return;
+        }
+        callJsonEndpointAsync(server, "GET", "/boga/status", null, resp -> {
+            if (resp == null || !resp.has("proactive") || !resp.get("proactive").isJsonObject()) {
+                onResult.accept("[Бог А] Проактивные ЛС: режим=" + playerMode + " (бэкенд недоступен)");
+                return;
+            }
+            JsonObject p = resp.getAsJsonObject("proactive");
+            int sent = p.has("total_sent") ? p.get("total_sent").getAsInt() : 0;
+            int blocked = p.has("total_blocked") ? p.get("total_blocked").getAsInt() : 0;
+            int silenceMin = p.has("min_silence_sec") ? Math.round(p.get("min_silence_sec").getAsFloat() / 60f) : 6;
+            int minInt = p.has("min_proactive_interval_sec") ?
+                    Math.round(p.get("min_proactive_interval_sec").getAsFloat() / 60f) : 10;
+            int ceilMin = p.has("max_ceiling_sec") ? Math.round(p.get("max_ceiling_sec").getAsFloat() / 60f) : 25;
+            onResult.accept("[Бог А] Проактивные ЛС: твой режим=" + playerMode +
+                    " | отправлено=" + sent + ", отсечено=" + blocked +
+                    " | окно=" + minInt + "-" + ceilMin + "м (тишина >=" + silenceMin + "м)");
+        });
+    }
+
     /**
      * Ручной запуск цикла DreamEngine (/boga dream).
      */
@@ -1829,6 +1926,8 @@ public final class ObserverHttpClient {
         boolean isPrivate = privateRecipientUuid != null ||
                 (parsedBody.has("private") && !parsedBody.get("private").isJsonNull() &&
                         parsedBody.get("private").getAsBoolean());
+        boolean isProactive = parsedBody.has("proactive") && !parsedBody.get("proactive").isJsonNull() &&
+                parsedBody.get("proactive").getAsBoolean();
         String respRecipient = extractNullableString(parsedBody, "recipient");
         final String text = comment;
         server.execute(() -> {
@@ -1843,7 +1942,11 @@ public final class ObserverHttpClient {
                 if (targetUuid == null) {
                     return; // Адресат оффлайн — никогда не сливаем ЛС в общий чат
                 }
-                sendPrivate(server, targetUuid, text, true, pcmBytes != null);
+                if (isProactive && privateRecipientUuid == null) {
+                    sendPrivateProactiveWithPrelude(server, targetUuid, text, pcmBytes != null, pcmBytes, sampleRate);
+                    return;
+                }
+                sendPrivate(server, targetUuid, text, true, pcmBytes != null, isProactive);
                 ServerPlayer target = server.getPlayerList().getPlayer(targetUuid);
                 if (pcmBytes != null && target != null) {
                     VoiceNetwork.sendPcmToPlayer(target, pcmBytes, sampleRate);

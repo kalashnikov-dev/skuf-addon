@@ -1,6 +1,7 @@
 package com.arturgpt.skufaddon.client.observer;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.observer.DmChatNetwork;
 
 import net.minecraftforge.fml.loading.FMLPaths;
 
@@ -37,6 +38,7 @@ public final class DmUiConfig {
 
     public String themeId = DmTheme.NEON.id();
     public boolean dmTtsEnabled = false;
+    public String proactiveMode = DmChatNetwork.PROACTIVE_ON;
 
     public int windowX = -1;
     public int windowY = -1;
@@ -104,6 +106,7 @@ public final class DmUiConfig {
 
     public void normalize() {
         themeId = DmTheme.byId(themeId).id();
+        proactiveMode = DmChatNetwork.normalizeProactiveMode(proactiveMode);
         if (!OVERLAY_AUTO.equals(overlayMode) && !OVERLAY_ALWAYS.equals(overlayMode) &&
                 !OVERLAY_OFF.equals(overlayMode)) {
             overlayMode = OVERLAY_AUTO;
@@ -176,5 +179,14 @@ public final class DmUiConfig {
             default -> OVERLAY_AUTO;
         };
         return overlayMode;
+    }
+
+    public String cycleProactiveMode() {
+        proactiveMode = switch (DmChatNetwork.normalizeProactiveMode(proactiveMode)) {
+            case DmChatNetwork.PROACTIVE_ON -> DmChatNetwork.PROACTIVE_QUIET;
+            case DmChatNetwork.PROACTIVE_QUIET -> DmChatNetwork.PROACTIVE_OFF;
+            default -> DmChatNetwork.PROACTIVE_ON;
+        };
+        return proactiveMode;
     }
 }

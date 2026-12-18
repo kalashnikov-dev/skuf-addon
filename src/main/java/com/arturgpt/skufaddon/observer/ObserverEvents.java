@@ -9,6 +9,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.stats.Stats;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.common.MinecraftForge;
@@ -45,18 +46,22 @@ import javax.annotation.Nullable;
  */
 public final class ObserverEvents {
 
-    private static final int PULSE_INTERVAL_TICKS = 2400; // 2 минуты
+    private static final int PULSE_INTERVAL_TICKS = 1200; // 1 минута (лёгкий скан, решения принимает StorytellerPacer)
     private static final long AFK_THRESHOLD_MS = 10 * 60_000L;
+    private static final long LOW_VITALS_HOLD_MS = 60_000L;
     private static final long SILENCE_THRESHOLD_MS = 15 * 60_000L;
+    private static final long FOLLOWUP_SILENCE_MS = 6 * 60_000L;
     private static final long MISHAP_WINDOW_MS = 10 * 60_000L;
     private static final Pattern PRIVATE_DM_PREFIX = Pattern.compile(
             "^\\s*@(?:а|a|бога)\\s+(.+?)\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
-    private record PlayerActivity(BlockPos pos, long lastMovedMs) {}
+    private record PlayerActivity(BlockPos pos, long lastMovedMs, long lowVitalsSinceMs) {}
+
+    private record MishapRecord(long ts, @Nullable String playerName, String detail) {}
 
     private static final Map<UUID, PlayerActivity> PLAYER_ACTIVITY = new HashMap<>();
-    private static final Deque<Long> RECENT_MISHAPS = new ArrayDeque<>();
+    private static final Deque<MishapRecord> RECENT_MISHAPS = new ArrayDeque<>();
     private static volatile long lastChatActivityMs = System.currentTimeMillis();
     private int pulseTickCounter = 0;
 
@@ -73,11 +78,16 @@ public final class ObserverEvents {
                         "(join=ordinary; death/report/tilt=critical; advancement/dimension/quests=notable; chat=always-analyze; /boga + server_pulse)");
     }
 
-    /** Учитывает игровой косяк (смерть / плавка кабеля УТ) для якоря mishap_spree. */
+    /** Учитывает игровой косяк (смерть / плавка кабеля УТ) для якорей single_mishap / mishap_spree. */
     public static void recordServerMishap() {
+        recordServerMishap(null, "смерть или сбой станка");
+    }
+
+    public static void recordServerMishap(@Nullable ServerPlayer player, String detail) {
         long now = System.currentTimeMillis();
+        String pname = player != null ? player.getGameProfile().getName() : null;
         synchronized (RECENT_MISHAPS) {
-            RECENT_MISHAPS.addLast(now);
+            RECENT_MISHAPS.addLast(new MishapRecord(now, pname, detail != null ? detail : ""));
             pruneMishapsLocked(now);
         }
     }
@@ -89,10 +99,44 @@ public final class ObserverEvents {
         }
     }
 
+    @Nullable
+    private static MishapRecord findRecentMishapForPlayer(long now, String playerName) {
+        if (playerName == null || playerName.isBlank()) {
+            return null;
+        }
+        synchronized (RECENT_MISHAPS) {
+            pruneMishapsLocked(now);
+            MishapRecord match = null;
+            for (MishapRecord rec : RECENT_MISHAPS) {
+                if (rec.playerName() != null && rec.playerName().equalsIgnoreCase(playerName)) {
+                    match = rec;
+                }
+            }
+            return match;
+        }
+    }
+
     private static void pruneMishapsLocked(long now) {
-        while (!RECENT_MISHAPS.isEmpty() && (now - RECENT_MISHAPS.peekFirst()) > MISHAP_WINDOW_MS) {
+        while (!RECENT_MISHAPS.isEmpty() && (now - RECENT_MISHAPS.peekFirst().ts()) > MISHAP_WINDOW_MS) {
             RECENT_MISHAPS.removeFirst();
         }
+    }
+
+    public static boolean isUuidEligibleForProactive(@Nullable UUID playerUuid) {
+        if (playerUuid == null) {
+            return false;
+        }
+        if (VoiceCallManager.isPlayerInActiveCall(playerUuid) || DmChatNetwork.isDmScreenOpen(playerUuid)) {
+            return false;
+        }
+        return !DmChatNetwork.PROACTIVE_OFF.equals(DmChatNetwork.getProactiveMode(playerUuid));
+    }
+
+    public static boolean isEligibleForProactive(@Nullable ServerPlayer player) {
+        if (player == null || player.hasDisconnected() || player.isDeadOrDying()) {
+            return false;
+        }
+        return isUuidEligibleForProactive(player.getUUID());
     }
 
     @SubscribeEvent
@@ -117,8 +161,9 @@ public final class ObserverEvents {
     }
 
     /**
-     * Лёгкий Signal-first пульс раз в 2 минуты (0 нагрузки):
-     * шлёт server_pulse только если есть реальный якорь (AFK > 10м, тишина > 15м, серия косяков >= 2).
+     * Лёгкий Signal-first пульс раз в 1 минуту (0 LLM-вызовов вхолостую):
+     * собирает серверные + персональные якоря (low_vitals, single_mishap, player_afk, insomnia, memory_followup,
+     * mishap_spree, auto_peek) и цепляет лёгкую телеметрию сцены выбранной цели.
      */
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event) {
@@ -141,19 +186,119 @@ public final class ObserverEvents {
 
         long now = System.currentTimeMillis();
         JsonArray anchors = new JsonArray();
+        ServerPlayer pulseTarget = null;
+        int bestTargetPrio = 99;
+        long silenceMs = now - lastChatActivityMs;
 
         for (ServerPlayer p : players) {
             UUID id = p.getUUID();
             BlockPos pos = p.blockPosition();
             PlayerActivity prev = PLAYER_ACTIVITY.get(id);
-            if (prev == null || !prev.pos().equals(pos)) {
-                PLAYER_ACTIVITY.put(id, new PlayerActivity(pos, now));
-            } else if ((now - prev.lastMovedMs()) >= AFK_THRESHOLD_MS) {
+            long lastMoved = (prev == null || !prev.pos().equals(pos)) ? now : prev.lastMovedMs();
+            boolean vitalsDanger = !p.isDeadOrDying() && !p.isCreative() && !p.isSpectator() &&
+                    (p.getHealth() <= 7.0f || p.getFoodData().getFoodLevel() <= 4);
+            long lowVitalsSince = vitalsDanger ? (prev != null && prev.lowVitalsSinceMs() > 0L ?
+                    prev.lowVitalsSinceMs() : now) : 0L;
+            PLAYER_ACTIVITY.put(id, new PlayerActivity(pos, lastMoved, lowVitalsSince));
+
+            if (!isEligibleForProactive(p)) {
+                continue;
+            }
+            String pname = p.getGameProfile().getName();
+            String mode = DmChatNetwork.getProactiveMode(id);
+            String distressedMach = ObserverGuideContext.findDistressedNearbyMachine(p, 8);
+
+            if (lowVitalsSince > 0L && (now - lowVitalsSince) >= LOW_VITALS_HOLD_MS) {
+                JsonObject lv = new JsonObject();
+                lv.addProperty("kind", "low_vitals");
+                lv.addProperty("player", pname);
+                lv.addProperty("proactive_mode", mode);
+                lv.addProperty("hp", Math.round(p.getHealth() * 10.0) / 10.0);
+                lv.addProperty("max_hp", Math.round(p.getMaxHealth() * 10.0) / 10.0);
+                lv.addProperty("food", p.getFoodData().getFoodLevel());
+                if (p.isOnFire()) {
+                    lv.addProperty("on_fire", true);
+                }
+                if (p.isUnderWater()) {
+                    lv.addProperty("underwater", true);
+                }
+                if (distressedMach != null) {
+                    lv.addProperty("distressed_machine", distressedMach);
+                }
+                anchors.add(lv);
+                if (bestTargetPrio > 1) {
+                    bestTargetPrio = 1;
+                    pulseTarget = p;
+                }
+            }
+
+            MishapRecord singleRec = findRecentMishapForPlayer(now, pname);
+            if (singleRec != null || distressedMach != null) {
+                JsonObject sm = new JsonObject();
+                sm.addProperty("kind", "single_mishap");
+                sm.addProperty("player", pname);
+                sm.addProperty("proactive_mode", mode);
+                sm.addProperty("detail", singleRec != null ? singleRec.detail() : "станок в простое/тильте: " +
+                        distressedMach);
+                if (distressedMach != null) {
+                    sm.addProperty("distressed_machine", distressedMach);
+                }
+                anchors.add(sm);
+                if (bestTargetPrio > 2) {
+                    bestTargetPrio = 2;
+                    pulseTarget = p;
+                }
+            }
+
+            if ((now - lastMoved) >= AFK_THRESHOLD_MS) {
                 JsonObject afk = new JsonObject();
                 afk.addProperty("kind", "player_afk");
-                afk.addProperty("player", p.getGameProfile().getName());
-                afk.addProperty("minutes", (now - prev.lastMovedMs()) / 60_000L);
+                afk.addProperty("player", pname);
+                afk.addProperty("proactive_mode", mode);
+                afk.addProperty("minutes", (now - lastMoved) / 60_000L);
+                if (distressedMach != null) {
+                    afk.addProperty("distressed_machine", distressedMach);
+                }
                 anchors.add(afk);
+                if (bestTargetPrio > 3) {
+                    bestTargetPrio = 3;
+                    pulseTarget = p;
+                }
+            }
+
+            int ticksNoRest = p.getStats().getValue(Stats.CUSTOM.get(Stats.TIME_SINCE_REST));
+            long dayTime = Math.floorMod(p.level().getDayTime(), 24_000L);
+            boolean isNight = dayTime >= 13_000L && dayTime < 23_000L;
+            if (ticksNoRest >= 72_000 || (isNight && ticksNoRest >= 48_000)) {
+                JsonObject ins = new JsonObject();
+                ins.addProperty("kind", "insomnia");
+                ins.addProperty("player", pname);
+                ins.addProperty("proactive_mode", mode);
+                ins.addProperty("days", Math.max(1L, ticksNoRest / 24_000L));
+                ins.addProperty("time_of_day", isNight ? "night" : "day");
+                if (distressedMach != null) {
+                    ins.addProperty("distressed_machine", distressedMach);
+                }
+                anchors.add(ins);
+                if (bestTargetPrio > 4) {
+                    bestTargetPrio = 4;
+                    pulseTarget = p;
+                }
+            }
+
+            if (silenceMs >= FOLLOWUP_SILENCE_MS) {
+                JsonObject mf = new JsonObject();
+                mf.addProperty("kind", "memory_followup");
+                mf.addProperty("player", pname);
+                mf.addProperty("proactive_mode", mode);
+                if (distressedMach != null) {
+                    mf.addProperty("distressed_machine", distressedMach);
+                }
+                anchors.add(mf);
+                if (bestTargetPrio > 5) {
+                    bestTargetPrio = 5;
+                    pulseTarget = p;
+                }
             }
         }
 
@@ -165,11 +310,14 @@ public final class ObserverEvents {
             anchors.add(spree);
         }
 
-        long silenceMs = now - lastChatActivityMs;
         if (silenceMs >= SILENCE_THRESHOLD_MS) {
             JsonObject silent = new JsonObject();
             silent.addProperty("kind", "chat_silence");
             silent.addProperty("minutes", silenceMs / 60_000L);
+            if (pulseTarget != null) {
+                silent.addProperty("player", pulseTarget.getGameProfile().getName());
+                silent.addProperty("proactive_mode", DmChatNetwork.getProactiveMode(pulseTarget.getUUID()));
+            }
             anchors.add(silent);
         }
 
@@ -177,12 +325,12 @@ public final class ObserverEvents {
             return;
         }
 
-        // При долгой тишине сначала пробуем тихий auto-peek у игрока (с opt-out /boga peek off)
-        if (silenceMs >= SILENCE_THRESHOLD_MS && players.size() > 0) {
+        // При долгой тишине и отсутствии срочной боли пробуем тихий auto-peek вне открытых GUI (всегда включён)
+        if (silenceMs >= SILENCE_THRESHOLD_MS && bestTargetPrio >= 3) {
             ServerPlayer peekTarget = null;
             String peekReason = "тишина " + (silenceMs / 60_000L) + " мин";
             for (ServerPlayer p : players) {
-                if (!ServerVisionAssembler.isPeekEnabled(p.getUUID())) {
+                if (!ServerVisionAssembler.canAutoPeekPlayer(p)) {
                     continue;
                 }
                 PlayerActivity act = PLAYER_ACTIVITY.get(p.getUUID());
@@ -202,14 +350,57 @@ public final class ObserverEvents {
 
         JsonObject payload = new JsonObject();
         payload.add("anchors", anchors);
-        ObserverHttpClient.sendWorldEvent(
-                server,
-                null,
-                "server_pulse",
-                payload,
-                ObserverHttpClient.EventPriority.ORDINARY,
-                null,
-                null);
+        if (pulseTarget != null) {
+            payload.addProperty("player", pulseTarget.getGameProfile().getName());
+            payload.addProperty("proactive_mode", DmChatNetwork.getProactiveMode(pulseTarget.getUUID()));
+            payload.add("guide_snapshot", ObserverGuideContext.captureSceneTelemetry(pulseTarget));
+        }
+        ObserverHttpClient.sendProactivePulseEvent(server, pulseTarget, payload, false);
+    }
+
+    /** Мгновенный ручной проактивный пульс для /boga proactive test [player]. */
+    public static boolean triggerProactiveTest(@Nullable ServerPlayer target, boolean force) {
+        if (target == null || target.getServer() == null || !ObserverConfig.ENABLED.get()) {
+            return false;
+        }
+        MinecraftServer server = target.getServer();
+        String pname = target.getGameProfile().getName();
+        String distressed = ObserverGuideContext.findDistressedNearbyMachine(target, 8);
+        JsonObject anchor = new JsonObject();
+        if (target.getHealth() <= 7.0f || target.getFoodData().getFoodLevel() <= 4) {
+            anchor.addProperty("kind", "low_vitals");
+            anchor.addProperty("hp", Math.round(target.getHealth() * 10.0) / 10.0);
+            anchor.addProperty("max_hp", Math.round(target.getMaxHealth() * 10.0) / 10.0);
+            anchor.addProperty("food", target.getFoodData().getFoodLevel());
+        } else if (distressed != null) {
+            anchor.addProperty("kind", "single_mishap");
+            anchor.addProperty("detail", "рядом станок: " + distressed);
+            anchor.addProperty("distressed_machine", distressed);
+        } else {
+            anchor.addProperty("kind", "memory_followup");
+        }
+        anchor.addProperty("player", pname);
+        anchor.addProperty("proactive_mode", DmChatNetwork.getProactiveMode(target.getUUID()));
+
+        JsonArray anchors = new JsonArray();
+        anchors.add(anchor);
+        JsonObject fallback = new JsonObject();
+        fallback.addProperty("kind", "chat_silence");
+        fallback.addProperty("player", pname);
+        fallback.addProperty("minutes", 15);
+        fallback.addProperty("proactive_mode", DmChatNetwork.getProactiveMode(target.getUUID()));
+        anchors.add(fallback);
+
+        JsonObject payload = new JsonObject();
+        payload.add("anchors", anchors);
+        payload.addProperty("player", pname);
+        payload.addProperty("proactive_mode", DmChatNetwork.getProactiveMode(target.getUUID()));
+        if (force) {
+            payload.addProperty("force_proactive", true);
+        }
+        payload.add("guide_snapshot", ObserverGuideContext.captureSceneTelemetry(target));
+        ObserverHttpClient.sendProactivePulseEvent(server, target, payload, force);
+        return true;
     }
 
     @SubscribeEvent
@@ -249,6 +440,8 @@ public final class ObserverEvents {
         ServerVisionAssembler.onPlayerLogout(uuid);
         SvcVoiceBridge.onPlayerLogout(uuid);
         VoiceMicManager.clearPlayer(uuid);
+        DmChatNetwork.clearPlayerState(uuid);
+        PLAYER_ACTIVITY.remove(uuid);
         String name = event.getEntity().getGameProfile().getName();
         SkufAddon.LOGGER.info("[Observer] player left: {}", name);
     }
@@ -325,7 +518,7 @@ public final class ObserverEvents {
         }
 
         lastChatActivityMs = System.currentTimeMillis();
-        PLAYER_ACTIVITY.put(player.getUUID(), new PlayerActivity(player.blockPosition(), lastChatActivityMs));
+        PLAYER_ACTIVITY.put(player.getUUID(), new PlayerActivity(player.blockPosition(), lastChatActivityMs, 0L));
         SkufAddon.LOGGER.info(
                 "[Observer] chat: {} -> '{}'", player.getGameProfile().getName(), raw);
 
@@ -397,7 +590,7 @@ public final class ObserverEvents {
         payload.addProperty("cause", cause);
 
         SkufAddon.LOGGER.info("[Observer] player died: {} ({})", player.getGameProfile().getName(), cause);
-        recordServerMishap();
+        recordServerMishap(player, "смерть (" + cause + ")");
 
         ObserverHttpClient.sendWorldEvent(
                 player.getServer(),

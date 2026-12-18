@@ -54,6 +54,7 @@ from app.rag import (  # noqa: E402
 from app.rag.facts import GLOBAL_SCOPE, normalize_scope, private_scope  # noqa: E402
 from app.rag.settings import get_rag_settings  # noqa: E402
 from app.router import CircuitBreaker, LLMRouter  # noqa: E402
+from app.storyteller import BogIntervention, format_intervention_prompt_hint, plan_intervention  # noqa: E402
 from app.trajectories import TrajectoryLogger  # noqa: E402
 from app.voice_call import VoiceCallManager  # noqa: E402
 from app.voice_live import SAMPLE_RATE, ClauseBuffer, LiveVoiceService  # noqa: E402
@@ -255,6 +256,7 @@ class EventsResponse(BaseModel):
     private: bool = False
     recipient: str | None = None
     vision_request: bool = False
+    proactive: bool = False
 
 
 class ChatRequest(BaseModel):
@@ -324,6 +326,7 @@ class VoiceInputResponse(BaseModel):
     private: bool = False
     recipient: str | None = None
     vision_request: bool = False
+    proactive: bool = False
 
 
 def _generic_openai_configured() -> bool:
@@ -356,12 +359,7 @@ def get_mood_engine() -> MoodEngine:
 def get_proactive_arbiter() -> ProactiveArbiter:
     global proactive_arbiter
     if proactive_arbiter is None:
-        min_silence = float(strip_quotes(os.getenv("PROACTIVE_MIN_SILENCE_SEC") or "") or "900")
-        min_interval = float(strip_quotes(os.getenv("PROACTIVE_MIN_INTERVAL_SEC") or "") or "1080")
-        proactive_arbiter = ProactiveArbiter(
-            min_silence_sec=min_silence,
-            min_proactive_interval_sec=min_interval,
-        )
+        proactive_arbiter = ProactiveArbiter.from_env()
     return proactive_arbiter
 
 
@@ -728,10 +726,7 @@ async def app_lifespan(app: FastAPI):
     trajectory_logger = TrajectoryLogger(settings.memory_dir)
     anti_repeat = AntiRepeatTracker()
     mood_engine = MoodEngine(persist_path=settings.memory_dir / "mood.json")
-    proactive_arbiter = ProactiveArbiter(
-        min_silence_sec=float(strip_quotes(os.getenv("PROACTIVE_MIN_SILENCE_SEC") or "") or "900"),
-        min_proactive_interval_sec=float(strip_quotes(os.getenv("PROACTIVE_MIN_INTERVAL_SEC") or "") or "1080"),
-    )
+    proactive_arbiter = ProactiveArbiter.from_env()
     dossier_store = PlayerDossierStore(persist_path=settings.memory_dir / "dossiers.json")
 
     try:
@@ -1096,17 +1091,31 @@ async def _prepare_turn_inputs(
     pipe = get_pipeline()
     resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
 
-    if record_world and not is_private_turn:
-        get_proactive_arbiter().record_activity()
-        try:
-            get_dossier_store().record_events(events_dicts, resolve_name=resolve_fn)
-            pipe.update_relations_from_events(events_dicts, resolve_name=resolve_fn)
-        except Exception:
-            logger.exception("dossier record_events failed")
-        try:
-            get_event_ledger().record_events(events_dicts, resolve_name=resolve_fn)
-        except Exception:
-            logger.exception("event_ledger record_events failed")
+    if record_world:
+        arbiter = get_proactive_arbiter()
+        if is_private_turn and canon_sender:
+            arbiter.record_activity(player=canon_sender)
+        else:
+            seen_act: set[str] = set()
+            for ev in events_dicts:
+                raw_pl = str(ev.get("player") or "").strip()
+                if raw_pl and raw_pl.lower() not in {"server", "кто-то", "кого-то"}:
+                    pl_canon = resolve_fn(raw_pl).strip() or raw_pl
+                    if pl_canon.lower() not in seen_act:
+                        seen_act.add(pl_canon.lower())
+                        arbiter.record_activity(player=pl_canon)
+            if not seen_act:
+                arbiter.record_activity()
+        if not is_private_turn:
+            try:
+                get_dossier_store().record_events(events_dicts, resolve_name=resolve_fn)
+                pipe.update_relations_from_events(events_dicts, resolve_name=resolve_fn)
+            except Exception:
+                logger.exception("dossier record_events failed")
+            try:
+                get_event_ledger().record_events(events_dicts, resolve_name=resolve_fn)
+            except Exception:
+                logger.exception("event_ledger record_events failed")
 
     try:
         get_mood_engine().on_events(events_dicts)
@@ -1422,6 +1431,7 @@ async def _execute_events_turn(
         logger.warning("Timed out waiting 15s for Bog A turn_lock — proceeding to prevent wedge")
 
     proactive_kind = ""
+    planned_intervention: BogIntervention | None = None
     chat_entries: list[tuple[str, str]] = []
     query_text = ""
     reply: str | None = None
@@ -1429,36 +1439,100 @@ async def _execute_events_turn(
     try:
         if is_proactive_turn:
             anchors: list[dict] = []
+            force_proactive = any(bool((ev.payload or {}).get("force_proactive")) for ev in body.events)
             for ev in events_dicts:
                 p = ev.get("payload") or {}
                 if isinstance(p.get("anchors"), list):
-                    anchors.extend(a for a in p["anchors"] if isinstance(a, dict))
+                    anchors.extend(dict(a) for a in p["anchors"] if isinstance(a, dict))
                 elif isinstance(p.get("anchor"), dict):
-                    anchors.append(p["anchor"])
+                    anchors.append(dict(p["anchor"]))
+                ev_mode = str(p.get("proactive_mode") or "").strip().lower()
+                ev_player = str(p.get("player") or ev.get("player") or "").strip()
+                if ev_player.lower() in {"server", "кто-то", "кого-то"}:
+                    ev_player = ""
+                for a in anchors:
+                    if ev_player and not a.get("player") and a.get("kind") != "mishap_spree":
+                        a["player"] = ev_player
+                    if ev_mode and not a.get("proactive_mode"):
+                        a["proactive_mode"] = ev_mode
+            for a in anchors:
+                if a.get("kind") == "memory_followup" and not a.get("fact_text"):
+                    tp = str(a.get("player") or "").strip()
+                    canon_tp = resolve_fn(tp).strip() or tp
+                    picked = pipe.pick_proactive_memory_followup(canon_tp)
+                    if picked:
+                        a.update(picked)
+            anchors = [
+                a for a in anchors
+                if not (a.get("kind") == "memory_followup" and not a.get("fact_text"))
+            ]
             decision = get_proactive_arbiter().evaluate(
                 anchors=anchors,
                 online_players=body.online_players,
+                force=force_proactive,
             )
             if not decision.allowed or decision.anchor is None:
                 logger.info("Proactive pulse gated out: %s", decision.reason)
                 return EventsResponse(comment=None)
             proactive_kind = str(decision.anchor.get("kind") or "pulse")
-            events_dicts = [
-                {
-                    **events_dicts[0],
-                    "payload": {"anchor": decision.anchor},
-                }
-            ]
+            target_player = str(decision.target_player or decision.anchor.get("player") or "").strip()
+            if proactive_kind != "mishap_spree" and target_player and target_player.lower() not in {"server", "кто-то"}:
+                is_private_turn = True
+                private_recipient = target_player
+                canon_sender = resolve_fn(target_player).strip() or target_player
+                turn_scope = private_scope(canon_sender)
+                rel = (
+                    pipe.store.get_player_relation(canon_sender.lower())
+                    if (pipe.ready and pipe.store is not None)
+                    else None
+                )
+                planned_intervention = plan_intervention(
+                    decision.anchor,
+                    target_player=canon_sender,
+                    relation=rel,
+                    mood_code=get_mood_engine().state.current,
+                    recent_kinds=decision.recent_kinds,
+                    channel="DM",
+                )
+            preserved_payload: dict[str, Any] = {"anchor": decision.anchor}
+            orig_payload = (events_dicts[0].get("payload") or {}) if events_dicts else {}
+            if isinstance(orig_payload.get("guide_snapshot"), dict):
+                preserved_payload["guide_snapshot"] = orig_payload["guide_snapshot"]
+            if target_player:
+                preserved_payload["player"] = target_player
+            events_dicts = [{**events_dicts[0], "payload": preserved_payload}]
         elif is_auto_peek_turn:
             proactive_kind = "auto_peek"
-            if not is_force_peek:
-                decision = get_proactive_arbiter().evaluate(
-                    anchors=[{"kind": "auto_peek", "player": body.events[0].player}],
-                    online_players=body.online_players,
+            peek_player = str(body.events[0].player or "").strip()
+            peek_payload = body.events[0].payload if isinstance(body.events[0].payload, dict) else {}
+            peek_mode = str(peek_payload.get("proactive_mode") or "on").strip().lower()
+            peek_anchor = {"kind": "auto_peek", "player": peek_player, "proactive_mode": peek_mode}
+            decision = get_proactive_arbiter().evaluate(
+                anchors=[peek_anchor],
+                online_players=body.online_players,
+                force=is_force_peek,
+            )
+            if not is_force_peek and not decision.allowed:
+                logger.info("Auto-peek gated out: %s", decision.reason)
+                return EventsResponse(comment=None)
+            if peek_player and peek_player.lower() not in {"server", "кто-то"}:
+                is_private_turn = True
+                private_recipient = peek_player
+                canon_sender = resolve_fn(peek_player).strip() or peek_player
+                turn_scope = private_scope(canon_sender)
+                rel = (
+                    pipe.store.get_player_relation(canon_sender.lower())
+                    if (pipe.ready and pipe.store is not None)
+                    else None
                 )
-                if not decision.allowed:
-                    logger.info("Auto-peek gated out: %s", decision.reason)
-                    return EventsResponse(comment=None)
+                planned_intervention = plan_intervention(
+                    peek_anchor,
+                    target_player=canon_sender,
+                    relation=rel,
+                    mood_code=get_mood_engine().state.current,
+                    recent_kinds=decision.recent_kinds,
+                    channel="DM",
+                )
 
         prep = await _prepare_turn_inputs(
             body,
@@ -1473,6 +1547,8 @@ async def _execute_events_turn(
         guide_context = prep["guide_context"]
         memory_block = prep["memory_block"]
         dynamic_hints = list(prep["dynamic_hints"])
+        if planned_intervention is not None:
+            dynamic_hints.append(format_intervention_prompt_hint(planned_intervention))
 
         snap_pos, snap_biome = _extract_scene_coords(
             prep.get("guide_snapshot"),
@@ -1615,7 +1691,11 @@ async def _execute_events_turn(
             if not is_private_turn:
                 get_anti_repeat().record(reply)
             if is_proactive_turn or is_auto_peek_turn:
-                get_proactive_arbiter().record_proactive_sent(proactive_kind)
+                get_proactive_arbiter().record_proactive_sent(
+                    proactive_kind,
+                    player=private_recipient if is_private_turn else None,
+                    intervention_kind=planned_intervention.kind if planned_intervention else None,
+                )
             if raw_vision_present and vision_player:
                 get_vision_cache().set_reply_hint(player=vision_player, scope=turn_scope, reply_hint=reply)
             try:
@@ -1655,8 +1735,10 @@ async def _execute_events_turn(
         voice_name: str | None = None
         voice_model: str | None = None
         voice_svc = get_live_voice()
-        skip_private_tts = is_private_turn and not any(
-            bool((ev.payload or {}).get("tts")) for ev in private_events
+        skip_private_tts = is_private_turn and (
+            is_proactive_turn
+            or is_auto_peek_turn
+            or not any(bool((ev.payload or {}).get("tts")) for ev in private_events)
         )
         if voice_svc.is_active() and not skip_private_tts:
             voice_lock = get_voice_lock()
@@ -1708,6 +1790,7 @@ async def _execute_events_turn(
             voice_model=voice_model,
             private=is_private_turn,
             recipient=private_recipient,
+            proactive=bool(is_proactive_turn or is_auto_peek_turn),
         )
 
     _safe_print("[observer] BogA returned no comment; staying silent", flush=True)
@@ -2392,8 +2475,13 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     logger.warning("Timed out waiting 15s for Bog A turn_lock in coalesced /voice/input/stream")
 
                 try:
+                    arbiter = get_proactive_arbiter()
+                    if is_private_turn and canon_sender:
+                        arbiter.record_activity(player=canon_sender)
+                    elif not is_private_turn:
+                        act_player = str(merged_req.events[0].player or "").strip()
+                        arbiter.record_activity(player=resolve_fn(act_player) or act_player or None)
                     if not is_private_turn:
-                        get_proactive_arbiter().record_activity()
                         try:
                             get_dossier_store().record_events(merged_dicts, resolve_name=resolve_fn)
                             pipe.update_relations_from_events(merged_dicts, resolve_name=resolve_fn)
@@ -2878,7 +2966,9 @@ async def voice_call_websocket(ws: WebSocket):
     async def _on_turn(speaker: str, user_text: str, model_text: str, scope: str, is_private: bool) -> None:
         if model_text and not is_private:
             get_anti_repeat().record(model_text)
-        if not is_private:
+        if speaker:
+            get_proactive_arbiter().record_activity(player=speaker)
+        elif not is_private:
             get_proactive_arbiter().record_activity()
         if user_text and auto_extraction_enabled() and bog_arthur is not None:
             ext_router = extract_router if (extract_router and extract_router.ready) else bog_arthur.router

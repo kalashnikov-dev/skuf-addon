@@ -18,7 +18,8 @@ import com.mojang.brigadier.arguments.StringArgumentType;
  * - /boga dream (OP)
  * - /boga voice <status|on|off|test [текст]>
  * - /boga mic <status|wake|always|off|echo on|echo off>
- * - /boga peek <status|on|off|now>
+ * - /boga peek <status|now>
+ * - /boga proactive <status|on|quiet|off|test [player]>
  * - /boga dm <сообщение> (личка с Богом А)
  * - /boga call [all|status] (прямой голосовой созвон Live API)
  * - /boga hangup (завершить звонок)
@@ -95,13 +96,28 @@ public final class ObserverCommand {
                         .then(Commands.literal("peek")
                                 .then(Commands.literal("status")
                                         .executes(ctx -> reportPeekStatus(ctx.getSource())))
-                                .then(Commands.literal("on")
-                                        .executes(ctx -> setPeekEnabled(ctx.getSource(), true)))
-                                .then(Commands.literal("off")
-                                        .executes(ctx -> setPeekEnabled(ctx.getSource(), false)))
                                 .then(Commands.literal("now")
                                         .requires(src -> src.hasPermission(2))
                                         .executes(ctx -> triggerPeekNow(ctx.getSource()))))
+                        .then(Commands.literal("proactive")
+                                .then(Commands.literal("status")
+                                        .executes(ctx -> reportProactiveStatus(ctx.getSource())))
+                                .then(Commands.literal("on")
+                                        .executes(ctx -> setProactiveMode(ctx.getSource(), DmChatNetwork.PROACTIVE_ON)))
+                                .then(Commands.literal("quiet")
+                                        .executes(
+                                                ctx -> setProactiveMode(ctx.getSource(),
+                                                        DmChatNetwork.PROACTIVE_QUIET)))
+                                .then(Commands.literal("off")
+                                        .executes(
+                                                ctx -> setProactiveMode(ctx.getSource(), DmChatNetwork.PROACTIVE_OFF)))
+                                .then(Commands.literal("test")
+                                        .requires(src -> src.hasPermission(2))
+                                        .executes(ctx -> triggerProactiveTest(ctx.getSource(), null))
+                                        .then(Commands.argument("player", StringArgumentType.word())
+                                                .executes(ctx -> triggerProactiveTest(
+                                                        ctx.getSource(),
+                                                        StringArgumentType.getString(ctx, "player"))))))
                         .then(Commands.literal("dm")
                                 .then(Commands.argument("message", StringArgumentType.greedyString())
                                         .executes(ctx -> sendPrivateDm(
@@ -235,29 +251,68 @@ public final class ObserverCommand {
     }
 
     private static int reportPeekStatus(CommandSourceStack src) {
+        boolean globalOn = ServerVisionAssembler.isAutoPeekGloballyEnabled();
         if (!(src.getEntity() instanceof ServerPlayer player)) {
             src.sendSuccess(
-                    () -> Component.literal("[Бог А] Серверный auto-peek: " +
-                            (ObserverConfig.AUTO_PEEK_ENABLED.get() ? "ВКЛ" : "ВЫКЛ")),
+                    () -> Component.literal("[Бог А] Авто-подглядывание: " + (globalOn ? "ВКЛ" : "ВЫКЛ")),
                     false);
             return 1;
         }
-        boolean on = ServerVisionAssembler.isPeekEnabled(player.getUUID());
-        src.sendSuccess(() -> Component.literal("[Бог А] Авто-подглядывание для тебя: " + (on ? "ВКЛ" : "ВЫКЛ")),
+        boolean canNow = ServerVisionAssembler.canAutoPeekPlayer(player);
+        src.sendSuccess(
+                () -> Component.literal("[Бог А] Авто-подглядывание всегда ВКЛ (сервер=" + (globalOn ? "ВКЛ" : "ВЫКЛ") +
+                        ", доступно сейчас=" + (canNow ? "да" : "нет (GUI/звонок/режим)") + ")."),
                 false);
         return 1;
     }
 
-    private static int setPeekEnabled(CommandSourceStack src, boolean enabled) {
+    private static int reportProactiveStatus(CommandSourceStack src) {
+        String playerMode = (src.getEntity() instanceof ServerPlayer sp) ?
+                DmChatNetwork.getProactiveMode(sp.getUUID()) : DmChatNetwork.PROACTIVE_ON;
+        ObserverHttpClient.fetchProactiveStatusAsync(
+                src.getServer(),
+                playerMode,
+                msg -> src.sendSuccess(() -> Component.literal(msg), false));
+        return 1;
+    }
+
+    private static int setProactiveMode(CommandSourceStack src, String mode) {
         if (!(src.getEntity() instanceof ServerPlayer player)) {
-            src.sendFailure(Component.literal("[Бог А] Команда /boga peek on|off доступна только игроку."));
+            src.sendFailure(Component.literal("[Бог А] Команда /boga proactive on|quiet|off доступна только игроку."));
             return 0;
         }
-        ServerVisionAssembler.setPeekEnabled(player.getUUID(), enabled);
+        String norm = DmChatNetwork.normalizeProactiveMode(mode);
+        DmChatNetwork.setProactiveMode(player.getUUID(), norm);
         src.sendSuccess(
-                () -> Component.literal("[Бог А] Авто-подглядывание для тебя: " + (enabled ? "ВКЛ" : "ВЫКЛ")),
+                () -> Component.literal("[Бог А] Проактивные ЛС для тебя: " + norm),
                 false);
         return 1;
+    }
+
+    private static int triggerProactiveTest(CommandSourceStack src, String targetName) {
+        ServerPlayer target = null;
+        if (targetName != null && !targetName.isBlank()) {
+            target = src.getServer().getPlayerList().getPlayerByName(targetName.trim());
+        } else if (src.getEntity() instanceof ServerPlayer sp) {
+            target = sp;
+        } else {
+            for (ServerPlayer p : src.getServer().getPlayerList().getPlayers()) {
+                target = p;
+                break;
+            }
+        }
+        if (target == null) {
+            src.sendFailure(Component.literal("[Бог А] Целевой игрок не найден онлайн."));
+            return 0;
+        }
+        boolean sent = ObserverEvents.triggerProactiveTest(target, true);
+        if (sent) {
+            final String who = target.getGameProfile().getName();
+            src.sendSuccess(() -> Component.literal("[Бог А] Запущен тест проактивного ЛС для " + who + "..."), false);
+            return 1;
+        }
+        src.sendFailure(Component.literal("[Бог А] Не удалось запустить тест (Observer выключен)."));
+        return 0;
     }
 
     private static int triggerPeekNow(CommandSourceStack src) {

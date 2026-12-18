@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
+import random
 import re
 import threading
 import time
@@ -338,10 +340,27 @@ class ProactiveDecision:
     allowed: bool
     reason: str
     anchor: dict[str, Any] | None = None
+    target_player: str | None = None
+    urgent: bool = False
+    recent_kinds: tuple[str, ...] = ()
+
+
+_ANCHOR_PRIORITY: dict[str, int] = {
+    "mishap_spree": 0,
+    "low_vitals": 1,
+    "single_mishap": 2,
+    "player_afk": 3,
+    "insomnia": 4,
+    "memory_followup": 5,
+    "auto_peek": 6,
+    "chat_silence": 7,
+}
+_URGENT_ANCHORS = frozenset({"low_vitals", "single_mishap", "mishap_spree"})
+_QUIET_ALLOWED_ANCHORS = frozenset({"mishap_spree", "low_vitals", "single_mishap", "memory_followup"})
 
 
 class ProactiveArbiter:
-    """Signal-first autonomy gate: prevents proactive spam by requiring silence, anchor, dedup, and budget."""
+    """RimWorld + Poisson per-player autonomy gate with urgent bypass, anti-flood, and On/Off pacing."""
 
     def __init__(
         self,
@@ -349,29 +368,117 @@ class ProactiveArbiter:
         min_silence_sec: float = 900.0,
         min_proactive_interval_sec: float = 1080.0,
         reason_dedup_sec: float = 2700.0,
+        global_min_spacing_sec: float = 180.0,
+        urgent_min_silence_sec: float = 120.0,
+        urgent_min_interval_sec: float = 300.0,
+        max_ceiling_sec: float = 1500.0,
+        poisson_window: bool = False,
+        rng: random.Random | None = None,
     ) -> None:
-        self.min_silence_sec = max(0.0, min_silence_sec)
-        self.min_proactive_interval_sec = max(0.0, min_proactive_interval_sec)
-        self.reason_dedup_sec = max(0.0, reason_dedup_sec)
+        self.min_silence_sec = max(0.0, float(min_silence_sec))
+        self.min_proactive_interval_sec = max(0.0, float(min_proactive_interval_sec))
+        self.reason_dedup_sec = max(0.0, float(reason_dedup_sec))
+        self.global_min_spacing_sec = max(0.0, float(global_min_spacing_sec))
+        self.urgent_min_silence_sec = max(0.0, float(urgent_min_silence_sec))
+        self.urgent_min_interval_sec = max(0.0, float(urgent_min_interval_sec))
+        self.max_ceiling_sec = max(self.min_proactive_interval_sec, float(max_ceiling_sec))
+        self.poisson_window = bool(poisson_window)
+        self._rng = rng if rng is not None else random.Random()
+
         self._lock = threading.Lock()
         self.last_activity_ts: float = 0.0
+        self._global_unscoped_activity_ts: float = 0.0
+        self._player_activity_ts: dict[str, float] = {}
+
         self.last_proactive_ts: float = 0.0
+        self._player_proactive_ts: dict[str, float] = {}
+
         self.last_kind_ts: dict[str, float] = {}
+        self._player_kind_ts: dict[tuple[str, str], float] = {}
+
+        self._player_missed_rolls: dict[str, int] = {}
+        self._player_recent_kinds: dict[str, deque[str]] = {}
+
         self.total_sent: int = 0
         self.total_blocked: int = 0
 
-    def record_activity(self, ts: float | None = None) -> None:
-        with self._lock:
-            self.last_activity_ts = ts if ts is not None else time.time()
+    @classmethod
+    def from_env(cls) -> ProactiveArbiter:
+        def _fenv(name: str, default: str) -> float:
+            raw = (os.getenv(name) or "").strip().strip('"').strip("'")
+            try:
+                return float(raw) if raw else float(default)
+            except ValueError:
+                return float(default)
 
-    def record_proactive_sent(self, kind: str, now: float | None = None) -> None:
+        return cls(
+            min_silence_sec=_fenv("PROACTIVE_MIN_SILENCE_SEC", "360"),
+            min_proactive_interval_sec=_fenv("PROACTIVE_MIN_INTERVAL_SEC", "600"),
+            reason_dedup_sec=_fenv("PROACTIVE_REASON_DEDUP_SEC", "2700"),
+            global_min_spacing_sec=_fenv("PROACTIVE_GLOBAL_SPACING_SEC", "180"),
+            urgent_min_silence_sec=_fenv("PROACTIVE_URGENT_SILENCE_SEC", "120"),
+            urgent_min_interval_sec=_fenv("PROACTIVE_URGENT_INTERVAL_SEC", "300"),
+            max_ceiling_sec=_fenv("PROACTIVE_MAX_CEILING_SEC", "1500"),
+            poisson_window=True,
+        )
+
+    @staticmethod
+    def _pkey(player: str | None) -> str:
+        return (player or "").strip().lower()
+
+    def record_activity(self, ts: float | None = None, *, player: str | None = None) -> None:
+        val = ts if ts is not None else time.time()
+        pkey = self._pkey(player)
+        with self._lock:
+            self.last_activity_ts = max(self.last_activity_ts, val) if self.last_activity_ts else val
+            if pkey:
+                prev = self._player_activity_ts.get(pkey, 0.0)
+                self._player_activity_ts[pkey] = max(prev, val) if prev else val
+            else:
+                self._global_unscoped_activity_ts = (
+                    max(self._global_unscoped_activity_ts, val) if self._global_unscoped_activity_ts else val
+                )
+
+    def record_proactive_sent(
+        self,
+        kind: str,
+        now: float | None = None,
+        *,
+        player: str | None = None,
+        intervention_kind: str | None = None,
+    ) -> None:
         ts = now if now is not None else time.time()
+        pkey = self._pkey(player)
         with self._lock:
             self.last_proactive_ts = ts
-            self.last_activity_ts = ts
+            self.last_activity_ts = max(self.last_activity_ts, ts)
+            if pkey:
+                self._player_proactive_ts[pkey] = ts
+                self._player_activity_ts[pkey] = max(self._player_activity_ts.get(pkey, 0.0), ts)
+                self._player_missed_rolls[pkey] = 0
+                if kind:
+                    self._player_kind_ts[(pkey, kind)] = ts
+                if intervention_kind:
+                    dq = self._player_recent_kinds.setdefault(pkey, deque(maxlen=4))
+                    dq.append(intervention_kind)
+            else:
+                self._global_unscoped_activity_ts = max(self._global_unscoped_activity_ts, ts)
             if kind:
                 self.last_kind_ts[kind] = ts
             self.total_sent += 1
+
+    def _poisson_passes(self, pkey: str, *, anchor_ts: float, now: float) -> bool:
+        if anchor_ts <= 0.0 or (now - anchor_ts) >= self.max_ceiling_sec:
+            return True
+        elapsed_over = max(0.0, (now - anchor_ts) - self.min_proactive_interval_sec)
+        horizon = max(60.0, self.max_ceiling_sec - self.min_proactive_interval_sec)
+        lam = 1.6 / horizon
+        missed = self._player_missed_rolls.get(pkey, 0)
+        prob = min(0.98, (1.0 - math.exp(-lam * elapsed_over)) + min(0.25, 0.06 * missed) + 0.15)
+        if self._rng.random() <= prob:
+            return True
+        self._player_missed_rolls[pkey] = missed + 1
+        return False
 
     def evaluate(
         self,
@@ -379,6 +486,7 @@ class ProactiveArbiter:
         anchors: list[dict[str, Any]],
         online_players: list[str],
         now: float | None = None,
+        force: bool = False,
     ) -> ProactiveDecision:
         t = now if now is not None else time.time()
         with self._lock:
@@ -388,25 +496,106 @@ class ProactiveArbiter:
             if not anchors:
                 self.total_blocked += 1
                 return ProactiveDecision(False, "no_anchors")
-            if self.last_proactive_ts > 0 and (t - self.last_proactive_ts) < self.min_proactive_interval_sec:
-                self.total_blocked += 1
-                return ProactiveDecision(False, "proactive_cooldown")
-            if self.last_activity_ts > 0 and (t - self.last_activity_ts) < self.min_silence_sec:
-                self.total_blocked += 1
-                return ProactiveDecision(False, "recent_activity")
 
-            # Priority order: mishap_spree > player_afk > chat_silence > other
-            prio = {"mishap_spree": 0, "player_afk": 1, "chat_silence": 2}
-            ordered = sorted(anchors, key=lambda a: prio.get(str(a.get("kind") or ""), 9))
+            ordered = sorted(anchors, key=lambda a: _ANCHOR_PRIORITY.get(str(a.get("kind") or ""), 9))
+            if force:
+                chosen = ordered[0]
+                target = str(chosen.get("player") or "").strip() or None
+                pkey = self._pkey(target)
+                recent = tuple(self._player_recent_kinds.get(pkey, ())) if pkey else ()
+                return ProactiveDecision(
+                    True,
+                    "forced",
+                    anchor=chosen,
+                    target_player=target,
+                    urgent=str(chosen.get("kind") or "") in _URGENT_ANCHORS,
+                    recent_kinds=recent,
+                )
+
+            has_player_specific = any(self._pkey(a.get("player")) for a in ordered)
+            if (
+                has_player_specific
+                and self.last_proactive_ts > 0
+                and (t - self.last_proactive_ts) < self.global_min_spacing_sec
+                and not self._all_legacy_unscoped(ordered, t)
+            ):
+                pass  # checked per-anchor below
+
+            block_reason = "all_anchors_deduped"
             for anchor in ordered:
                 kind = str(anchor.get("kind") or "pulse")
-                last_k = self.last_kind_ts.get(kind, 0.0)
-                if last_k > 0 and (t - last_k) < self.reason_dedup_sec:
+                urgent = kind in _URGENT_ANCHORS
+                target = str(anchor.get("player") or "").strip() or None
+                pkey = self._pkey(target)
+
+                mode = str(anchor.get("proactive_mode") or "on").strip().lower()
+                if mode == "off":
+                    block_reason = "proactive_off"
                     continue
-                return ProactiveDecision(True, "ok", anchor=anchor)
+                if mode == "quiet" and kind not in _QUIET_ALLOWED_ANCHORS:
+                    block_reason = "quiet_mode"
+                    continue
+
+                player_pro_ts = self._player_proactive_ts.get(pkey, 0.0) if pkey else self.last_proactive_ts
+                if player_pro_ts <= 0 and pkey and pkey not in self._player_activity_ts and self.last_proactive_ts > 0:
+                    # Legacy caller never scoped by player -> use global interval
+                    player_pro_ts = self.last_proactive_ts
+                eff_interval = self.urgent_min_interval_sec if urgent else self.min_proactive_interval_sec
+                if player_pro_ts > 0 and (t - player_pro_ts) < eff_interval:
+                    block_reason = "proactive_cooldown"
+                    continue
+
+                if (
+                    pkey
+                    and self.last_proactive_ts > 0
+                    and (t - self.last_proactive_ts) < self.global_min_spacing_sec
+                ):
+                    block_reason = "global_spacing"
+                    continue
+
+                if not pkey:
+                    act_ts = self.last_activity_ts
+                elif self._global_unscoped_activity_ts > 0 and pkey not in self._player_activity_ts:
+                    act_ts = self._global_unscoped_activity_ts
+                else:
+                    act_ts = self._player_activity_ts.get(pkey, self._global_unscoped_activity_ts)
+
+                eff_silence = self.urgent_min_silence_sec if urgent else self.min_silence_sec
+                if act_ts > 0 and (t - act_ts) < eff_silence:
+                    block_reason = "recent_activity"
+                    continue
+
+                last_k = (
+                    self._player_kind_ts.get((pkey, kind), 0.0)
+                    if (pkey and (pkey, kind) in self._player_kind_ts)
+                    else self.last_kind_ts.get(kind, 0.0)
+                )
+                if last_k > 0 and (t - last_k) < self.reason_dedup_sec:
+                    block_reason = "all_anchors_deduped"
+                    continue
+
+                if self.poisson_window and not urgent:
+                    ref_ts = max(player_pro_ts, act_ts)
+                    if not self._poisson_passes(pkey, anchor_ts=ref_ts, now=t):
+                        block_reason = "poisson_wait"
+                        continue
+
+                recent = tuple(self._player_recent_kinds.get(pkey, ())) if pkey else ()
+                return ProactiveDecision(
+                    True,
+                    "ok",
+                    anchor=anchor,
+                    target_player=target,
+                    urgent=urgent,
+                    recent_kinds=recent,
+                )
 
             self.total_blocked += 1
-            return ProactiveDecision(False, "all_anchors_deduped")
+            return ProactiveDecision(False, block_reason)
+
+    @staticmethod
+    def _all_legacy_unscoped(anchors: list[dict[str, Any]], _t: float) -> bool:
+        return all(not str(a.get("player") or "").strip() for a in anchors)
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -415,4 +604,8 @@ class ProactiveArbiter:
                 "total_blocked": self.total_blocked,
                 "min_silence_sec": self.min_silence_sec,
                 "min_proactive_interval_sec": self.min_proactive_interval_sec,
+                "global_min_spacing_sec": self.global_min_spacing_sec,
+                "max_ceiling_sec": self.max_ceiling_sec,
+                "poisson_window": self.poisson_window,
+                "tracked_players": len(self._player_activity_ts),
             }

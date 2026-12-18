@@ -12,7 +12,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -108,7 +107,6 @@ public final class ServerVisionAssembler {
     private static final Map<Integer, BiConsumer<byte[], JsonObject>> LIVE_CALL_CALLBACKS = new ConcurrentHashMap<>();
     private static final Map<UUID, PendingUpload> UPLOADS = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_VISION_MS = new ConcurrentHashMap<>();
-    private static final Set<UUID> PEEK_DISABLED_PLAYERS = ConcurrentHashMap.newKeySet();
 
     public record PeekDirective(boolean autoPeek, boolean forcePeek, String reason) {}
 
@@ -158,28 +156,27 @@ public final class ServerVisionAssembler {
 
     static void resetForTest() {
         clearAll();
-        PEEK_DISABLED_PLAYERS.clear();
         cooldownMs = DEFAULT_COOLDOWN_MS;
         testAutoPeekCooldownMs = -1L;
         lastAutoPeekMs = 0L;
     }
 
-    public static boolean isPeekEnabled(@Nullable UUID playerId) {
-        if (playerId == null || !ObserverConfig.AUTO_PEEK_ENABLED.get()) {
-            return false;
-        }
-        return !PEEK_DISABLED_PLAYERS.contains(playerId);
+    public static boolean isAutoPeekGloballyEnabled() {
+        return ObserverConfig.AUTO_PEEK_ENABLED.get();
     }
 
-    public static void setPeekEnabled(@Nullable UUID playerId, boolean enabled) {
-        if (playerId == null) {
-            return;
+    public static boolean canAutoPeekPlayer(@Nullable ServerPlayer player) {
+        if (player == null || !ObserverConfig.AUTO_PEEK_ENABLED.get() || player.isDeadOrDying()) {
+            return false;
         }
-        if (enabled) {
-            PEEK_DISABLED_PLAYERS.remove(playerId);
-        } else {
-            PEEK_DISABLED_PLAYERS.add(playerId);
+        UUID id = player.getUUID();
+        if (VoiceCallManager.isPlayerInActiveCall(id) || DmChatNetwork.isDmScreenOpen(id)) {
+            return false;
         }
+        if (player.containerMenu != null && player.containerMenu != player.inventoryMenu) {
+            return false;
+        }
+        return DmChatNetwork.PROACTIVE_ON.equals(DmChatNetwork.getProactiveMode(id));
     }
 
     public static boolean isDmVisionCaption(@Nullable String caption) {
@@ -492,7 +489,7 @@ public final class ServerVisionAssembler {
             return false;
         }
         UUID pid = player.getUUID();
-        if (!force && !isPeekEnabled(pid)) {
+        if (!force && !canAutoPeekPlayer(player)) {
             return false;
         }
         long now = System.currentTimeMillis();

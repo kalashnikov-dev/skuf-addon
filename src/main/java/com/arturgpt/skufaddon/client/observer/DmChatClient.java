@@ -54,6 +54,8 @@ public final class DmChatClient {
     private static boolean inCall = false;
     private static int unreadCount = 0;
     private static long lastIncomingMs = 0L;
+    private static boolean pendingProactiveReveal = false;
+    private static DmChatNetwork.DmEntry pendingProactiveMirrorEntry = null;
     private static String savedDraft = "";
 
     private static volatile Runnable openScreenHook = () -> {};
@@ -116,6 +118,13 @@ public final class DmChatClient {
     }
 
     public static void onPushMessage(DmChatNetwork.DmEntry entry, boolean mirrorToChatIfClosed) {
+        onPushMessage(entry, mirrorToChatIfClosed, false);
+    }
+
+    public static void onPushMessage(
+                                     DmChatNetwork.DmEntry entry,
+                                     boolean mirrorToChatIfClosed,
+                                     boolean proactive) {
         if (entry == null || entry.text() == null || entry.text().isBlank()) {
             return;
         }
@@ -126,21 +135,30 @@ public final class DmChatClient {
                 readingUntilMs = 0L;
             }
         }
+        Minecraft mc = Minecraft.getInstance();
+        boolean modalBlocked = proactive && entry.fromBogA() && mc.screen != null && !isScreenOpenHook.getAsBoolean();
         if (entry.fromBogA()) {
-            lastIncomingMs = System.currentTimeMillis();
-            if (!DmUiConfig.get().dmTtsEnabled) {
-                playSoftChime();
+            if (modalBlocked) {
+                pendingProactiveReveal = true;
+                pendingProactiveMirrorEntry = mirrorToChatIfClosed ? entry : null;
+            } else {
+                lastIncomingMs = System.currentTimeMillis();
+                if (!DmUiConfig.get().dmTtsEnabled) {
+                    playSoftChime();
+                }
             }
         }
         if (isScreenOpenHook.getAsBoolean()) {
             unreadCount = 0;
+            pendingProactiveReveal = false;
+            pendingProactiveMirrorEntry = null;
             newMessageHook.run();
             return;
         }
         if (entry.fromBogA()) {
             unreadCount++;
         }
-        if (mirrorToChatIfClosed && DmUiConfig.OVERLAY_OFF.equals(DmUiConfig.get().overlayMode)) {
+        if (!modalBlocked && mirrorToChatIfClosed && DmUiConfig.OVERLAY_OFF.equals(DmUiConfig.get().overlayMode)) {
             mirrorEntryToVanillaChat(entry);
         }
     }
@@ -221,6 +239,18 @@ public final class DmChatClient {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
+        if (pendingProactiveReveal && mc.screen == null && mc.player != null) {
+            pendingProactiveReveal = false;
+            DmChatNetwork.DmEntry delayed = pendingProactiveMirrorEntry;
+            pendingProactiveMirrorEntry = null;
+            lastIncomingMs = System.currentTimeMillis();
+            if (!DmUiConfig.get().dmTtsEnabled) {
+                playSoftChime();
+            }
+            if (delayed != null && DmUiConfig.OVERLAY_OFF.equals(DmUiConfig.get().overlayMode)) {
+                mirrorEntryToVanillaChat(delayed);
+            }
+        }
         while (OPEN_KEY.consumeClick()) {
             if (mc.screen == null && mc.player != null) {
                 openScreenHook.run();
@@ -389,7 +419,7 @@ public final class DmChatClient {
     public static void onLogin(ClientPlayerNetworkEvent.LoggingIn event) {
         DmUiConfig cfg = DmUiConfig.get();
         cfg.normalize();
-        DmChatNetwork.syncPrefs(cfg.dmTtsEnabled);
+        DmChatNetwork.syncPrefs(cfg.dmTtsEnabled, cfg.proactiveMode);
     }
 
     @SubscribeEvent
@@ -405,6 +435,8 @@ public final class DmChatClient {
             inCall = false;
             unreadCount = 0;
             lastIncomingMs = 0L;
+            pendingProactiveReveal = false;
+            pendingProactiveMirrorEntry = null;
             savedDraft = "";
         }
     }
