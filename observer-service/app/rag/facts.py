@@ -8,15 +8,23 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from app.rag.sqlite_store import SqliteMemoryStore
+from app.rag.sqlite_store import (
+    RECALL_REINFORCE_COOLDOWN_SEC,
+    SqliteMemoryStore,
+    classify_fademem_state,
+    compute_fademem_strength,
+    is_direct_recall_query,
+    reinforce_fademem_strength,
+)
 from app.security import check_memory_write_safety
 
 logger = logging.getLogger("observer.rag.facts")
@@ -64,6 +72,44 @@ def private_scope(player: str) -> str:
     return f"private:{p}" if p else GLOBAL_SCOPE
 
 
+_COORDS_RE = re.compile(
+    r"(?:\bкоординат\w*\b|-?\d{2,}\s*[,;\s]\s*-?\d{2,})",
+    re.IGNORECASE | re.UNICODE,
+)
+_FRIEND_ROLE_RE = re.compile(
+    r"\b(?:друг\w*|кент\w*|сопарти\w*|тиммейт\w*|админ\w*|прозвищ\w*|кличк\w*|зовут|роль)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _is_protected_fact(origin: str, text: str, explicit_protected: bool | None) -> bool:
+    if explicit_protected is not None:
+        return bool(explicit_protected)
+    if (origin or "").strip().lower() == "explicit":
+        return True
+    cleaned = (text or "").strip()
+    return bool(_COORDS_RE.search(cleaned) or _FRIEND_ROLE_RE.search(cleaned))
+
+
+def _parse_turn_ids(raw: Any) -> list[int]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return []
+    if not isinstance(raw, list):
+        return []
+    out: list[int] = []
+    for item in raw:
+        try:
+            v = int(item)
+            if v > 0 and v not in out:
+                out.append(v)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 @dataclass
 class Fact:
     text: str
@@ -78,6 +124,12 @@ class Fact:
     invalid_at: float | None = None
     invalidation_reason: str | None = None
     scope: str = GLOBAL_SCOPE
+    access_count: int = 0
+    last_accessed_ts: float = 0.0
+    importance: float = 0.6
+    protected: bool = False
+    strength: float = 1.0
+    source_turn_ids: list[int] = field(default_factory=list)
 
 
 def _normalize(text: str) -> str:
@@ -200,6 +252,10 @@ class FactStore:
         valid_fields = set(Fact.__dataclass_fields__)
         for item in rows:
             filtered = {k: v for k, v in item.items() if k in valid_fields}
+            if "protected" in filtered:
+                filtered["protected"] = bool(filtered["protected"])
+            if "source_turn_ids" in filtered:
+                filtered["source_turn_ids"] = _parse_turn_ids(filtered["source_turn_ids"])
             try:
                 fact = Fact(**filtered)
             except TypeError:
@@ -207,6 +263,8 @@ class FactStore:
             fact.scope = normalize_scope(fact.scope)
             if not fact.valid_at and fact.ts:
                 fact.valid_at = fact.ts
+            if not fact.last_accessed_ts and fact.ts:
+                fact.last_accessed_ts = fact.ts
             key = _normalize(fact.text)
             scoped_key = (fact.scope, key)
             if key and scoped_key not in self._by_key:
@@ -232,6 +290,12 @@ class FactStore:
             invalid_at=fact.invalid_at,
             invalidation_reason=fact.invalidation_reason,
             scope=normalize_scope(fact.scope),
+            access_count=int(fact.access_count),
+            last_accessed_ts=float(fact.last_accessed_ts or fact.ts),
+            importance=float(fact.importance),
+            protected=bool(fact.protected),
+            strength=float(fact.strength),
+            source_turn_ids_json=json.dumps(_parse_turn_ids(fact.source_turn_ids)),
         )
         self._fact_ids[(normalize_scope(fact.scope), key)] = fact_id
         return fact_id
@@ -266,6 +330,9 @@ class FactStore:
         tier: str | None = None,
         tag: str = "Факт",
         scope: str = GLOBAL_SCOPE,
+        protected: bool | None = None,
+        importance: float | None = None,
+        source_turn_ids: list[int] | None = None,
     ) -> bool:
         """Добавить факт (или инкрементировать confirmations у существующего T2).
 
@@ -287,6 +354,13 @@ class FactStore:
         resolved_tier = tier or ("T2" if origin == "auto" else "T1")
         if resolved_tier not in {"T1", "T2"}:
             resolved_tier = "T2"
+        is_prot = _is_protected_fact(origin, text, protected)
+        eff_imp = (
+            max(0.0, min(1.0, float(importance)))
+            if importance is not None
+            else (0.85 if is_prot else (0.65 if resolved_tier == "T1" else 0.45))
+        )
+        turns = _parse_turn_ids(source_turn_ids)
 
         now = time.time()
         with self._lock:
@@ -295,6 +369,11 @@ class FactStore:
                 # Если существующий T2-факт повторно подтверждён — увеличиваем confirmations
                 if existing.invalid_at is None:
                     existing.confirmations += 1
+                    for tid in turns:
+                        if tid not in existing.source_turn_ids:
+                            existing.source_turn_ids.append(tid)
+                    if is_prot:
+                        existing.protected = True
                     promoted = resolved_tier == "T1" and existing.tier == "T2"
                     if promoted:
                         existing.tier = "T1"
@@ -321,6 +400,10 @@ class FactStore:
                 if match is not None:
                     match.confirmations += 1
                     match.ts = now
+                    match.last_accessed_ts = now
+                    for tid in turns:
+                        if tid not in match.source_turn_ids:
+                            match.source_turn_ids.append(tid)
                     try:
                         self._sync_fact(match)
                     except Exception:
@@ -339,6 +422,12 @@ class FactStore:
                 valid_at=now,
                 invalid_at=None,
                 scope=resolved_scope,
+                access_count=0,
+                last_accessed_ts=now,
+                importance=eff_imp,
+                protected=is_prot,
+                strength=1.0,
+                source_turn_ids=turns,
             )
             self._facts.append(fact)
             self._by_key[scoped_key] = fact
@@ -522,6 +611,79 @@ class FactStore:
                 items = [f for f in items if normalize_scope(f.scope) == norm_scope]
             return len(items)
 
+    def reinforce_recalled(
+        self,
+        items: list[tuple[str, str]],
+        *,
+        now: float | None = None,
+        cooldown_sec: float = RECALL_REINFORCE_COOLDOWN_SEC,
+    ) -> int:
+        """Strengthen targeted-retrieved facts respecting spacing-effect 1h cooldown."""
+        if not items:
+            return 0
+        cur = time.time() if now is None else float(now)
+        reinforced = 0
+        with self._lock:
+            for scope_raw, text in items:
+                sc = normalize_scope(scope_raw)
+                key = _normalize(text)
+                fact = self._by_key.get((sc, key))
+                if fact is None or fact.invalid_at is not None:
+                    continue
+                last_acc = float(fact.last_accessed_ts or fact.ts or 0.0)
+                if last_acc > 0 and (cur - last_acc) < cooldown_sec:
+                    continue
+                eff_now = compute_fademem_strength(
+                    tier=fact.tier,
+                    ts=fact.ts,
+                    last_accessed_ts=last_acc,
+                    importance=fact.importance,
+                    protected=fact.protected,
+                    strength=fact.strength,
+                    now=cur,
+                )
+                fact.strength = 1.0 if fact.protected else reinforce_fademem_strength(eff_now, fact.access_count)
+                fact.access_count += 1
+                fact.last_accessed_ts = cur
+                self._sync_fact(fact)
+                reinforced += 1
+        return reinforced
+
+    def find_forget_matches(self, target_query: str, *, scope: str, limit: int = 5) -> list[Fact]:
+        """Match active T1/T2 facts in an exact scope by keyword/stem overlap."""
+        resolved = normalize_scope(scope)
+        active = [f for f in self.all(scope=resolved)]
+        if not active or not (target_query or "").strip():
+            return []
+        q_norm = _normalize(target_query)
+        tokens = set(re.findall(r"\w+", target_query.lower()))
+        stop = {"как", "что", "где", "кто", "мой", "моя", "моё", "мои", "это", "про", "об", "обо", "все", "всё"}
+        keywords = {t for t in tokens if len(t) > 2 and t not in stop}
+        stems = {_ru_stem(k) for k in keywords} | {k.replace("ё", "е") for k in keywords}
+        scored: list[tuple[int, float, Fact]] = []
+        for f in active:
+            t_norm = f.text.lower().replace("ё", "е")
+            if q_norm and q_norm in t_norm:
+                scored.append((100, float(f.ts or 0.0), f))
+                continue
+            hits = sum(1 for s in stems if s and s in t_norm)
+            if hits > 0:
+                scored.append((hits, float(f.ts or 0.0), f))
+        scored.sort(key=lambda it: (it[0], it[1]), reverse=True)
+        return [it[2] for it in scored[:limit]]
+
+    def _fact_fademem_state(self, fact: Fact, *, now: float) -> str:
+        eff = compute_fademem_strength(
+            tier=fact.tier,
+            ts=fact.ts,
+            last_accessed_ts=fact.last_accessed_ts,
+            importance=fact.importance,
+            protected=fact.protected,
+            strength=fact.strength,
+            now=now,
+        )
+        return classify_fademem_state(eff, protected=fact.protected)
+
     def select_for_prompt(
         self,
         query: str | None = None,
@@ -529,10 +691,24 @@ class FactStore:
         *,
         allowed_scopes: set[str] | None = None,
         private_always_limit: int = 5,
+        now: float | None = None,
     ) -> list[Fact]:
-        """Select active T1 facts for prompt injection with Russian stemming and private priority."""
+        """Select Active (and query-triggered Dormant) T1 facts without side-effect reinforcement."""
+        cur_now = time.time() if now is None else float(now)
+        direct_recall = is_direct_recall_query(query)
         allowed = {normalize_scope(s) for s in allowed_scopes} if allowed_scopes is not None else {GLOBAL_SCOPE}
-        facts = [f for f in self.by_tier("T1") if normalize_scope(f.scope) in allowed]
+        raw_t1 = [f for f in self.by_tier("T1") if normalize_scope(f.scope) in allowed]
+        if not raw_t1:
+            return []
+
+        facts: list[Fact] = []
+        for f in raw_t1:
+            st = self._fact_fademem_state(f, now=cur_now)
+            if st == "silent":
+                continue
+            if st == "dormant" and not direct_recall:
+                continue
+            facts.append(f)
         if not facts:
             return []
 
@@ -557,13 +733,17 @@ class FactStore:
             else:
                 matched = []
         else:
-            matched = list(facts)
+            matched = [f for f in facts if self._fact_fademem_state(f, now=cur_now) == "active"]
 
         has_private_scope = any(s != GLOBAL_SCOPE for s in allowed)
         selected_keys: set[tuple[str, str]] = {(normalize_scope(f.scope), _normalize(f.text)) for f in matched}
         if has_private_scope and private_always_limit > 0:
             private_facts = sorted(
-                (f for f in facts if normalize_scope(f.scope) != GLOBAL_SCOPE),
+                (
+                    f for f in facts
+                    if normalize_scope(f.scope) != GLOBAL_SCOPE
+                    and self._fact_fademem_state(f, now=cur_now) == "active"
+                ),
                 key=lambda f: float(f.ts or 0.0),
                 reverse=True,
             )[:private_always_limit]
@@ -579,6 +759,7 @@ class FactStore:
         matched.sort(
             key=lambda f: (
                 0 if normalize_scope(f.scope) != GLOBAL_SCOPE else 1,
+                0 if self._fact_fademem_state(f, now=cur_now) == "active" else 1,
                 -float(f.ts or 0.0),
             )
         )
@@ -625,17 +806,19 @@ class FactStore:
         limit: int | None = None,
         *,
         allowed_scopes: set[str] | None = None,
+        now: float | None = None,
     ) -> str:
-        """Компактный блок активных T1-фактов для инъекции в контекст (strict scope filter)."""
-        facts = self.select_for_prompt(query=query, limit=limit, allowed_scopes=allowed_scopes)
+        """Компактный блок активных (и смутноватых при прямом вопросе) T1-фактов."""
+        cur_now = time.time() if now is None else float(now)
+        facts = self.select_for_prompt(query=query, limit=limit, allowed_scopes=allowed_scopes, now=cur_now)
         if not facts:
             return ""
-        now = time.time()
         lines = ["Что ты уже знаешь (запомненные факты):"]
         for f in facts:
             who = f" (от {f.source_player})" if f.source_player else ""
             priv = "[личное] " if normalize_scope(f.scope) != GLOBAL_SCOPE else ""
-            age = _format_relative_age(f.ts, now=now)
+            dorm = "[смутно помнишь] " if self._fact_fademem_state(f, now=cur_now) == "dormant" else ""
+            age = _format_relative_age(f.ts, now=cur_now)
             tag = f"[{f.tag}] " if f.tag and f.tag != "Факт" else ""
-            lines.append(f"- {priv}[{age}] {tag}{f.text}{who}")
+            lines.append(f"- {priv}{dorm}[{age}] {tag}{f.text}{who}")
         return "\n".join(lines)

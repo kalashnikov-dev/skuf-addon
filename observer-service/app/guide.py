@@ -29,12 +29,12 @@ _GUIDE_QUERY_RE = re.compile(
     r"|че\s+(?:делат|тут|с\s+этим|с\s+этой|дальше|за\s+блок|за\s+штук)"
     r"|в\s+сундук\w*|зачем\s+нуж|из\s+чего|рецепт|крафт|квест\w*|прогресс\w*|глав[аыеу]?|тир[аы]?"
     r"|скуфит\w*|похуит\w*|жижняк\w*|нормис|честн\w*\s+стал|чпу|jei|emi|грегтех|gtceu|вольтаж|напряжен"
-    r"|помоги\b|lv\b|mv\b|hv\b|ev\b|luv\b|zpm\b|uhv\b))",
+    r"|помоги\b|steam\b|стим\w*|паров\w*|грязн\w*\s+двор\w*|lv\b|mv\b|hv\b|ev\b|iv\b|luv\b|zpm\b|uhv\b))",
     re.IGNORECASE,
 )
 
 _QUEST_TOPIC_RE = re.compile(
-    r"(?:квест\w*|прогресс\w*|глав[аыеу]?|тир[аы]?|эпох\w*|ветк[аиу]?|\b(?:lv|mv|hv|ev|iv|luv|zpm|uv|uhv)\b)",
+    r"(?:квест\w*|прогресс\w*|глав[аыеу]?|тир[аы]?|эпох\w*|ветк[аиу]?|\b(?:steam|стим\w*|паров\w*|lv|mv|hv|ev|iv|luv|zpm|uv|uhv)\b)",
     re.IGNORECASE,
 )
 _PROGRESSION_ASK_RE = re.compile(
@@ -42,11 +42,43 @@ _PROGRESSION_ASK_RE = re.compile(
     re.IGNORECASE,
 )
 _TIER_CODE_RE = re.compile(r"\b(steam|lv|mv|hv|ev|iv|luv|zpm|uv|uhv)\b", re.IGNORECASE)
+_BOOK_OPEN_ASK_RE = re.compile(
+    r"(?:откры\w*|книг[аеуи]?|книжк\w*|клавиш\w*|кнопк\w*|интерфейс)",
+    re.IGNORECASE,
+)
+
+_CHAPTER_ALIAS_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("steam", re.compile(r"\b(?:steam|стим\w*|паров\w*|грязн\w*\s+двор\w*)\b", re.IGNORECASE)),
+    ("lv", re.compile(r"\b(?:lv|лв|чпу[-\s]?станк\w*)\b", re.IGNORECASE)),
+    ("mv", re.compile(r"\b(?:mv|мв|разрабск\w*\s+неоднознач\w*)\b", re.IGNORECASE)),
+    ("hv", re.compile(r"\b(?:hv|хв|челябинск\w*\s+провал\w*)\b", re.IGNORECASE)),
+    ("ev", re.compile(r"\b(?:ev|ев|саун\w*\s+егора)\b", re.IGNORECASE)),
+    ("iv", re.compile(r"\b(?:iv|ив|абсолютн\w*\s+похуизм\w*)\b", re.IGNORECASE)),
+    ("luv", re.compile(r"\b(?:luv|лув|распаден\w*\s+смысла)\b", re.IGNORECASE)),
+    ("zpm", re.compile(r"\b(?:zpm|зпм|сингулярн\w*\s+поряд\w*)\b", re.IGNORECASE)),
+    ("uv", re.compile(r"\b(?:uv|ув|обращен\w*\s+энтроп\w*)\b", re.IGNORECASE)),
+    ("uhv", re.compile(r"\b(?:uhv|ухв|деревенск\w*\s+поко\w*)\b", re.IGNORECASE)),
+)
+
+
+def _detect_tier_hits(text: str) -> set[str]:
+    norm_text = _norm(text)
+    if not norm_text:
+        return set()
+    hits = {m.group(1).lower() for m in _TIER_CODE_RE.finditer(norm_text)}
+    for code, pat in _CHAPTER_ALIAS_RES:
+        if pat.search(norm_text):
+            hits.add(code)
+    return hits
 
 _STOP_WORDS = {
     "как", "что", "где", "куда", "кто", "или", "это", "этим", "этой", "про", "для",
     "мне", "надо", "можно", "тут", "там", "вообще", "ваще", "просто", "бог", "ска", "бля",
+    "артур", "артура", "артуру", "артуром", "привет", "дарова", "здарова",
+    "квест", "квеста", "квесты", "квестов", "квестам", "глава", "главы", "главе", "главу",
+    "тир", "тира", "тире", "эпоха", "эпохе", "назови", "какие", "список", "подскажи",
 }
+_FLAVOR_QUOTE_RE = re.compile(r"«[^»]*»")
 
 
 def _norm(text: str) -> str:
@@ -254,14 +286,27 @@ class GameGuide:
         scored.sort(key=lambda x: x[0], reverse=True)
         return [it for _, it in scored[:limit]]
 
-    def _search_quests(self, tokens: set[str], item_ids: set[str], limit: int = 3) -> list[dict[str, Any]]:
+    def _search_quests(
+        self,
+        tokens: set[str],
+        item_ids: set[str],
+        limit: int = 3,
+        *,
+        max_chapter_order: int | None = None,
+    ) -> list[dict[str, Any]]:
         scored: list[tuple[int, dict[str, Any]]] = []
         for q in self.quests:
             score = 0
             q_items = {str(t.get("item") or "").lower() for t in (q.get("tasks") or []) if t.get("item")}
-            if item_ids and (q_items & item_ids):
+            matched_item = bool(item_ids and (q_items & item_ids))
+            if max_chapter_order is not None and not matched_item:
+                if int(q.get("chapter_order", 0) or 0) > max_chapter_order:
+                    continue
+            if matched_item:
                 score += 12
             ch_title = str(q.get("chapter_title") or "")
+            raw_desc = " ".join(q.get("description") or [])
+            clean_desc = _FLAVOR_QUOTE_RE.sub(" ", raw_desc)
             hay = _norm(
                 ch_title
                 + " "
@@ -269,7 +314,7 @@ class GameGuide:
                 + " "
                 + q.get("subtitle", "")
                 + " "
-                + " ".join(q.get("description") or [])
+                + clean_desc
                 + " "
                 + " ".join(str(t.get("name_ru") or "") + " " + str(t.get("item") or "") for t in (q.get("tasks") or []))
             )
@@ -309,7 +354,7 @@ class GameGuide:
 
         out = ["Прогрессия глав мода (от старта к финалу): " + " → ".join(ladder_parts)]
 
-        tier_hits = {m.group(1).lower() for m in _TIER_CODE_RE.finditer(q_text)}
+        tier_hits = _detect_tier_hits(q_text)
         wants_progression = bool(_PROGRESSION_ASK_RE.search(q_text))
         if not tier_hits and not wants_progression:
             return out
@@ -317,15 +362,18 @@ class GameGuide:
         by_ch = getattr(self, "quests_by_chapter", {}) or {}
         milestone_lines: list[str] = []
         if tier_hits:
+            per_ch_limit = 12 if len(tier_hits) <= 2 else 4
             for ch in chapters:
                 title = str(ch.get("title") or "")
                 lead_tier = title.split("-", 1)[0].strip().lower()
                 if lead_tier not in tier_hits:
                     continue
                 ord_idx = int(ch.get("order_index", 0) or 0)
-                ch_quests = [q for q in by_ch.get(ord_idx, []) if str(q.get("id") or "") not in frontier_ids]
-                for q in ch_quests[:3]:
-                    milestone_lines.append(self._format_quest_brief(q))
+                ch_quests = list(by_ch.get(ord_idx, []))
+                for q in ch_quests[:per_ch_limit]:
+                    qid = str(q.get("id") or "")
+                    prefix = "[уже открыт] " if qid in frontier_ids else ""
+                    milestone_lines.append(prefix + self._format_quest_brief(q))
         else:
             start_order = max(0, cur_order)
             for ch in chapters:
@@ -361,8 +409,10 @@ class GameGuide:
         self,
         query: str,
         guide_snapshot: dict[str, Any] | None = None,
+        *,
+        include_guide_lookup: bool = True,
     ) -> str:
-        """Merge static quest/basics search with live Java guide_snapshot into compact prompt text."""
+        """Merge optional static quest/basics search with live Java guide_snapshot."""
         snap = guide_snapshot if isinstance(guide_snapshot, dict) else {}
         lines: list[str] = []
 
@@ -461,6 +511,9 @@ class GameGuide:
         if gui_txt:
             lines.append("Клиент игрока: " + gui_txt)
 
+        if not include_guide_lookup:
+            return "\n".join(lines)
+
         # Live FTB Quests frontier from ServerQuestFile
         ftb = snap.get("ftb_quests")
         frontier_ids: set[str] = set()
@@ -497,14 +550,32 @@ class GameGuide:
             lines.append("Точные рецепты из игры (RecipeManager):\n  - " + "\n  - ".join(r_lines))
 
         # Static guide search (basics + matching quests)
+        tier_hits = _detect_tier_hits(query)
+        cur_order = -1
+        if isinstance(ftb, dict) and ftb.get("current_chapter"):
+            cur_title = str(ftb.get("current_chapter") or "").strip().lower()
+            for ch in getattr(self, "chapters", []) or []:
+                if str(ch.get("title") or "").strip().lower() == cur_title:
+                    cur_order = int(ch.get("order_index", 0) or 0)
+                    break
+        max_q_order = (cur_order + 1) if (cur_order >= 0 and not tier_hits) else None
+
         tokens = _stem_tokens(" ".join(search_chunks))
         matched_basics = self._search_basics(tokens, limit=2) if getattr(self, "basics", None) else []
+        if tier_hits and not _BOOK_OPEN_ASK_RE.search(query or ""):
+            matched_basics = [
+                b for b in matched_basics if "книгу квестов" not in str(b.get("title") or "").lower()
+            ]
         if matched_basics:
             for b in matched_basics:
                 lines.append(f"Справка ({b['title']}): {b['body']}")
 
         matched_quests = (
-            [q for q in self._search_quests(tokens, item_ids, limit=3) if q["id"] not in frontier_ids]
+            [
+                q
+                for q in self._search_quests(tokens, item_ids, limit=3, max_chapter_order=max_q_order)
+                if q["id"] not in frontier_ids
+            ]
             if getattr(self, "quests", None)
             else []
         )

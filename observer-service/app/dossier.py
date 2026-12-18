@@ -17,7 +17,7 @@ from collections import Counter, deque
 from pathlib import Path
 from typing import Any, Callable
 
-from app.security import is_interrogative_utterance, split_boga_address
+from app.security import is_boga_directed_turn, is_interrogative_utterance, strip_boga_vocatives
 
 logger = logging.getLogger("observer.dossier")
 
@@ -56,6 +56,17 @@ _ABSENCE_OR_HYPOTHETICAL_RE = re.compile(
     r"\b(?:нет|нету|не\s+в\s+игре|не\s+на\s+сервер\w*|не\s+онлайн|оффлайн|офлайн"
     r"|вышел|ушел|ушёл|ливнул\w*|кикнул\w*|не\s+заш[её]л\w*|не\s+заход\w*"
     r"|где|когда|если|бы|позови\w*|прид[её]т|зайд[её]т)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_SELF_OBSERVER_NAMES = frozenset({"артур", "артурчик", "arthur", "artur", "бог а", "bog a", "boga"})
+_SELF_SECOND_PERSON_RE = re.compile(
+    r"\b(?:ты|тебя|тебе|тобой|твой|твоя|твоё|твои|вы|вас|вам|вами)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_ARTHUR_3P_ACTION_RE = re.compile(
+    r"\bартур\w*\s+(?:убил\w*|копа\w*|сж[её]г\w*|спалил\w*|взорвал\w*|сдох\w*|умер\w*|погиб\w*"
+    r"|заш[её]л|вышел|ливнул\w*|кикнул\w*|строит\w*|построил\w*|сломал\w*|крафтит\w*|скрафтил\w*"
+    r"|сидит|бегает|прячет\w*|лутает\w*|на\s+базе|в\s+пещер\w*|в\s+шахт\w*)\b",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -478,10 +489,11 @@ class RecentEventLedger:
         online_txt = ", ".join(online_bits) if online_bits else "никого"
         tail = f"; инциденты: {'; '.join(st['notes'])}" if st["notes"] else ""
         hint = (
-            f"[ФАКТЧЕК {st['window_min']}мин: онлайн={online_txt}; "
+            f"[ФАКТЧЕК {st['window_min']}мин: игроки_онлайн={online_txt} "
+            "(плюс ты, Бог А/Артур — наблюдатель на сервере); "
             f"кабели={st['cables']}, блоки={st['gear']}, смерти={st['deaths']}, "
             f"F8={st['reports']}, квесты={st['quests']}{tail}. "
-            "Если в чате врут про аварию/смерть/F8/онлайн, чего тут нет — пали пиздёж.]"
+            "Если в чате врут про аварию/смерть/F8/онлайн других игроков — пали пиздёж.]"
         )
         return hint[:480]
 
@@ -529,7 +541,8 @@ class RecentEventLedger:
                 continue
             payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
             msg = str(payload.get("message") or "").strip()
-            _, claim_text = split_boga_address(msg)
+            is_private = bool(payload.get("private"))
+            claim_text = strip_boga_vocatives(msg)
             if not claim_text or is_interrogative_utterance(claim_text):
                 continue
             if _OUT_OF_WORLD_RE.search(claim_text):
@@ -537,11 +550,20 @@ class RecentEventLedger:
 
             sender = resolve(str(ev.get("player") or "")).strip() or str(ev.get("player") or "игрок")
             msg_low = claim_text.lower()
+            directed_to_boga = is_private or is_boga_directed_turn(msg)
+            has_2p = bool(_SELF_SECOND_PERSON_RE.search(claim_text))
+            has_arthur_3p_action = bool(_ARTHUR_3P_ACTION_RE.search(claim_text))
             offline_mentioned: list[str] = []
             for kp in known_clean:
                 kl = kp.lower()
                 if kl in online_keys:
                     continue
+                if kl in _SELF_OBSERVER_NAMES:
+                    # Never treat vocative / 2nd-person dialogue with Bog A as claiming offline Arthur is online
+                    if is_private or has_2p or not has_arthur_3p_action:
+                        continue
+                    if directed_to_boga and not has_arthur_3p_action:
+                        continue
                 stem = kl[:-1] if len(kl) >= 5 else kl
                 if re.search(rf"\b{re.escape(stem)}\w*", msg_low, re.UNICODE):
                     offline_mentioned.append(kp)

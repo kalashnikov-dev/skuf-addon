@@ -304,6 +304,23 @@ public final class ObserverGuideContextGameTest {
     }
 
     @GameTest(template = "empty_5x5", timeoutTicks = 40)
+    public static void guideQueryDetectsRussianChapterAliases(GameTestHelper helper) {
+        if (!ObserverGuideContext.isGuideQuery("че там в стиме")) {
+            helper.fail("Expected Russian Steam alias to trigger isGuideQuery");
+            return;
+        }
+        if (!ObserverGuideContext.isGuideQuery("что в грязном дворе")) {
+            helper.fail("Expected Russian chapter name alias to trigger isGuideQuery");
+            return;
+        }
+        if (!ObserverGuideContext.isGuideQuery("что по iv тиру")) {
+            helper.fail("Expected IV tier to trigger isGuideQuery");
+            return;
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 40)
     public static void smartSkipDecidesDataOnlyVsScreenshot(GameTestHelper helper) {
         JsonObject knownGui = new JsonObject();
         knownGui.addProperty("screen_open", true);

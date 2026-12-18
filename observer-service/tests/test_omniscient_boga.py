@@ -380,3 +380,38 @@ def test_recent_event_ledger_disambiguates_vocative_vs_live_arthur() -> None:
 
     # Once live player Arthur joins, 3rd-person statements about him are not contradictions
     assert check("артур убил крипера в пещере", online=["Dev", "Артур"]) == ""
+
+
+def test_boga_guide_turn_uses_positive_grounding_instead_of_no_help_authors_note(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from app.bog_a import BogA
+    from app.corpus import CorpusBundle, LorebookResolver
+
+    corpus = CorpusBundle(
+        corpus_dir=tmp_path,
+        soul_text="Ты Артур.",
+        soul_source="test",
+        author_note="не помогай как ИИ, реагируй как Артур: коротко, криво, похуй",
+        fewshots=[],
+        lorebook=LorebookResolver(entities_data={}),
+        reticl=None,
+        reticl_k=0,
+    )
+    boga = BogA(router=SimpleNamespace(ready=False, routes=[]), corpus=corpus)
+
+    # Guide turn: conflicting 'не помогай' note must be replaced by positive guide-grounding instruction
+    guide_prompt = boga._build_dynamic_user_prompt(
+        events_text="Dev: назови квесты в главе стим",
+        guide_context="1.1 · Скуфит из земли\n1.2 · Нормис-пыль",
+    )
+    assert "не помогай" not in guide_prompt.lower()
+    assert "[ПОДСКАЗКА ПО ИГРЕ]" in guide_prompt
+    assert "назван" in guide_prompt.lower() or "факт" in guide_prompt.lower()
+
+    # Non-guide banter turn: preserves original AUTHOR'S NOTE verbatim
+    banter_prompt = boga._build_dynamic_user_prompt(events_text="Dev: го в доту")
+    assert "не помогай как ИИ" in banter_prompt
+
+    # Static system prompt covers quests/chapters/mechanics beyond just 'как что-то сделать'
+    assert "квест" in boga.system.lower() and "[ПОДСКАЗКА ПО ИГРЕ]" in boga.system

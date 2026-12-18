@@ -106,10 +106,10 @@ class SessionMemory:
         event_type: str | None = None,
         persist_vector: bool = True,
         scope: str = GLOBAL_SCOPE,
-    ) -> None:
+    ) -> int:
         text = (text or "").strip()
         if not text:
-            return
+            return 0
         resolved_scope = normalize_scope(scope)
         now = time.time()
         turn = MemoryTurn(
@@ -145,6 +145,7 @@ class SessionMemory:
                 self._on_vector_write(turn_id, text[:2000], resolved_scope)
             except Exception:
                 logger.exception("Failed to schedule history vector write")
+        return turn_id
 
     def recent(self, n: int | None = None, *, scope: str | None = GLOBAL_SCOPE) -> list[MemoryTurn]:
         limit = n if n is not None else self.settings.session_recent

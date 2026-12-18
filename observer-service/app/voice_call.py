@@ -616,7 +616,7 @@ class VoiceCallManager:
                         logger.debug("record_note failed for call_end")
                 if pipe is not None and pipe.ready and pipe.session is not None:
                     try:
-                        pipe.session.add(
+                        tid_global = pipe.session.add(
                             "event",
                             end_summary,
                             player=canon_caller,
@@ -624,8 +624,16 @@ class VoiceCallManager:
                             persist_vector=False,
                             scope=GLOBAL_SCOPE,
                         )
+                        if state.turns > 0 and hasattr(pipe, "record_call_episode"):
+                            pipe.record_call_episode(
+                                player=canon_caller,
+                                turns=state.turns,
+                                reason=stop_reason,
+                                scope=GLOBAL_SCOPE,
+                                source_turn_ids=[tid_global] if tid_global else [],
+                            )
                         if call_scope != GLOBAL_SCOPE:
-                            pipe.session.add(
+                            tid_priv = pipe.session.add(
                                 "event",
                                 end_summary,
                                 player=canon_caller,
@@ -633,6 +641,14 @@ class VoiceCallManager:
                                 persist_vector=False,
                                 scope=call_scope,
                             )
+                            if state.turns > 0 and hasattr(pipe, "record_call_episode"):
+                                pipe.record_call_episode(
+                                    player=canon_caller,
+                                    turns=state.turns,
+                                    reason=stop_reason,
+                                    scope=call_scope,
+                                    source_turn_ids=[tid_priv] if tid_priv else [],
+                                )
                     except Exception:
                         logger.debug("Failed to persist voice_call_end lifecycle note")
             if self._active is state:
@@ -972,7 +988,11 @@ class VoiceCallManager:
                             frame_snap = frame_msg.get("guide_snapshot")
                             if isinstance(frame_snap, dict) and frame_snap:
                                 try:
-                                    scene_ctx = get_game_guide().build_guide_context("", frame_snap)
+                                    scene_ctx = get_game_guide().build_guide_context(
+                                        "",
+                                        frame_snap,
+                                        include_guide_lookup=False,
+                                    )
                                 except Exception:
                                     scene_ctx = ""
                                 scene_ctx = scene_ctx.split("ПРАВИЛО ГИДА")[0].strip()

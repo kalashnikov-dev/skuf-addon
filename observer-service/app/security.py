@@ -129,25 +129,37 @@ def check_memory_write_safety(text: str) -> tuple[bool, str]:
 
 _BOGA_NAME_PAT = r"(?:артур(?:чик)?|артура|артуру|артюх[аеу]?|arthur|artur|бог\s*а)"
 _LEAD_GREETING_RE = re.compile(
-    rf"^\s*(?:алл[оё]|ал[её]|эй|привет|здарова|слышь)[\s,!.]*(?:{_BOGA_NAME_PAT}[\s,!.]*)?(.*)$",
-    re.IGNORECASE | re.UNICODE,
+    rf"^\s*(?:@а|алл[оё]|ал[её]|эй|привет|здарова|слышь|слушай|короче|кстати|ну|бля\w*)[\s,!.]*(?:{_BOGA_NAME_PAT}([\s,:!\.\-—]+(.*))?)?$",
+    re.IGNORECASE | re.UNICODE | re.DOTALL,
 )
 _LEAD_VOCATIVE_RE = re.compile(
     rf"^\s*{_BOGA_NAME_PAT}([\s,:!\.\-—]*)(.*)$",
-    re.IGNORECASE | re.UNICODE,
+    re.IGNORECASE | re.UNICODE | re.DOTALL,
 )
 _TRAIL_VOCATIVE_RE = re.compile(
     rf"^(.*?)\s+{_BOGA_NAME_PAT}[,!?\.\s]*$",
-    re.IGNORECASE | re.UNICODE,
+    re.IGNORECASE | re.UNICODE | re.DOTALL,
 )
 _TRAIL_PREP_RE = re.compile(
     r"(?:^|\s)(?:к|ко|про|у|с|со|для|от|на|о|об|обо|без|за|по)$",
     re.IGNORECASE | re.UNICODE,
 )
 _VOCATIVE_STARTER_RE = re.compile(
-    rf"^(?:{_BOGA_NAME_PAT}\b|(?:а|и|но|да|ну|ты|тебе|тебя|твой|вы|вам|я|мне|меня|"
+    rf"^(?:{_BOGA_NAME_PAT}\b|(?:а|и|но|да|ну|ты|тебе|тебя|тобой|твой|твоя|твоё|твои|вы|вам|вас|я|мне|меня|"
     r"что|ч[её]|где|когда|куда|откуда|почему|зачем|кто|кого|кому|как|какой|какая|какое|какие|какого|каким|сколько|"
-    r"смотри|посмотри|глянь|зацени|оцени|скажи|помнишь|видишь|слышишь|не|по|в\s+последний\s+раз)\b)",
+    r"смотри|посмотри|глянь|гляди|зацени|оцени|скажи|расскажи|подскажи|объясни|поясни|назови|покажи|проверь|ответь|"
+    r"помоги|дай|сделай|чекай|чекни|помнишь|видишь|слышишь|знаешь|думаешь|можешь|хочешь|будешь|не|"
+    r"тут|уже|вообще|короче|кстати|пожалуйста|по|про|о|об|у|в|на|за|в\s+последний\s+раз)\b)",
+    re.IGNORECASE | re.UNICODE,
+)
+_MID_VOCATIVE_RE = re.compile(
+    rf",\s*{_BOGA_NAME_PAT}\s*(?=,|[?!.]|$)",
+    re.IGNORECASE | re.UNICODE,
+)
+_BOGA_DIRECTED_2P_RE = re.compile(
+    rf"(?:\b{_BOGA_NAME_PAT}\b[\s\S]{{0,32}}\b(?:ты|тебе|тебя|тобой|твой|твоя|твоё|твои|вы|вам|вас|"
+    rf"расскажи|подскажи|объясни|поясни|назови|покажи|помоги|проверь|ответь|смотри|глянь|помнишь|знаешь|видишь|думаешь|можешь|забудь|запомни)\b"
+    rf"|\b(?:ты|тебе|тебя|тобой|твой|вы|расскажи|подскажи|помоги|скажи|слушай|слышь)\b[\s\S]{{0,32}}\b{_BOGA_NAME_PAT}\b)",
     re.IGNORECASE | re.UNICODE,
 )
 _INTERROGATIVE_LEAD_RE = re.compile(
@@ -169,11 +181,14 @@ def split_boga_address(text: str) -> tuple[bool, str]:
         return False, ""
     addressed = False
 
-    # Bare greeting to Bog A (e.g. 'алло артур' -> '')
+    # Leading discourse/greeting prefix before Bog A (e.g. 'алло артур', 'слушай артур про паровоз')
     m_greet = _LEAD_GREETING_RE.match(cur)
     if m_greet and re.search(_BOGA_NAME_PAT, cur, re.IGNORECASE | re.UNICODE):
-        if not (m_greet.group(1) or "").strip():
+        rest_after = (m_greet.group(2) or "").strip()
+        if not rest_after:
             return True, ""
+        addressed = True
+        cur = rest_after
 
     for _ in range(2):
         m = _LEAD_VOCATIVE_RE.match(cur)
@@ -200,6 +215,29 @@ def split_boga_address(text: str) -> tuple[bool, str]:
                 cur = prefix
 
     return addressed, cur
+
+
+def strip_boga_vocatives(text: str) -> str:
+    """Remove leading/trailing and comma-delimited mid-sentence vocative references to Bog A."""
+    _, cur = split_boga_address(text)
+    if not cur:
+        return ""
+    cleaned = _MID_VOCATIVE_RE.sub("", cur)
+    return re.sub(r"\s{2,}", " ", cleaned).strip(" ,")
+
+
+def is_boga_directed_turn(text: str) -> bool:
+    """True when player is addressing Bog A / referring to him in 2nd person rather than 3rd-person player Arthur."""
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    low = raw.lower()
+    if low.startswith("@а") or "бог а" in low:
+        return True
+    addressed, _ = split_boga_address(raw)
+    if addressed:
+        return True
+    return bool(_BOGA_DIRECTED_2P_RE.search(raw))
 
 
 def is_interrogative_utterance(text: str) -> bool:

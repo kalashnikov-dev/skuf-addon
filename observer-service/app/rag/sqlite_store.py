@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import sqlite3
 import threading
@@ -54,6 +55,85 @@ def _apply_recency_decay(score: float, ts: float, now: float, half_life_sec: flo
     age = max(0.0, now - float(ts or now))
     decay = 0.5 ** (age / max(1.0, half_life_sec))
     return score * (0.75 + 0.25 * decay)
+
+
+FADEMEM_ACTIVE_THRESHOLD = 0.5
+FADEMEM_DORMANT_THRESHOLD = 0.2
+RECALL_REINFORCE_COOLDOWN_SEC = 3600.0
+
+_DIRECT_RECALL_RE = re.compile(
+    r"(?:\bпомнишь\b|\bвспомни\w*\b|\bприпомни\w*\b|\bнапомни\w*\b|\bзабыл\w*\b"
+    r"|\bраньше\b|\bкогда-то\b|\bдавно\b|\bкуда\s+(?:дел\w*|пропал\w*)\b|\bгде\s+(?:был\w*|лежит|стоял\w*)\b)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def is_direct_recall_query(query: str | None) -> bool:
+    return bool(query and _DIRECT_RECALL_RE.search(query))
+
+
+def compute_fademem_strength(
+    item: Any = None,
+    *,
+    tier: str = "T1",
+    ts: float = 0.0,
+    last_accessed_ts: float = 0.0,
+    importance: float = 0.6,
+    protected: bool = False,
+    strength: float = 1.0,
+    now: float | None = None,
+) -> float:
+    """Weibull forgetting curve (FadeMem Eq. 4-6): SML (T2 beta=1.2, 5d) vs LML (T1 beta=0.8, 25d)."""
+    if item is not None:
+        if isinstance(item, dict):
+            tier = str(item.get("tier") or tier)
+            ts = float(item.get("ts") or ts)
+            last_accessed_ts = float(item.get("last_accessed_ts") or ts)
+            importance = float(item.get("importance") if item.get("importance") is not None else importance)
+            protected = bool(item.get("protected"))
+            strength = float(item.get("strength") if item.get("strength") is not None else strength)
+        else:
+            tier = str(getattr(item, "tier", tier) or tier)
+            ts = float(getattr(item, "ts", ts) or ts)
+            last_accessed_ts = float(getattr(item, "last_accessed_ts", ts) or ts)
+            imp_val = getattr(item, "importance", importance)
+            importance = float(importance if imp_val is None else imp_val)
+            protected = bool(getattr(item, "protected", protected))
+            str_val = getattr(item, "strength", strength)
+            strength = float(strength if str_val is None else str_val)
+    if protected:
+        return 1.0
+    base = max(0.0, min(1.0, float(strength if strength is not None else 1.0)))
+    if base <= 0.0:
+        return 0.0
+    cur = time.time() if now is None else float(now)
+    anchor = float(last_accessed_ts or ts or cur)
+    age_days = max(0.0, (cur - anchor) / 86400.0)
+    if age_days <= 0.0:
+        return base
+    is_sml = str(tier or "T1").upper() == "T2"
+    beta = 1.2 if is_sml else 0.8
+    half_life_days = 5.0 if is_sml else 25.0
+    lam_base = math.log(2.0) / (half_life_days ** beta)
+    imp = max(0.0, min(1.0, float(importance if importance is not None else 0.5)))
+    lam = lam_base * max(0.35, min(2.0, math.exp(-0.5 * (imp - 0.5))))
+    decayed = base * math.exp(-lam * (age_days ** beta))
+    return max(0.0, min(1.0, decayed))
+
+
+def classify_fademem_state(strength: float, *, protected: bool = False) -> str:
+    if protected or strength >= FADEMEM_ACTIVE_THRESHOLD:
+        return "active"
+    if strength >= FADEMEM_DORMANT_THRESHOLD:
+        return "dormant"
+    return "silent"
+
+
+def reinforce_fademem_strength(current_strength: float, access_count: int) -> float:
+    """FadeMem spacing-effect consolidation (Eq. 7) on meaningful recall."""
+    cur = max(0.0, min(1.0, float(current_strength)))
+    boost = 0.35 * (1.0 - cur) * math.exp(-max(0, int(access_count)) / 8.0)
+    return max(0.0, min(1.0, cur + boost))
 
 
 def _rrf_fuse(
@@ -217,6 +297,58 @@ class SqliteMemoryStore:
                         VALUES ('delete', old.id, old.text, coalesce(old.player, ''));
                     END;
 
+                    CREATE TABLE IF NOT EXISTS episodes (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        summary TEXT NOT NULL,
+                        participants TEXT NOT NULL DEFAULT '[]',
+                        emotion_tag TEXT NOT NULL DEFAULT 'neutral',
+                        importance REAL NOT NULL DEFAULT 0.75,
+                        scope TEXT NOT NULL DEFAULT 'global',
+                        source_turn_ids TEXT NOT NULL DEFAULT '[]',
+                        ts REAL NOT NULL,
+                        last_accessed_ts REAL NOT NULL,
+                        access_count INTEGER NOT NULL DEFAULT 0,
+                        strength REAL NOT NULL DEFAULT 1.0,
+                        invalid_at REAL,
+                        invalidation_reason TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_episodes_scope_ts ON episodes(scope, ts, invalid_at);
+
+                    CREATE TABLE IF NOT EXISTS player_relations (
+                        player_key TEXT PRIMARY KEY,
+                        display_name TEXT NOT NULL,
+                        respect REAL NOT NULL DEFAULT 0.5,
+                        annoyance REAL NOT NULL DEFAULT 0.2,
+                        trust REAL NOT NULL DEFAULT 0.5,
+                        labels TEXT NOT NULL DEFAULT '[]',
+                        updated_at REAL NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS story_arc (
+                        arc_key TEXT PRIMARY KEY,
+                        summary TEXT NOT NULL DEFAULT '',
+                        updated_at REAL NOT NULL
+                    );
+
+                    CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(
+                        summary, participants, emotion_tag,
+                        content='episodes', content_rowid='id', tokenize='unicode61'
+                    );
+                    CREATE TRIGGER IF NOT EXISTS episodes_ai AFTER INSERT ON episodes BEGIN
+                        INSERT INTO episodes_fts(rowid, summary, participants, emotion_tag)
+                        VALUES (new.id, new.summary, coalesce(new.participants, '[]'), coalesce(new.emotion_tag, 'neutral'));
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS episodes_ad AFTER DELETE ON episodes BEGIN
+                        INSERT INTO episodes_fts(episodes_fts, rowid, summary, participants, emotion_tag)
+                        VALUES ('delete', old.id, old.summary, coalesce(old.participants, '[]'), coalesce(old.emotion_tag, 'neutral'));
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS episodes_au AFTER UPDATE ON episodes BEGIN
+                        INSERT INTO episodes_fts(episodes_fts, rowid, summary, participants, emotion_tag)
+                        VALUES ('delete', old.id, old.summary, coalesce(old.participants, '[]'), coalesce(old.emotion_tag, 'neutral'));
+                        INSERT INTO episodes_fts(rowid, summary, participants, emotion_tag)
+                        VALUES (new.id, new.summary, coalesce(new.participants, '[]'), coalesce(new.emotion_tag, 'neutral'));
+                    END;
+
                     CREATE TABLE IF NOT EXISTS lore_chunks (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         chunk_id TEXT UNIQUE NOT NULL,
@@ -306,7 +438,22 @@ class SqliteMemoryStore:
                     END;
                     """
                 )
+            self._ensure_column_locked("facts", "access_count", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column_locked("facts", "last_accessed_ts", "REAL NOT NULL DEFAULT 0.0")
+            self._ensure_column_locked("facts", "importance", "REAL NOT NULL DEFAULT 0.6")
+            self._ensure_column_locked("facts", "protected", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column_locked("facts", "strength", "REAL NOT NULL DEFAULT 1.0")
+            self._ensure_column_locked("facts", "source_turn_ids", "TEXT NOT NULL DEFAULT '[]'")
             self._reconcile_vector_schema_locked()
+
+    def _ensure_column_locked(self, table: str, column: str, col_def: str) -> None:
+        cols = {
+            str(r[1])
+            for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in cols:
+            with self._conn:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
 
     def _create_vec_tables_locked(self, dims: int) -> None:
         if not self.vec_ready or dims <= 0:
@@ -332,11 +479,16 @@ class SqliteMemoryStore:
                 scope TEXT partition key,
                 embedding FLOAT[{dims}] distance_metric=cosine
             );
+            CREATE VIRTUAL TABLE IF NOT EXISTS episodes_vec USING vec0(
+                episode_id INTEGER PRIMARY KEY,
+                scope TEXT partition key,
+                embedding FLOAT[{dims}] distance_metric=cosine
+            );
             """
         )
 
     def _drop_vec_tables_locked(self) -> None:
-        for tbl in ("facts_vec", "history_vec", "lore_vec", "vision_vec"):
+        for tbl in ("facts_vec", "history_vec", "lore_vec", "vision_vec", "episodes_vec"):
             self._conn.execute(f"DROP TABLE IF EXISTS {tbl}")
 
     def _reconcile_vector_schema_locked(self) -> None:
@@ -408,17 +560,27 @@ class SqliteMemoryStore:
         invalid_at: float | None,
         invalidation_reason: str | None,
         scope: str,
+        access_count: int = 0,
+        last_accessed_ts: float = 0.0,
+        importance: float = 0.6,
+        protected: bool | None = None,
+        strength: float = 1.0,
+        source_turn_ids_json: str = "[]",
         embedding: list[float] | None = None,
     ) -> int:
         blob = self._encode_vec(embedding)
+        eff_access_ts = float(last_accessed_ts or ts)
+        is_prot = (str(origin or "").strip().lower() == "explicit") if protected is None else bool(protected)
+        prot_int = 1 if is_prot else 0
         with self._lock:
             with self._conn:
                 self._conn.execute(
                     """
                     INSERT INTO facts(
                         text, norm_key, origin, subject, source_player, ts, tier,
-                        tag, confirmations, valid_at, invalid_at, invalidation_reason, scope
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        tag, confirmations, valid_at, invalid_at, invalidation_reason, scope,
+                        access_count, last_accessed_ts, importance, protected, strength, source_turn_ids
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(scope, norm_key) DO UPDATE SET
                         text = excluded.text,
                         origin = excluded.origin,
@@ -430,7 +592,13 @@ class SqliteMemoryStore:
                         confirmations = excluded.confirmations,
                         valid_at = excluded.valid_at,
                         invalid_at = excluded.invalid_at,
-                        invalidation_reason = excluded.invalidation_reason
+                        invalidation_reason = excluded.invalidation_reason,
+                        access_count = excluded.access_count,
+                        last_accessed_ts = excluded.last_accessed_ts,
+                        importance = excluded.importance,
+                        protected = excluded.protected,
+                        strength = excluded.strength,
+                        source_turn_ids = excluded.source_turn_ids
                     """,
                     (
                         text,
@@ -446,6 +614,12 @@ class SqliteMemoryStore:
                         invalid_at,
                         invalidation_reason,
                         scope,
+                        int(access_count),
+                        eff_access_ts,
+                        float(importance),
+                        prot_int,
+                        float(strength),
+                        source_turn_ids_json or "[]",
                     ),
                 )
                 row = self._conn.execute(
@@ -486,12 +660,20 @@ class SqliteMemoryStore:
                     self._conn.execute("DELETE FROM facts_vec")
                 self._conn.execute("DELETE FROM facts")
                 for it in items:
+                    ts_val = float(it.get("ts") or time.time())
+                    raw_turns = it.get("source_turn_ids")
+                    turns_json = (
+                        raw_turns
+                        if isinstance(raw_turns, str)
+                        else json.dumps(list(raw_turns or []))
+                    )
                     self._conn.execute(
                         """
                         INSERT INTO facts(
                             text, norm_key, origin, subject, source_player, ts, tier,
-                            tag, confirmations, valid_at, invalid_at, invalidation_reason, scope
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            tag, confirmations, valid_at, invalid_at, invalidation_reason, scope,
+                            access_count, last_accessed_ts, importance, protected, strength, source_turn_ids
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             it["text"],
@@ -499,14 +681,20 @@ class SqliteMemoryStore:
                             it.get("origin", "auto"),
                             it.get("subject"),
                             it.get("source_player"),
-                            float(it.get("ts") or time.time()),
+                            ts_val,
                             it.get("tier", "T2"),
                             it.get("tag", "Факт"),
                             int(it.get("confirmations") or 1),
-                            float(it.get("valid_at") or it.get("ts") or time.time()),
+                            float(it.get("valid_at") or ts_val),
                             it.get("invalid_at"),
                             it.get("invalidation_reason"),
                             it.get("scope", "global"),
+                            int(it.get("access_count") or 0),
+                            float(it.get("last_accessed_ts") or ts_val),
+                            float(it.get("importance") if it.get("importance") is not None else 0.6),
+                            1 if it.get("protected") else 0,
+                            float(it.get("strength") if it.get("strength") is not None else 1.0),
+                            turns_json,
                         ),
                     )
 
@@ -540,6 +728,8 @@ class SqliteMemoryStore:
         query_vector: list[float] | None,
         allowed_scopes: set[str],
         limit: int = 8,
+        include_dormant: bool = False,
+        now: float | None = None,
     ) -> list[dict[str, Any]]:
         if not allowed_scopes:
             return []
@@ -547,6 +737,7 @@ class SqliteMemoryStore:
         expr = fts5_query_expr(query)
         placeholders = ",".join("?" for _ in allowed_scopes)
         scope_args = tuple(sorted(allowed_scopes))
+        cur_now = time.time() if now is None else float(now)
 
         with self._lock:
             fts_ids: list[int] = []
@@ -586,15 +777,31 @@ class SqliteMemoryStore:
                     (*ordered_ids, *scope_args),
                 ).fetchall()
             }
-            out: list[dict[str, Any]] = []
+            scored: list[dict[str, Any]] = []
             for fid, score in fused:
                 item = by_id.get(fid)
-                if item is not None:
-                    item["rrf_score"] = round(score, 6)
-                    out.append(item)
-                if len(out) >= limit:
-                    break
-            return out
+                if item is None:
+                    continue
+                eff = compute_fademem_strength(
+                    tier=str(item.get("tier") or "T1"),
+                    ts=float(item.get("ts") or 0.0),
+                    last_accessed_ts=float(item.get("last_accessed_ts") or item.get("ts") or 0.0),
+                    importance=float(item.get("importance") if item.get("importance") is not None else 0.6),
+                    protected=bool(item.get("protected")),
+                    strength=float(item.get("strength") if item.get("strength") is not None else 1.0),
+                    now=cur_now,
+                )
+                state = classify_fademem_state(eff, protected=bool(item.get("protected")))
+                if state == "silent":
+                    continue
+                if state == "dormant" and not include_dormant:
+                    continue
+                item["effective_strength"] = round(eff, 4)
+                item["fademem_state"] = state
+                item["rrf_score"] = round(score * (0.75 + 0.25 * eff), 6)
+                scored.append(item)
+            scored.sort(key=lambda it: float(it.get("rrf_score") or 0.0), reverse=True)
+            return scored[:limit]
 
     # --- History API --------------------------------------------------------
 
@@ -649,6 +856,378 @@ class SqliteMemoryStore:
                     (scope, limit),
                 ).fetchall()
             return [dict(r) for r in reversed(rows)]
+
+    def history_rows_by_ids(self, turn_ids: list[int]) -> list[dict[str, Any]]:
+        clean_ids = [int(t) for t in turn_ids if isinstance(t, int) and t > 0]
+        if not clean_ids:
+            return []
+        ph = ",".join("?" for _ in clean_ids)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM history WHERE id IN ({ph}) ORDER BY id ASC",
+                tuple(clean_ids),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    # --- Episodes API -------------------------------------------------------
+
+    def add_episode(
+        self,
+        *,
+        summary: str,
+        participants: list[str] | None = None,
+        emotion_tag: str = "neutral",
+        importance: float = 0.75,
+        scope: str = "global",
+        source_turn_ids: list[int] | None = None,
+        ts: float | None = None,
+        embedding: list[float] | None = None,
+    ) -> int:
+        now_ts = float(ts if ts is not None else time.time())
+        clean_sum = (summary or "").strip()
+        if not clean_sum:
+            return 0
+        part_json = json.dumps([str(p).strip() for p in (participants or []) if str(p).strip()], ensure_ascii=False)
+        turns_json = json.dumps([int(t) for t in (source_turn_ids or []) if isinstance(t, int) and t > 0])
+        blob = self._encode_vec(embedding)
+        with self._lock:
+            with self._conn:
+                cur = self._conn.execute(
+                    """
+                    INSERT INTO episodes(
+                        summary, participants, emotion_tag, importance, scope,
+                        source_turn_ids, ts, last_accessed_ts, access_count, strength
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1.0)
+                    """,
+                    (
+                        clean_sum,
+                        part_json,
+                        (emotion_tag or "neutral").strip().lower(),
+                        max(0.0, min(1.0, float(importance))),
+                        scope or "global",
+                        turns_json,
+                        now_ts,
+                        now_ts,
+                    ),
+                )
+                eid = int(cur.lastrowid)
+                if self.vec_ready and blob is not None:
+                    self._conn.execute(
+                        "INSERT INTO episodes_vec(episode_id, scope, embedding) VALUES (?, ?, ?)",
+                        (eid, scope or "global", blob),
+                    )
+                return eid
+
+    def set_episode_vector(self, episode_id: int, scope: str, embedding: list[float]) -> None:
+        blob = self._encode_vec(embedding)
+        if blob is None:
+            return
+        with self._lock:
+            with self._conn:
+                self._conn.execute("DELETE FROM episodes_vec WHERE episode_id = ?", (episode_id,))
+                self._conn.execute(
+                    "INSERT INTO episodes_vec(episode_id, scope, embedding) VALUES (?, ?, ?)",
+                    (episode_id, scope, blob),
+                )
+
+    def load_episodes(
+        self,
+        *,
+        scope: str | None = None,
+        include_invalidated: bool = False,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        args: list[Any] = []
+        if not include_invalidated:
+            clauses.append("invalid_at IS NULL")
+        if scope is not None:
+            clauses.append("scope = ?")
+            args.append(scope)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        args.append(max(1, int(limit)))
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM episodes {where} ORDER BY ts DESC, id DESC LIMIT ?",
+                tuple(args),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def search_episodes(
+        self,
+        query: str,
+        *,
+        query_vector: list[float] | None,
+        allowed_scopes: set[str],
+        limit: int = 3,
+        include_dormant: bool = False,
+        now: float | None = None,
+    ) -> list[dict[str, Any]]:
+        if not allowed_scopes:
+            return []
+        pool_k = max(limit * 3, 12)
+        expr = fts5_query_expr(query)
+        placeholders = ",".join("?" for _ in allowed_scopes)
+        scope_args = tuple(sorted(allowed_scopes))
+        cur_now = time.time() if now is None else float(now)
+
+        with self._lock:
+            fts_ids: list[int] = []
+            if expr:
+                rows = self._conn.execute(
+                    f"""
+                    SELECT e.id
+                    FROM episodes_fts
+                    JOIN episodes e ON e.id = episodes_fts.rowid
+                    WHERE episodes_fts MATCH ?
+                      AND e.invalid_at IS NULL
+                      AND e.scope IN ({placeholders})
+                    ORDER BY episodes_fts.rank
+                    LIMIT ?
+                    """,
+                    (expr, *scope_args, pool_k),
+                ).fetchall()
+                fts_ids = [int(r["id"]) for r in rows]
+
+            qblob = self._encode_vec(query_vector)
+            vec_ids = (
+                self._vec_search_partitioned("episodes_vec", "episode_id", qblob, allowed_scopes, k=pool_k)
+                if qblob is not None
+                else []
+            )
+            fused = _rrf_fuse(fts_ids, vec_ids, rrf_k=self.rrf_k)
+            if not fused:
+                return []
+            ordered_ids = [eid for eid, _ in fused]
+            id_ph = ",".join("?" for _ in ordered_ids)
+            by_id = {
+                int(r["id"]): dict(r)
+                for r in self._conn.execute(
+                    f"SELECT * FROM episodes WHERE id IN ({id_ph}) AND invalid_at IS NULL AND scope IN ({placeholders})",
+                    (*ordered_ids, *scope_args),
+                ).fetchall()
+            }
+            scored: list[dict[str, Any]] = []
+            for eid, score in fused:
+                item = by_id.get(eid)
+                if item is None:
+                    continue
+                eff = compute_fademem_strength(
+                    tier="T1",
+                    ts=float(item.get("ts") or 0.0),
+                    last_accessed_ts=float(item.get("last_accessed_ts") or item.get("ts") or 0.0),
+                    importance=float(item.get("importance") if item.get("importance") is not None else 0.75),
+                    protected=False,
+                    strength=float(item.get("strength") if item.get("strength") is not None else 1.0),
+                    now=cur_now,
+                )
+                state = classify_fademem_state(eff, protected=False)
+                if state == "silent":
+                    continue
+                if state == "dormant" and not include_dormant:
+                    continue
+                item["effective_strength"] = round(eff, 4)
+                item["fademem_state"] = state
+                item["rrf_score"] = round(score * (0.75 + 0.25 * eff), 6)
+                scored.append(item)
+            scored.sort(key=lambda it: float(it.get("rrf_score") or 0.0), reverse=True)
+            return scored[:limit]
+
+    def reinforce_episode(
+        self,
+        episode_id: int,
+        *,
+        now: float | None = None,
+        cooldown_sec: float = RECALL_REINFORCE_COOLDOWN_SEC,
+    ) -> bool:
+        cur = time.time() if now is None else float(now)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM episodes WHERE id = ? AND invalid_at IS NULL",
+                (int(episode_id),),
+            ).fetchone()
+            if row is None:
+                return False
+            last_acc = float(row["last_accessed_ts"] or row["ts"] or 0.0)
+            if last_acc > 0 and (cur - last_acc) < cooldown_sec:
+                return False
+            eff = compute_fademem_strength(
+                tier="T1",
+                ts=float(row["ts"] or 0.0),
+                last_accessed_ts=last_acc,
+                importance=float(row["importance"] or 0.75),
+                protected=False,
+                strength=float(row["strength"] if row["strength"] is not None else 1.0),
+                now=cur,
+            )
+            new_strength = reinforce_fademem_strength(eff, int(row["access_count"] or 0))
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE episodes SET strength = ?, access_count = access_count + 1, last_accessed_ts = ? WHERE id = ?",
+                    (new_strength, cur, int(episode_id)),
+                )
+            return True
+
+    def invalidate_episode(self, episode_id: int, *, reason: str, ts: float | None = None) -> bool:
+        now_ts = float(ts if ts is not None else time.time())
+        with self._lock:
+            with self._conn:
+                cur = self._conn.execute(
+                    "UPDATE episodes SET invalid_at = ?, invalidation_reason = ? WHERE id = ? AND invalid_at IS NULL",
+                    (now_ts, reason, int(episode_id)),
+                )
+                if self.vec_ready and cur.rowcount > 0:
+                    self._conn.execute("DELETE FROM episodes_vec WHERE episode_id = ?", (int(episode_id),))
+                return cur.rowcount > 0
+
+    # --- Player Relations & StoryArc API ------------------------------------
+
+    def get_player_relation(self, player_key: str) -> dict[str, Any] | None:
+        key = (player_key or "").strip().lower()
+        if not key:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM player_relations WHERE player_key = ?",
+                (key,),
+            ).fetchone()
+            if row is None:
+                return None
+            out = dict(row)
+            try:
+                out["labels"] = [str(x) for x in json.loads(out.get("labels") or "[]")][:3]
+            except Exception:
+                out["labels"] = []
+            return out
+
+    def list_player_relations(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM player_relations ORDER BY updated_at DESC").fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                item = dict(r)
+                try:
+                    item["labels"] = [str(x) for x in json.loads(item.get("labels") or "[]")][:3]
+                except Exception:
+                    item["labels"] = []
+                out.append(item)
+            return out
+
+    def upsert_player_relation(
+        self,
+        *,
+        player_key: str,
+        display_name: str,
+        respect: float,
+        annoyance: float,
+        trust: float,
+        labels: list[str] | None = None,
+        updated_at: float | None = None,
+    ) -> dict[str, Any]:
+        key = (player_key or display_name or "").strip().lower()
+        name = (display_name or key).strip()
+        ts_val = float(updated_at if updated_at is not None else time.time())
+        r_clamped = round(max(0.0, min(1.0, float(respect))), 4)
+        a_clamped = round(max(0.0, min(1.0, float(annoyance))), 4)
+        t_clamped = round(max(0.0, min(1.0, float(trust))), 4)
+        clean_labels = []
+        for lb in (labels or []):
+            s = str(lb).strip()
+            if s and s not in clean_labels:
+                clean_labels.append(s)
+            if len(clean_labels) >= 3:
+                break
+        labels_json = json.dumps(clean_labels, ensure_ascii=False)
+        with self._lock:
+            with self._conn:
+                self._conn.execute(
+                    """
+                    INSERT INTO player_relations(
+                        player_key, display_name, respect, annoyance, trust, labels, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(player_key) DO UPDATE SET
+                        display_name = excluded.display_name,
+                        respect = excluded.respect,
+                        annoyance = excluded.annoyance,
+                        trust = excluded.trust,
+                        labels = excluded.labels,
+                        updated_at = excluded.updated_at
+                    """,
+                    (key, name, r_clamped, a_clamped, t_clamped, labels_json, ts_val),
+                )
+        return {
+            "player_key": key,
+            "display_name": name,
+            "respect": r_clamped,
+            "annoyance": a_clamped,
+            "trust": t_clamped,
+            "labels": clean_labels,
+            "updated_at": ts_val,
+        }
+
+    def set_player_labels(self, player: str, labels: list[str]) -> list[str]:
+        key = (player or "").strip().lower()
+        if not key:
+            return []
+        existing = self.get_player_relation(key)
+        res = self.upsert_player_relation(
+            player_key=key,
+            display_name=(existing["display_name"] if existing else player.strip()),
+            respect=float(existing["respect"]) if existing else 0.5,
+            annoyance=float(existing["annoyance"]) if existing else 0.2,
+            trust=float(existing["trust"]) if existing else 0.5,
+            labels=labels[:3],
+        )
+        return res["labels"]
+
+    def apply_relation_baseline_decay(self, *, now: float | None = None, half_life_days: float = 14.0) -> int:
+        cur = time.time() if now is None else float(now)
+        hl_sec = max(86400.0, float(half_life_days) * 86400.0)
+        updated = 0
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM player_relations").fetchall()
+            with self._conn:
+                for row in rows:
+                    last_ts = float(row["updated_at"] or cur)
+                    age = max(0.0, cur - last_ts)
+                    if age < 3600.0:
+                        continue
+                    keep = 0.5 ** (age / hl_sec)
+                    r_new = round(0.5 + (float(row["respect"]) - 0.5) * keep, 4)
+                    a_new = round(0.2 + (float(row["annoyance"]) - 0.2) * keep, 4)
+                    t_new = round(0.5 + (float(row["trust"]) - 0.5) * keep, 4)
+                    self._conn.execute(
+                        "UPDATE player_relations SET respect = ?, annoyance = ?, trust = ?, updated_at = ? "
+                        "WHERE player_key = ?",
+                        (r_new, a_new, t_new, cur, row["player_key"]),
+                    )
+                    updated += 1
+        return updated
+
+    def get_story_arc(self, arc_key: str = "main") -> str:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT summary FROM story_arc WHERE arc_key = ?",
+                (arc_key or "main",),
+            ).fetchone()
+            return str(row["summary"] or "").strip() if row else ""
+
+    def set_story_arc(self, summary: str, arc_key: str = "main", ts: float | None = None) -> str:
+        lines = [ln.strip() for ln in (summary or "").splitlines() if ln.strip()][:5]
+        capped = "\n".join(lines)
+        now_ts = float(ts if ts is not None else time.time())
+        with self._lock:
+            with self._conn:
+                self._conn.execute(
+                    """
+                    INSERT INTO story_arc(arc_key, summary, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT(arc_key) DO UPDATE SET
+                        summary = excluded.summary,
+                        updated_at = excluded.updated_at
+                    """,
+                    (arc_key or "main", capped, now_ts),
+                )
+        return capped
 
     def history_page(
         self,

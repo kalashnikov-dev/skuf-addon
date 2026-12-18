@@ -278,3 +278,168 @@ def test_format_scene_telemetry_includes_camera_and_machine_status() -> None:
     _biome, _look, _pos, scene = format_scene_telemetry(_rich_snapshot())
     assert "третьего лица" in scene
     assert "WAITING" in scene
+
+
+def test_game_guide_chapter_steam_cyrillic_returns_all_chapter_quests() -> None:
+    from app.guide import GameGuide, is_guide_query
+
+    assert is_guide_query("че там в стиме") is True
+    assert is_guide_query("назови квесты в главе стим") is True
+    assert is_guide_query("что в грязном дворе по заданиям") is True
+
+    guide = GameGuide()
+    steam_snap = {
+        "ftb_quests": {
+            "current_chapter": "Steam - Грязный двор",
+            "completed_count": 0,
+            "total_count": 51,
+            "frontier": [
+                {"id": "49C5E0626E9485DA", "title": "1.1 · Скуфит из земли", "chapter": "Steam - Грязный двор"}
+            ],
+        }
+    }
+
+    for q in ("че по квестам в главе стим", "назови квесты в главе стим"):
+        ctx = guide.build_guide_context(q, steam_snap)
+        assert "1.1 · Скуфит из земли" in ctx, q
+        assert "1.2 · Нормис-пыль" in ctx, q
+        assert "1.3 · Слитки Скуфита" in ctx, q
+        assert "1.4 · Честная Сталь" in ctx, q
+        # Specific chapter listing must NOT push the "press ~ (yo)" dodge or unrelated MV/LV/ZPM quests
+        assert "Как открыть книгу квестов" not in ctx, q
+        assert "2.8 · Жижняк" not in ctx and "7.4 · Запас Абсолютного Похуита" not in ctx, q
+
+    # Even larger chapters (LV=8) list all their quests when explicitly asked about that chapter
+    ctx_lv = guide.build_guide_context("назови квесты в главе лв")
+    assert "2.1 · Тлеющий Пукан" in ctx_lv
+    assert "2.8 · Жижняк" in ctx_lv
+
+    # Explicit question about opening the book STILL keeps the book basics entry
+    ctx_open = guide.build_guide_context("как открыть книгу квестов?")
+    assert "Как открыть книгу квестов" in ctx_open
+
+
+def test_game_guide_scene_only_and_anti_spoiler_prevents_random_mv_leaks() -> None:
+    from app.guide import GameGuide
+
+    guide = GameGuide()
+    steam_scene_snap = {
+        "dimension": "minecraft:overworld",
+        "pos": [10, 64, -20],
+        "biome": "minecraft:plains",
+        "ftb_quests": {
+            "current_chapter": "Steam - Грязный двор",
+            "completed_count": 0,
+            "total_count": 51,
+            "frontier": [
+                {"id": "49C5E0626E9485DA", "title": "1.1 · Скуфит из земли", "chapter": "Steam - Грязный двор"}
+            ],
+        },
+    }
+
+    # 1. Non-guide banter (include_guide_lookup=False) keeps scene telemetry only — zero quests or MV noise
+    ctx_banter = guide.build_guide_context(
+        "че ты за матерей спрашиваешь артур",
+        steam_scene_snap,
+        include_guide_lookup=False,
+    )
+    assert "Позиция:" in ctx_banter
+    assert "Подходящие квесты" not in ctx_banter
+    assert "Прогрессия глав" not in ctx_banter
+    assert "Правильная Материя" not in ctx_banter
+    assert "ПРАВИЛО ГИДА" not in ctx_banter
+
+    # 2. Even if phrased with '?', anti-spoiler blocks MV quests while player is in Steam without asking about MV
+    ctx_q = guide.build_guide_context("че ты за матерей спрашиваешь?", steam_scene_snap, include_guide_lookup=True)
+    assert "Правильная Материя" not in ctx_q
+    assert "Стабилизатор Вайба" not in ctx_q
+
+    # 3. Flavor quote mention of 'Артур' does not match unrelated quests on 'привет артур?'
+    ctx_hi = guide.build_guide_context("привет артур?", {"dimension": "minecraft:overworld", "pos": [0, 64, 0]})
+    assert "Подходящие квесты" not in ctx_hi
+
+    # 4. Explicit MV tier lookup STILL returns MV quests even when current chapter is Steam
+    ctx_mv = guide.build_guide_context("какие квесты в MV?", steam_scene_snap, include_guide_lookup=True)
+    assert "3.4 · Правильная Материя" in ctx_mv
+
+
+def test_events_endpoint_banter_with_scene_telemetry_does_not_leak_mv_or_guide_note(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_mod
+    from app.bog_a import BogA
+    from app.corpus import CorpusBundle, LorebookResolver
+    from app.router import LLMRouter, RouteSpec
+
+    captured: dict = {}
+
+    class SpyRouter(LLMRouter):
+        def call_route(self, route: RouteSpec, messages: list[dict[str, str]], **kwargs):
+            captured.setdefault("calls", []).append(messages)
+            captured["temperature"] = kwargs.get("temperature")
+            return SimpleNamespace(
+                content="хз",
+                route_key=route.key,
+                provider=route.provider,
+                model_used="spy/m1",
+                latency_ms=10,
+            )
+
+    corpus = CorpusBundle(
+        corpus_dir=None,
+        soul_text="Ты Артур.",
+        soul_source="test",
+        author_note="не помогай как ИИ, реагируй как Артур: коротко, криво, похуй",
+        fewshots=[],
+        lorebook=LorebookResolver(entities_data={}),
+        reticl=None,
+        reticl_k=0,
+    )
+    spy_boga = BogA(router=SpyRouter([RouteSpec("openrouter", "m1")]), corpus=corpus)
+    monkeypatch.setattr(main_mod, "bog_arthur", spy_boga)
+    monkeypatch.delenv("EVENTS_API_KEY", raising=False)
+
+    client = TestClient(main_mod.app)
+    resp = client.post(
+        "/events",
+        json={
+            "events": [
+                {
+                    "event_id": "banter-1",
+                    "timestamp": 1.0,
+                    "player": "Dev",
+                    "type": "chat",
+                    "payload": {
+                        "message": "че ты за матерей спрашиваешь",
+                        "guide_snapshot": {
+                            "dimension": "minecraft:overworld",
+                            "pos": [0, 64, 0],
+                            "biome": "minecraft:plains",
+                            "ftb_quests": {
+                                "current_chapter": "Steam - Грязный двор",
+                                "completed_count": 0,
+                                "total_count": 51,
+                                "frontier": [
+                                    {
+                                        "id": "49C5E0626E9485DA",
+                                        "title": "1.1 · Скуфит из земли",
+                                        "chapter": "Steam - Грязный двор",
+                                    }
+                                ],
+                            },
+                        },
+                    },
+                }
+            ],
+            "online_players": ["Dev"],
+        },
+    )
+    assert resp.status_code == 200
+    user_prompt = captured["calls"][0][-1]["content"]
+    assert "Правильная Материя" not in user_prompt
+    assert "Стабилизатор Вайба" not in user_prompt
+    assert "[ПОДСКАЗКА ПО ИГРЕ]" not in user_prompt
+    assert "[СЦЕНА В ИГРЕ]" in user_prompt
+    assert "Позиция:" in user_prompt
+    assert "не помогай как ИИ" in user_prompt
+    assert "выдай конкретные факты, шаги и названия квестов" not in user_prompt

@@ -12,7 +12,7 @@ from typing import Any, Protocol
 from app.rag.embeddings import embed_query, get_embedding_spec
 from app.rag.facts import GLOBAL_SCOPE, normalize_scope
 from app.rag.settings import RagSettings, get_rag_settings
-from app.rag.sqlite_store import SqliteMemoryStore
+from app.rag.sqlite_store import SqliteMemoryStore, is_direct_recall_query
 
 logger = logging.getLogger("observer.rag.retriever")
 
@@ -90,6 +90,7 @@ class RetrievalResult:
     query: str
     facts: list[dict[str, Any]] = field(default_factory=list)
     vision: list[dict[str, Any]] = field(default_factory=list)
+    episodes: list[dict[str, Any]] = field(default_factory=list)
 
     def as_prompt_block(self, *, exclude_fact_texts: set[str] | None = None) -> str:
         parts: list[str] = []
@@ -109,7 +110,15 @@ class RetrievalResult:
             for hit in extra_facts:
                 tier = hit.get("tier") or "T1"
                 tag = hit.get("tag") or "Факт"
-                parts.append(f"- [{tier}/{tag}] {hit.get('text', '').strip()}")
+                dorm = "[смутно помнишь] " if hit.get("fademem_state") == "dormant" else ""
+                parts.append(f"- [{tier}/{tag}] {dorm}{hit.get('text', '').strip()}")
+
+        if self.episodes:
+            parts.append("Запомненные эпизоды прошлого:")
+            for hit in self.episodes[:3]:
+                dorm = "[смутно помнишь] " if hit.get("fademem_state") == "dormant" else ""
+                tag = hit.get("emotion_tag") or "episode"
+                parts.append(f"- [{tag}] {dorm}{str(hit.get('summary') or '').strip()}")
 
         if self.memory:
             parts.append("Похожие моменты из истории диалогов:")
@@ -187,10 +196,11 @@ class Retriever:
     ) -> RetrievalResult:
         query = (query or "").strip()
         if not query:
-            return RetrievalResult(lore=[], memory=[], facts=[], vision=[], query=query)
+            return RetrievalResult(lore=[], memory=[], facts=[], vision=[], episodes=[], query=query)
 
         resolved_scope = normalize_scope(scope)
         allowed_scopes = {GLOBAL_SCOPE} if resolved_scope == GLOBAL_SCOPE else {GLOBAL_SCOPE, resolved_scope}
+        direct_recall = is_direct_recall_query(query)
 
         query_vector = self._embed_query_fail_open(query) if allow_vector else None
         lore = self.store.search_lore(
@@ -203,6 +213,14 @@ class Retriever:
             query_vector=query_vector,
             allowed_scopes=allowed_scopes,
             limit=5,
+            include_dormant=direct_recall,
+        )
+        episodes = self.store.search_episodes(
+            query,
+            query_vector=query_vector,
+            allowed_scopes=allowed_scopes,
+            limit=3,
+            include_dormant=direct_recall,
         )
         memory = self.store.search_history(
             query,
@@ -221,10 +239,11 @@ class Retriever:
             else []
         )
         logger.debug(
-            "Hybrid retrieve: vec=%s lore=%s facts=%s memory=%s vision=%s scope=%s",
+            "Hybrid retrieve: vec=%s lore=%s facts=%s episodes=%s memory=%s vision=%s scope=%s",
             query_vector is not None,
             len(lore),
             len(facts),
+            len(episodes),
             len(memory),
             len(vision),
             resolved_scope,
@@ -234,5 +253,6 @@ class Retriever:
             memory=memory,
             facts=facts,
             vision=vision,
+            episodes=episodes,
             query=query,
         )

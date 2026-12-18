@@ -95,8 +95,8 @@ public final class ObserverGuideContext {
                     "|че\\s+(?:делат|тут|с\\s+этим|с\\s+этой|дальше|за\\s+блок|за\\s+штук)" +
                     "|в\\s+сундук\\w*|зачем\\s+нуж|из\\s+чего|рецепт|крафт|квест\\w*|прогресс\\w*|глав[аыеу]?|тир[аы]?" +
                     "|скуфит\\w*|похуит\\w*|жижняк\\w*|нормис|честн\\w*\\s+стал|чпу|jei|emi|грегтех|gtceu|вольтаж|напряжен" +
-                    "|помоги\\b|lv\\b|mv\\b|hv\\b|ev\\b|luv\\b|zpm\\b|uhv\\b))",
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+                    "|помоги\\b|steam\\b|стим\\w*|паров\\w*|грязн\\w*\\s+двор\\w*|lv\\b|mv\\b|hv\\b|ev\\b|iv\\b|luv\\b|zpm\\b|uhv\\b))",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
 
     private static final Pattern WORD_PATTERN = Pattern.compile("[A-Za-zА-ЯЁа-яё0-9_]{4,}");
 
