@@ -53,6 +53,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.Tags;
 import net.minecraftforge.common.capabilities.ForgeCapabilities;
 import net.minecraftforge.fluids.FluidStack;
 import net.minecraftforge.fluids.capability.IFluidHandler;
@@ -223,6 +224,10 @@ public final class ObserverGuideContext {
         snap.addProperty("time_of_day", classifyTimeOfDay(player.level().getDayTime()));
         snap.addProperty("weather",
                 player.level().isThundering() ? "thunder" : (player.level().isRaining() ? "rain" : "clear"));
+        boolean skyVisible = player.level().canSeeSky(pPos);
+        int lightLevel = player.level().getMaxLocalRawBrightness(pPos);
+        snap.addProperty("sky_visible", skyVisible);
+        snap.addProperty("light_level", lightLevel);
 
         JsonObject seenEntity = captureEntityInSight(player, 8.0);
         if (seenEntity != null) {
@@ -236,6 +241,8 @@ public final class ObserverGuideContext {
         if (nearbyMachines.size() > 0) {
             snap.add("nearby_machines", nearbyMachines);
         }
+        boolean inCave = !skyVisible && pPos.getY() < 56 && nearbyMachines.size() == 0;
+        snap.addProperty("in_cave", inCave);
 
         JsonObject vitals = captureVitals(player);
         if (vitals != null) {
@@ -647,6 +654,102 @@ public final class ObserverGuideContext {
             SkufAddon.LOGGER.debug("[Observer] nearby_machines skipped: {}", t.toString());
         }
         return toTopJsonArray(counts, limit);
+    }
+
+    /** Компактный список имён GT/SkufAddon машин рядом с игроком (для online_player_states). */
+    public static JsonArray captureNearbyMachineNames(ServerPlayer player, int radius, int limit) {
+        JsonArray out = new JsonArray();
+        if (player == null) {
+            return out;
+        }
+        JsonArray full = captureNearbyMachines(player, radius, limit);
+        for (int i = 0; i < full.size(); i++) {
+            JsonObject row = full.get(i).getAsJsonObject();
+            if (row.has("name")) {
+                out.add(row.get("name").getAsString());
+            }
+        }
+        return out;
+    }
+
+    /** Список логик машин SkufAddon со скрытым тильтом > 0 в радиусе radiusBlocks. */
+    public static List<SkufTiltRecipeLogic> findNearbyTiltMachines(ServerPlayer player, int radiusBlocks, int limit) {
+        List<SkufTiltRecipeLogic> out = new ArrayList<>();
+        if (player == null) {
+            return out;
+        }
+        try {
+            BlockPos pPos = player.blockPosition();
+            int minCx = (pPos.getX() - radiusBlocks) >> 4;
+            int maxCx = (pPos.getX() + radiusBlocks) >> 4;
+            int minCz = (pPos.getZ() - radiusBlocks) >> 4;
+            int maxCz = (pPos.getZ() + radiusBlocks) >> 4;
+            double maxSq = radiusBlocks * (double) radiusBlocks;
+            for (int cx = minCx; cx <= maxCx; cx++) {
+                for (int cz = minCz; cz <= maxCz; cz++) {
+                    LevelChunk chunk = player.level().getChunkSource().getChunkNow(cx, cz);
+                    if (chunk == null) {
+                        continue;
+                    }
+                    for (BlockEntity be : chunk.getBlockEntities().values()) {
+                        if (be.getBlockPos().distSqr(pPos) > maxSq || !(be instanceof MetaMachineBlockEntity mmbe)) {
+                            continue;
+                        }
+                        if (mmbe.getMetaMachine() instanceof IRecipeLogicMachine rlm &&
+                                rlm.getRecipeLogic() instanceof SkufTiltRecipeLogic tilt &&
+                                tilt.getHiddenTilt() > 0) {
+                            out.add(tilt);
+                            if (out.size() >= limit) {
+                                return out;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            SkufAddon.LOGGER.debug("[Observer] findNearbyTiltMachines skipped: {}", t.toString());
+        }
+        return out;
+    }
+
+    /** Ближайшие рудные блоки (#forge:ores / GT / skufit) в радиусе radiusBlocks для ore_reveal. */
+    public static List<BlockPos> findNearbyOreBlocks(ServerPlayer player, int radiusBlocks, int limit) {
+        List<BlockPos> found = new ArrayList<>();
+        if (player == null) {
+            return found;
+        }
+        BlockPos origin = player.blockPosition();
+        int r = Math.max(2, Math.min(12, radiusBlocks));
+        List<BlockPos> candidates = new ArrayList<>();
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (dx * dx + dy * dy + dz * dz > r * r) {
+                        continue;
+                    }
+                    BlockPos pos = origin.offset(dx, dy, dz);
+                    BlockState state = player.level().getBlockState(pos);
+                    if (state.isAir()) {
+                        continue;
+                    }
+                    boolean isOre = state.is(Tags.Blocks.ORES);
+                    if (!isOre) {
+                        ResourceLocation id = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+                        String path = id != null ? id.getPath() : "";
+                        isOre = path.contains("_ore") || path.contains("skufit_ore");
+                    }
+                    if (isOre) {
+                        candidates.add(pos);
+                    }
+                }
+            }
+        }
+        candidates.sort(Comparator.comparingDouble(p -> p.distSqr(origin)));
+        int max = Math.min(limit, candidates.size());
+        for (int i = 0; i < max; i++) {
+            found.add(candidates.get(i));
+        }
+        return found;
     }
 
     /** Быстрый скан уже загруженных чанков на ближайший проблемный/тильтующий GT-станок (без спавна чанков). */

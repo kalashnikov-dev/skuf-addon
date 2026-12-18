@@ -396,6 +396,24 @@ class SqliteMemoryStore:
                         looking_at, caption, reply_hint, scene_text,
                         content='vision_memory', content_rowid='id', tokenize='unicode61'
                     );
+
+                    CREATE TABLE IF NOT EXISTS pending_interventions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        requester TEXT NOT NULL,
+                        target TEXT NOT NULL,
+                        effect_id TEXT,
+                        kind TEXT NOT NULL DEFAULT 'prank',
+                        trigger_type TEXT NOT NULL,
+                        trigger_param TEXT NOT NULL DEFAULT '',
+                        fire_after_ts REAL NOT NULL,
+                        created_ts REAL NOT NULL,
+                        expires_ts REAL NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'pending',
+                        reveal_requester INTEGER NOT NULL DEFAULT 0,
+                        note TEXT NOT NULL DEFAULT ''
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_pending_status_exp
+                        ON pending_interventions(status, expires_ts, fire_after_ts);
                     CREATE TRIGGER IF NOT EXISTS vision_ai AFTER INSERT ON vision_memory BEGIN
                         INSERT INTO vision_fts(rowid, looking_at, caption, reply_hint, scene_text)
                         VALUES (
@@ -444,6 +462,7 @@ class SqliteMemoryStore:
             self._ensure_column_locked("facts", "protected", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column_locked("facts", "strength", "REAL NOT NULL DEFAULT 1.0")
             self._ensure_column_locked("facts", "source_turn_ids", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column_locked("pending_interventions", "note", "TEXT NOT NULL DEFAULT ''")
             self._reconcile_vector_schema_locked()
 
     def _ensure_column_locked(self, table: str, column: str, col_def: str) -> None:
@@ -1774,3 +1793,132 @@ class SqliteMemoryStore:
                     "ON CONFLICT(key) DO UPDATE SET value='1'"
                 )
         return counts
+
+    # ── Pending world interventions (SkyExecutor delayed / conditional queue) ──
+
+    def add_pending_intervention(
+        self,
+        *,
+        requester: str,
+        target: str,
+        effect_id: str | None = None,
+        kind: str = "prank",
+        trigger_type: str = "after_time",
+        trigger_param: str = "",
+        fire_after_ts: float = 0.0,
+        expires_ts: float = 0.0,
+        reveal_requester: bool = False,
+        note: str | None = None,
+        max_active_per_requester: int = 2,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        ts = float(time.time() if now is None else now)
+        req_clean = (requester or "").strip()
+        tgt_clean = (target or "").strip()
+        if not req_clean or not tgt_clean:
+            return {"ok": False, "reason": "invalid_players"}
+        exp = float(expires_ts) if expires_ts > 0.0 else (ts + 7200.0)
+        fire_at = float(fire_after_ts) if fire_after_ts > 0.0 else ts
+        note_clean = (note or "").strip()[:220]
+        with self._lock:
+            self.prune_expired_pending(now=ts)
+            cnt_row = self._conn.execute(
+                "SELECT COUNT(*) AS cnt FROM pending_interventions "
+                "WHERE lower(requester) = lower(?) AND status = 'pending'",
+                (req_clean,),
+            ).fetchone()
+            active_cnt = int(cnt_row["cnt"]) if cnt_row else 0
+            if active_cnt >= max(1, int(max_active_per_requester)):
+                return {"ok": False, "reason": "queue_full", "active_count": active_cnt}
+            with self._conn:
+                cur = self._conn.execute(
+                    """
+                    INSERT INTO pending_interventions(
+                        requester, target, effect_id, kind, trigger_type, trigger_param,
+                        fire_after_ts, created_ts, expires_ts, status, reveal_requester, note
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                    """,
+                    (
+                        req_clean,
+                        tgt_clean,
+                        (effect_id or None),
+                        (kind or "prank").strip() or "prank",
+                        (trigger_type or "after_time").strip() or "after_time",
+                        (trigger_param or "").strip(),
+                        fire_at,
+                        ts,
+                        exp,
+                        1 if reveal_requester else 0,
+                        note_clean,
+                    ),
+                )
+                row_id = int(cur.lastrowid or 0)
+            return {
+                "ok": True,
+                "id": row_id,
+                "requester": req_clean,
+                "target": tgt_clean,
+                "effect_id": effect_id,
+                "trigger_type": trigger_type,
+                "fire_after_ts": fire_at,
+                "expires_ts": exp,
+            }
+
+    def list_pending_interventions(self, *, status: str | None = "pending") -> list[dict[str, Any]]:
+        with self._lock:
+            if status:
+                rows = self._conn.execute(
+                    "SELECT * FROM pending_interventions WHERE status = ? ORDER BY created_ts ASC, id ASC",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM pending_interventions ORDER BY created_ts ASC, id ASC"
+                ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "requester": str(r["requester"]),
+                    "target": str(r["target"]),
+                    "effect_id": str(r["effect_id"]) if r["effect_id"] else None,
+                    "kind": str(r["kind"]),
+                    "trigger_type": str(r["trigger_type"]),
+                    "trigger_param": str(r["trigger_param"] or ""),
+                    "fire_after_ts": float(r["fire_after_ts"]),
+                    "created_ts": float(r["created_ts"]),
+                    "expires_ts": float(r["expires_ts"]),
+                    "status": str(r["status"]),
+                    "reveal_requester": bool(r["reveal_requester"]),
+                    "note": str(r["note"] or ""),
+                }
+                for r in rows
+            ]
+
+    def mark_pending_status(self, row_id: int, status: str) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE pending_interventions SET status = ? WHERE id = ?",
+                (str(status), int(row_id)),
+            )
+            return cur.rowcount > 0
+
+    def prune_expired_pending(self, *, now: float | None = None) -> int:
+        ts = float(time.time() if now is None else now)
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE pending_interventions SET status = 'expired' WHERE status = 'pending' AND expires_ts <= ?",
+                (ts,),
+            )
+            return int(cur.rowcount or 0)
+
+    def cancel_pending_for_requester(self, requester: str) -> int:
+        req = (requester or "").strip()
+        if not req:
+            return 0
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE pending_interventions SET status = 'cancelled' "
+                "WHERE status = 'pending' AND lower(requester) = lower(?)",
+                (req,),
+            )
+            return int(cur.rowcount or 0)

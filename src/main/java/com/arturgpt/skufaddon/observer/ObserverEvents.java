@@ -56,7 +56,12 @@ public final class ObserverEvents {
             "^\\s*@(?:а|a|бога)\\s+(.+?)\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
-    private record PlayerActivity(BlockPos pos, long lastMovedMs, long lowVitalsSinceMs) {}
+    private record PlayerActivity(
+                                  BlockPos pos,
+                                  long lastMovedMs,
+                                  long lowVitalsSinceMs,
+                                  boolean wasAfk,
+                                  long lastAfkExitMs) {}
 
     private record MishapRecord(long ts, @Nullable String playerName, String detail) {}
 
@@ -156,8 +161,43 @@ public final class ObserverEvents {
         ObserverHttpClient.clearPendingOnShutdown();
         VoiceCallManager.shutdown();
         ServerVisionAssembler.clearAll();
+        SkyExecutor.clearAll();
         SvcVoiceBridge.shutdown();
         PLAYER_ACTIVITY.clear();
+    }
+
+    /** Собирает компактные живые состояния всех онлайн-игроков для триггеров и заказов SkyExecutor. */
+    public static JsonObject captureOnlinePlayerStates(MinecraftServer server) {
+        JsonObject states = new JsonObject();
+        if (server == null) {
+            return states;
+        }
+        long now = System.currentTimeMillis();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            String name = p.getGameProfile().getName();
+            UUID id = p.getUUID();
+            PlayerActivity act = PLAYER_ACTIVITY.get(id);
+            boolean isAfk = act != null && (now - act.lastMovedMs()) >= AFK_THRESHOLD_MS;
+            boolean exitedAfk = act != null && act.lastAfkExitMs() > 0L && (now - act.lastAfkExitMs()) <= 120_000L;
+            boolean skyVis = p.level().canSeeSky(p.blockPosition());
+            JsonArray machs = ObserverGuideContext.captureNearbyMachineNames(p, 10, 8);
+
+            JsonObject row = new JsonObject();
+            row.addProperty("online", true);
+            row.addProperty("dead", p.isDeadOrDying());
+            row.addProperty("hp", Math.round(p.getHealth() * 10f) / 10f);
+            row.addProperty("dimension", p.level().dimension().location().toString());
+            p.level().getBiome(p.blockPosition()).unwrapKey().ifPresent(
+                    key -> row.addProperty("biome", key.location().toString()));
+            row.addProperty("proactive_mode", DmChatNetwork.getProactiveMode(id));
+            row.addProperty("in_call", VoiceCallManager.isPlayerInActiveCall(id));
+            row.addProperty("afk", isAfk);
+            row.addProperty("recently_exited_afk", exitedAfk);
+            row.addProperty("in_cave", !skyVis && p.blockPosition().getY() < 56 && machs.size() == 0);
+            row.add("nearby_machines", machs);
+            states.add(name, row);
+        }
+        return states;
     }
 
     /**
@@ -185,6 +225,7 @@ public final class ObserverEvents {
         }
 
         long now = System.currentTimeMillis();
+        SkyExecutor.pruneExpiredWitnesses(server);
         JsonArray anchors = new JsonArray();
         ServerPlayer pulseTarget = null;
         int bestTargetPrio = 99;
@@ -194,12 +235,16 @@ public final class ObserverEvents {
             UUID id = p.getUUID();
             BlockPos pos = p.blockPosition();
             PlayerActivity prev = PLAYER_ACTIVITY.get(id);
-            long lastMoved = (prev == null || !prev.pos().equals(pos)) ? now : prev.lastMovedMs();
+            boolean moved = prev == null || !prev.pos().equals(pos);
+            long lastMoved = moved ? now : prev.lastMovedMs();
             boolean vitalsDanger = !p.isDeadOrDying() && !p.isCreative() && !p.isSpectator() &&
                     (p.getHealth() <= 7.0f || p.getFoodData().getFoodLevel() <= 4);
             long lowVitalsSince = vitalsDanger ? (prev != null && prev.lowVitalsSinceMs() > 0L ?
                     prev.lowVitalsSinceMs() : now) : 0L;
-            PLAYER_ACTIVITY.put(id, new PlayerActivity(pos, lastMoved, lowVitalsSince));
+            boolean nowAfk = (now - lastMoved) >= AFK_THRESHOLD_MS;
+            long lastAfkExit = (prev != null && moved && prev.wasAfk()) ? now :
+                    (prev != null ? prev.lastAfkExitMs() : 0L);
+            PLAYER_ACTIVITY.put(id, new PlayerActivity(pos, lastMoved, lowVitalsSince, nowAfk, lastAfkExit));
 
             if (!isEligibleForProactive(p)) {
                 continue;
@@ -321,12 +366,12 @@ public final class ObserverEvents {
             anchors.add(silent);
         }
 
-        if (anchors.isEmpty()) {
+        if (anchors.isEmpty() && !ObserverHttpClient.hasPendingWorldOrders()) {
             return;
         }
 
         // При долгой тишине и отсутствии срочной боли пробуем тихий auto-peek вне открытых GUI (всегда включён)
-        if (silenceMs >= SILENCE_THRESHOLD_MS && bestTargetPrio >= 3) {
+        if (!anchors.isEmpty() && silenceMs >= SILENCE_THRESHOLD_MS && bestTargetPrio >= 3) {
             ServerPlayer peekTarget = null;
             String peekReason = "тишина " + (silenceMs / 60_000L) + " мин";
             for (ServerPlayer p : players) {
@@ -350,10 +395,14 @@ public final class ObserverEvents {
 
         JsonObject payload = new JsonObject();
         payload.add("anchors", anchors);
+        payload.add("online_player_states", captureOnlinePlayerStates(server));
         if (pulseTarget != null) {
             payload.addProperty("player", pulseTarget.getGameProfile().getName());
             payload.addProperty("proactive_mode", DmChatNetwork.getProactiveMode(pulseTarget.getUUID()));
             payload.add("guide_snapshot", ObserverGuideContext.captureSceneTelemetry(pulseTarget));
+        } else if (!players.isEmpty()) {
+            ServerPlayer first = players.get(0);
+            payload.addProperty("player", first.getGameProfile().getName());
         }
         ObserverHttpClient.sendProactivePulseEvent(server, pulseTarget, payload, false);
     }
@@ -518,7 +567,11 @@ public final class ObserverEvents {
         }
 
         lastChatActivityMs = System.currentTimeMillis();
-        PLAYER_ACTIVITY.put(player.getUUID(), new PlayerActivity(player.blockPosition(), lastChatActivityMs, 0L));
+        PlayerActivity prevChat = PLAYER_ACTIVITY.get(player.getUUID());
+        long chatAfkExit = (prevChat != null && prevChat.wasAfk()) ? lastChatActivityMs :
+                (prevChat != null ? prevChat.lastAfkExitMs() : 0L);
+        PLAYER_ACTIVITY.put(player.getUUID(), new PlayerActivity(player.blockPosition(), lastChatActivityMs, 0L, false,
+                chatAfkExit));
         SkufAddon.LOGGER.info(
                 "[Observer] chat: {} -> '{}'", player.getGameProfile().getName(), raw);
 
@@ -666,6 +719,9 @@ public final class ObserverEvents {
         JsonObject payload = new JsonObject();
         payload.addProperty("from", from.location().toString());
         payload.addProperty("to", to.location().toString());
+        if (player.getServer() != null) {
+            payload.add("online_player_states", captureOnlinePlayerStates(player.getServer()));
+        }
 
         SkufAddon.LOGGER.info(
                 "[Observer] dimension: {} {} -> {}",
@@ -673,11 +729,13 @@ public final class ObserverEvents {
                 from.location(),
                 to.location());
 
+        boolean immediate = ObserverHttpClient.hasPendingWorldOrders();
         ObserverHttpClient.sendEventAndAnnounce(
                 player.getServer(),
                 player,
                 "dimension",
                 payload,
-                true);
+                true,
+                immediate);
     }
 }

@@ -1,6 +1,7 @@
 package com.arturgpt.skufaddon;
 
 import com.arturgpt.skufaddon.client.observer.DmChatScreen;
+import com.arturgpt.skufaddon.client.render.OreRevealRenderer;
 import com.arturgpt.skufaddon.client.render.SkufOverheatRenderer;
 import com.arturgpt.skufaddon.common.data.SkufBlocks;
 import com.arturgpt.skufaddon.common.data.SkufComponentMachines;
@@ -93,6 +94,7 @@ public class SkufAddon {
     private void clientSetup(final FMLClientSetupEvent event) {
         event.enqueueWork(() -> {
             SkufOverheatRenderer.init();
+            OreRevealRenderer.init();
             DmChatScreen.registerHooks();
         });
     }

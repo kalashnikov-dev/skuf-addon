@@ -493,6 +493,7 @@ class VoiceCallManager:
         dossier: PlayerDossierStore | None = None,
         on_turn_complete: Callable[[str, str, str, str, bool], Awaitable[None]] | None = None,
         on_vision_frame: Callable[[str, str, str, str], Awaitable[None]] | None = None,
+        on_user_order: Callable[[str, str, list[str]], Awaitable[dict[str, Any] | None]] | None = None,
         auth_error: str | None = None,
     ) -> None:
         await ws.accept()
@@ -596,6 +597,7 @@ class VoiceCallManager:
                 context_seed=context_seed,
                 on_turn_complete=on_turn_complete,
                 on_vision_frame=on_vision_frame,
+                on_user_order=on_user_order,
             )
             await self._safe_send_json(ws, {"type": "ended", "reason": stop_reason, "turns": state.turns})
         except WebSocketDisconnect:
@@ -667,6 +669,7 @@ class VoiceCallManager:
         context_seed: str = "",
         on_turn_complete: Callable[[str, str, str, str, bool], Awaitable[None]] | None,
         on_vision_frame: Callable[[str, str, str, str], Awaitable[None]] | None = None,
+        on_user_order: Callable[[str, str, list[str]], Awaitable[dict[str, Any] | None]] | None = None,
     ) -> str:
         live_client = self._client_factory(self._api_key)
         stop_event = asyncio.Event()
@@ -925,6 +928,20 @@ class VoiceCallManager:
                                         "text": user_txt,
                                     },
                                 )
+                                if on_user_order is not None:
+                                    sp_name = state.current_speaker or state.holder
+                                    try:
+                                        ord_res = await on_user_order(sp_name, user_txt, list(registry.online_players))
+                                    except Exception:
+                                        logger.exception("VoiceCall on_user_order callback failed")
+                                        ord_res = None
+                                    if isinstance(ord_res, dict) and ord_res.get("world_action"):
+                                        wa_dict = dict(ord_res["world_action"])
+                                        wa_dict["in_call_order"] = True
+                                        await self._safe_send_json(
+                                            ws,
+                                            {"type": "world_action", "world_action": wa_dict},
+                                        )
                             if model_txt:
                                 await self._safe_send_json(
                                     ws,

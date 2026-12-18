@@ -526,6 +526,7 @@ public final class VoiceCallManager {
                         }
                     }
                 }
+                case "world_action", "world_actions" -> ObserverHttpClient.executeWorldActionEnvelope(call.server, obj);
                 case "vision_request" -> {
                     call.server.execute(() -> {
                         ServerPlayer target = (call.broadcastAll && call.lastSpeaker != null &&

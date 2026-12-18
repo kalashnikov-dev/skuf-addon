@@ -7,6 +7,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.RegisterCommandsEvent;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 
 /**
  * Серверная команда /boga (приватный вывод вызвавшему, не засоряет общий чат):
@@ -117,7 +118,8 @@ public final class ObserverCommand {
                                         .then(Commands.argument("player", StringArgumentType.word())
                                                 .executes(ctx -> triggerProactiveTest(
                                                         ctx.getSource(),
-                                                        StringArgumentType.getString(ctx, "player"))))))
+                                                        StringArgumentType.getString(ctx, "player")))))
+                                .then(buildProactiveWorldCommand()))
                         .then(Commands.literal("dm")
                                 .then(Commands.argument("message", StringArgumentType.greedyString())
                                         .executes(ctx -> sendPrivateDm(
@@ -313,6 +315,44 @@ public final class ObserverCommand {
         }
         src.sendFailure(Component.literal("[Бог А] Не удалось запустить тест (Observer выключен)."));
         return 0;
+    }
+
+    private static int triggerWorldEffectTest(CommandSourceStack src, String effectId, String targetName) {
+        ServerPlayer target = (targetName != null && !targetName.isBlank()) ?
+                src.getServer().getPlayerList().getPlayerByName(targetName.trim()) :
+                (src.getEntity() instanceof ServerPlayer sp ? sp : null);
+        if (target == null) {
+            src.sendFailure(Component.literal("[Бог А] Целевой игрок не найден онлайн."));
+            return 0;
+        }
+        boolean ok = SkyExecutor.executeEffect(target, effectId, null, 0, true);
+        if (ok) {
+            final String who = target.getGameProfile().getName();
+            src.sendSuccess(
+                    () -> Component.literal("[SkyExecutor] Выполнен эффект " + effectId + " для " + who + "."),
+                    false);
+            return 1;
+        }
+        src.sendFailure(
+                Component.literal("[SkyExecutor] Не удалось выполнить эффект " + effectId + " (условие/ID?)."));
+        return 0;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> buildProactiveWorldCommand() {
+        var playerArg = Commands.argument("player", StringArgumentType.word())
+                .executes(ctx -> triggerWorldEffectTest(
+                        ctx.getSource(),
+                        StringArgumentType.getString(ctx, "effect"),
+                        StringArgumentType.getString(ctx, "player")));
+        var effectArg = Commands.argument("effect", StringArgumentType.word())
+                .executes(ctx -> triggerWorldEffectTest(
+                        ctx.getSource(),
+                        StringArgumentType.getString(ctx, "effect"),
+                        null))
+                .then(playerArg);
+        return Commands.literal("world")
+                .requires(src -> src.hasPermission(2))
+                .then(effectArg);
     }
 
     private static int triggerPeekNow(CommandSourceStack src) {

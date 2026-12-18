@@ -383,7 +383,84 @@ public final class VoiceTwoWayGameTest {
             if (!sent.has("guide_snapshot") ||
                     !"minecraft:plains".equals(sent.getAsJsonObject("guide_snapshot").get("biome").getAsString())) {
                 helper.fail("Expected guide_snapshot in /voice/input/stream body, got: " + sent);
+                return;
+            }
+            if (!sent.has("online_player_states") || !sent.get("online_player_states").isJsonObject()) {
+                helper.fail("Expected online_player_states in /voice/input/stream body, got: " + sent);
             }
         });
+    }
+
+    @GameTest(batch = "observer_voice_two_way", template = "empty_5x5", timeoutTicks = 60)
+    public static void privateVisionCaptionAndSpeechQueueSynchronize(GameTestHelper helper) {
+        String dmCap = ServerVisionAssembler.buildChatVisionCaption("  артур зацени базу  ", true);
+        if (!ServerVisionAssembler.isDmVisionCaption(dmCap) ||
+                !"артур зацени базу".equals(ServerVisionAssembler.stripDmVisionPrefix(dmCap))) {
+            helper.fail("Expected private caption wrapped with DM_VISION_PREFIX, got: " + dmCap);
+            return;
+        }
+        String pubCap = ServerVisionAssembler.buildChatVisionCaption("  артур зацени базу  ", false);
+        if (ServerVisionAssembler.isDmVisionCaption(pubCap) || !"артур зацени базу".equals(pubCap)) {
+            helper.fail("Expected public caption without DM_VISION_PREFIX, got: " + pubCap);
+            return;
+        }
+        // Null-safe 3-arg overload exists for whisper-private voice vision routing
+        ServerVisionAssembler.requestFromChat(null, "артур зацени", true);
+
+        ObserverHttpClient.resetSpeechQueueForTest();
+        try {
+            if (ObserverHttpClient.currentSpeechDelayMsForTest() != 0L) {
+                helper.fail("Expected 0ms speech queue delay right after reset");
+                return;
+            }
+            ObserverHttpClient.reserveSpeechWindowMs(2500L);
+            long queuedDelay = ObserverHttpClient.currentSpeechDelayMsForTest();
+            if (queuedDelay < 1500L || queuedDelay > 2600L) {
+                helper.fail("Expected reserved speech window delay ~2500ms, got: " + queuedDelay);
+                return;
+            }
+            MinecraftServer server = helper.getLevel().getServer();
+            CopyOnWriteArrayList<String> order = new CopyOnWriteArrayList<>();
+            long scheduledDelay = ObserverHttpClient.scheduleSynchronizedSpeechTurn(
+                    server, 400L, 0L, () -> order.add("delivered"));
+            if (scheduledDelay < 1500L) {
+                helper.fail("Expected overlapping turn to be deferred until previous speech completes, delay=" +
+                        scheduledDelay);
+                return;
+            }
+            if (!order.isEmpty()) {
+                helper.fail("Expected text+audio delivery NOT to fire synchronously while prior speech plays");
+                return;
+            }
+        } finally {
+            ObserverHttpClient.resetSpeechQueueForTest();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(batch = "observer_voice_two_way", template = "empty_5x5", timeoutTicks = 60)
+    public static void extractWorldActionsHandlesArrayAndLegacySingleWithoutDuplication(GameTestHelper helper) {
+        JsonObject both = JsonParser.parseString(
+                "{\"world_action\":{\"effect_id\":\"afk_nudge\",\"target_player\":\"Dev\"}," +
+                        "\"world_actions\":[{\"effect_id\":\"afk_nudge\",\"target_player\":\"Dev\"}," +
+                        "{\"effect_id\":\"god_note\",\"target_player\":\"Dev\",\"note\":\"hi\"}]}")
+                .getAsJsonObject();
+        List<JsonObject> fromBoth = ObserverHttpClient.extractWorldActions(both);
+        if (fromBoth.size() != 2 ||
+                !"afk_nudge".equals(fromBoth.get(0).get("effect_id").getAsString()) ||
+                !"god_note".equals(fromBoth.get(1).get("effect_id").getAsString())) {
+            helper.fail("Expected 2 deduplicated actions from world_actions array, got: " + fromBoth);
+            return;
+        }
+
+        JsonObject legacy = JsonParser.parseString(
+                "{\"world_action\":{\"effect_id\":\"god_note\",\"target_player\":\"Arsen\"}}")
+                .getAsJsonObject();
+        List<JsonObject> fromLegacy = ObserverHttpClient.extractWorldActions(legacy);
+        if (fromLegacy.size() != 1 || !"god_note".equals(fromLegacy.get(0).get("effect_id").getAsString())) {
+            helper.fail("Expected 1 legacy action from world_action, got: " + fromLegacy);
+            return;
+        }
+        helper.succeed();
     }
 }

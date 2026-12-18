@@ -37,6 +37,10 @@ public final class ObserverConfig {
     public static final ForgeConfigSpec.BooleanValue AUTO_PEEK_ENABLED;
     public static final ForgeConfigSpec.IntValue AUTO_PEEK_COOLDOWN_MINUTES;
 
+    /** Прямые безопасные вмешательства Бога А в мире (SkyExecutor Фаза 2). */
+    public static final ForgeConfigSpec.BooleanValue WORLD_INTERVENTIONS_ENABLED;
+    public static final ForgeConfigSpec.IntValue WORLD_COOLDOWN_MINUTES;
+
     /**
      * Входящий HTTP (Claude/MCP → игровой чат). Только bind localhost.
      * Python sidecar шлёт сюда при SEND_CHAT_BACKEND=mod.
@@ -94,6 +98,14 @@ public final class ObserverConfig {
         AUTO_PEEK_COOLDOWN_MINUTES = builder
                 .comment("Minimum minutes between automatic quiet auto-peek captures.")
                 .defineInRange("autoPeekCooldownMinutes", 20, 1, 180);
+
+        WORLD_INTERVENTIONS_ENABLED = builder
+                .comment("Allow safe SkyExecutor world boons & pranks (Phase 2, never damages base/machines).")
+                .define("worldInterventionsEnabled", true);
+
+        WORLD_COOLDOWN_MINUTES = builder
+                .comment("Minimum minutes between non-forced SkyExecutor world actions per player.")
+                .defineInRange("worldCooldownMinutes", 25, 1, 180);
 
         INBOUND_HTTP_ENABLED = builder
                 .comment("Localhost HTTP for external agents (Claude MCP) to write to game chat.")

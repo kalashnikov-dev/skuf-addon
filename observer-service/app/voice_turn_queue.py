@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -161,11 +162,48 @@ class PendingScopeBatch:
     updated_event: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+@dataclass(slots=True)
+class _VoiceIntakeSlot:
+    """Tracks in-flight STT requests per scope so concurrent chat merges instead of double-replying."""
+
+    ids: set[str] = field(default_factory=set)
+    absorbed: list[tuple[Any, dict[str, Any]]] = field(default_factory=list)
+
+
 class ScopeTurnCoalescer:
-    """Merges concurrent utterances queued during playback independently per scope."""
+    """Merges concurrent voice/chat utterances queued during STT or playback independently per scope."""
 
     def __init__(self) -> None:
         self._pending: dict[str, PendingScopeBatch] = {}
+        self._intakes: dict[str, _VoiceIntakeSlot] = {}
+
+    def begin_voice_intake(self, scope: str, *, player: str = "") -> str:
+        _ = player
+        token = uuid.uuid4().hex
+        slot = self._intakes.get(scope)
+        if slot is None:
+            slot = _VoiceIntakeSlot()
+            self._intakes[scope] = slot
+        slot.ids.add(token)
+        return token
+
+    def try_absorb_chat_into_voice(self, scope: str, items: list[tuple[Any, dict[str, Any]]]) -> bool:
+        slot = self._intakes.get(scope)
+        if slot is None or not slot.ids or not items:
+            return False
+        slot.absorbed.extend(items)
+        return True
+
+    def finish_voice_intake(self, scope: str, intake_id: str) -> list[tuple[Any, dict[str, Any]]]:
+        slot = self._intakes.get(scope)
+        if slot is None:
+            return []
+        slot.ids.discard(intake_id)
+        drained = list(slot.absorbed)
+        slot.absorbed.clear()
+        if not slot.ids:
+            self._intakes.pop(scope, None)
+        return drained
 
     def has_pending(self, scope: str) -> bool:
         return scope in self._pending
@@ -188,3 +226,4 @@ class ScopeTurnCoalescer:
 
     def reset(self) -> None:
         self._pending.clear()
+        self._intakes.clear()

@@ -2,7 +2,9 @@ package com.arturgpt.skufaddon.observer;
 
 import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.client.observer.DmChatClient;
+import com.arturgpt.skufaddon.client.render.OreRevealRenderer;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -39,7 +41,7 @@ public final class DmChatNetwork {
     public static final byte STAGE_TYPING = 3;
 
     private static final int MAX_TEXT_CHARS = 2048;
-    private static final String VERSION = "3";
+    private static final String VERSION = "4";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             SkufAddon.id("dm_chat"),
             () -> VERSION,
@@ -175,6 +177,28 @@ public final class DmChatNetwork {
         }
     }
 
+    public record OreHighlight(List<BlockPos> positions, int durationTicks) {
+
+        void write(FriendlyByteBuf buf) {
+            int n = positions == null ? 0 : Math.min(positions.size(), 16);
+            buf.writeVarInt(n);
+            for (int i = 0; i < n; i++) {
+                buf.writeBlockPos(positions.get(i));
+            }
+            buf.writeVarInt(durationTicks);
+        }
+
+        static OreHighlight read(FriendlyByteBuf buf) {
+            int n = Math.max(0, Math.min(buf.readVarInt(), 16));
+            java.util.List<BlockPos> list = new java.util.ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                list.add(buf.readBlockPos());
+            }
+            int dur = buf.readVarInt();
+            return new OreHighlight(list, dur);
+        }
+    }
+
     private static final ConcurrentHashMap<UUID, Boolean> DM_TTS_PREFS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<UUID, String> PROACTIVE_PREFS = new ConcurrentHashMap<>();
     private static final java.util.Set<UUID> OPEN_DM_SCREENS = ConcurrentHashMap.newKeySet();
@@ -252,6 +276,14 @@ public final class DmChatNetwork {
                         applyPrefs(sender.getUUID(), msg);
                     }
                 })
+                .add();
+
+        CHANNEL.messageBuilder(OreHighlight.class, 7, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(OreHighlight::write)
+                .decoder(OreHighlight::read)
+                .consumerMainThread((msg, ctx) -> DistExecutor.unsafeRunWhenOn(
+                        Dist.CLIENT,
+                        () -> () -> OreRevealRenderer.highlight(msg.positions(), msg.durationTicks())))
                 .add();
     }
 
@@ -336,6 +368,15 @@ public final class DmChatNetwork {
         CHANNEL.send(
                 PacketDistributor.PLAYER.with(() -> target),
                 new PushMessage(entry, mirrorToChatIfClosed, proactive));
+    }
+
+    public static void sendOreHighlight(ServerPlayer target, List<BlockPos> positions, int durationTicks) {
+        if (target == null || target.hasDisconnected() || positions == null || positions.isEmpty()) {
+            return;
+        }
+        CHANNEL.send(
+                PacketDistributor.PLAYER.with(() -> target),
+                new OreHighlight(positions, durationTicks));
     }
 
     public static int computeReadingMs(String msg) {

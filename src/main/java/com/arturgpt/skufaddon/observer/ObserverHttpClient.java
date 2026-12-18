@@ -101,6 +101,65 @@ public final class ObserverHttpClient {
     private static final ConcurrentHashMap<UUID, AtomicLong> PRIVATE_DELIVERY_GEN = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<UUID, Long> PRIVATE_SEQUENCE_PENDING = new ConcurrentHashMap<>();
     private static final AtomicLong PUBLIC_DELIVERY_GEN = new AtomicLong(0L);
+    private static volatile boolean pendingWorldOrdersFlag = false;
+    private static final long MAX_SPEECH_QUEUE_DELAY_MS = 20_000L;
+    private static final Object SPEECH_QUEUE_LOCK = new Object();
+    private static long nextSpeechFreeAtMs = 0L;
+
+    static void resetSpeechQueueForTest() {
+        synchronized (SPEECH_QUEUE_LOCK) {
+            nextSpeechFreeAtMs = 0L;
+        }
+    }
+
+    static long currentSpeechDelayMsForTest() {
+        synchronized (SPEECH_QUEUE_LOCK) {
+            return Math.max(0L, nextSpeechFreeAtMs - System.currentTimeMillis());
+        }
+    }
+
+    static void reserveSpeechWindowMs(long durationMs) {
+        if (durationMs <= 0L) {
+            return;
+        }
+        synchronized (SPEECH_QUEUE_LOCK) {
+            long now = System.currentTimeMillis();
+            long base = Math.max(now, nextSpeechFreeAtMs);
+            nextSpeechFreeAtMs = Math.min(now + MAX_SPEECH_QUEUE_DELAY_MS, base + durationMs);
+        }
+    }
+
+    static long scheduleSynchronizedSpeechTurn(
+                                               MinecraftServer server,
+                                               long audioDurationMs,
+                                               long preludeMs,
+                                               Runnable deliverTextAndAudio) {
+        long delayMs;
+        long reserveMs = Math.max(0L, audioDurationMs) + Math.max(0L, preludeMs);
+        synchronized (SPEECH_QUEUE_LOCK) {
+            long now = System.currentTimeMillis();
+            long startAt = Math.max(now, nextSpeechFreeAtMs);
+            delayMs = Math.min(MAX_SPEECH_QUEUE_DELAY_MS, Math.max(0L, startAt - now));
+            long effStart = now + delayMs;
+            if (reserveMs > 0L) {
+                nextSpeechFreeAtMs = Math.min(now + MAX_SPEECH_QUEUE_DELAY_MS, effStart + reserveMs);
+            }
+        }
+        if (delayMs <= 0L) {
+            server.execute(deliverTextAndAudio);
+            return 0L;
+        }
+        STACCATO_SCHEDULER.schedule(() -> {
+            if (server.isRunning()) {
+                server.execute(deliverTextAndAudio);
+            }
+        }, delayMs, TimeUnit.MILLISECONDS);
+        return delayMs;
+    }
+
+    public static boolean hasPendingWorldOrders() {
+        return pendingWorldOrdersFlag;
+    }
 
     /** Окно склейки каскадных событий (например, 3 взрыва УТ подряд) в один POST /events. */
     private static final long DEFAULT_BATCH_WINDOW_MS = 2500L;
@@ -241,6 +300,7 @@ public final class ObserverHttpClient {
         if (guideSnapshot != null) {
             payload.add("guide_snapshot", guideSnapshot);
         }
+        payload.add("online_player_states", ObserverEvents.captureOnlinePlayerStates(server));
         JsonArray online = captureOnlinePlayers(server);
         String dim = "minecraft:overworld";
         BlockPos pos = BlockPos.ZERO;
@@ -339,6 +399,7 @@ public final class ObserverHttpClient {
         body.addProperty("whispering", whispering);
         body.addProperty("mic_mode", (micMode != null ? micMode : VoiceMicManager.MicMode.WAKE).code());
         body.add("online_players", captureOnlinePlayers(server));
+        body.add("online_player_states", ObserverEvents.captureOnlinePlayerStates(server));
         body.addProperty("dimension", dimension != null ? dimension : "minecraft:overworld");
         body.add("pos", posArray(pos.getX(), pos.getY(), pos.getZ()));
         if (guideSnapshot != null) {
@@ -470,10 +531,11 @@ public final class ObserverHttpClient {
                                 obj.get("vision_request").getAsBoolean();
                         if (visionReq && transcript != null && !transcript.isBlank()) {
                             final String visionMsg = transcript.trim();
+                            final boolean privVision = isPrivateHolder[0];
                             server.execute(() -> {
                                 ServerPlayer sp = server.getPlayerList().getPlayer(playerUuid);
                                 if (sp != null && !sp.hasDisconnected()) {
-                                    ServerVisionAssembler.requestFromChat(sp, visionMsg);
+                                    ServerVisionAssembler.requestFromChat(sp, visionMsg, privVision);
                                 }
                             });
                         }
@@ -506,6 +568,7 @@ public final class ObserverHttpClient {
                         int sr = (obj.has("sample_rate") && !obj.get("sample_rate").isJsonNull()) ?
                                 obj.get("sample_rate").getAsInt() : 24_000;
                         fallbackSampleRate[0] = sr;
+                        reserveSpeechWindowMs(VoicePcmCodec.estimateDurationMs(pcm.length, sr));
                         if (!streamInitAttempted[0]) {
                             streamInitAttempted[0] = true;
                             svcStream[0] = openSvcStreamSafely(server, playerUuid, isPrivateHolder[0]);
@@ -517,6 +580,7 @@ public final class ObserverHttpClient {
                             openAlFallbackBuf.write(pcm, 0, pcm.length);
                         }
                     }
+                    case "world_action", "world_actions" -> executeWorldActionEnvelope(server, obj);
                     case "done" -> {
                         // Finished normally; cleanup handled in finally
                     }
@@ -629,6 +693,7 @@ public final class ObserverHttpClient {
                                                    String playerName,
                                                    UUID playerUuid) {
         JsonObject parsed = JsonParser.parseString(responseBody).getAsJsonObject();
+        executeWorldActionEnvelope(server, parsed);
         boolean triggered = parsed.has("triggered") && !parsed.get("triggered").isJsonNull() &&
                 parsed.get("triggered").getAsBoolean();
         if (!triggered) {
@@ -645,7 +710,7 @@ public final class ObserverHttpClient {
             server.execute(() -> {
                 ServerPlayer sp = server.getPlayerList().getPlayer(playerUuid);
                 if (sp != null && !sp.hasDisconnected()) {
-                    ServerVisionAssembler.requestFromChat(sp, visionMsg);
+                    ServerVisionAssembler.requestFromChat(sp, visionMsg, privFlag);
                 }
             });
             return;
@@ -720,6 +785,7 @@ public final class ObserverHttpClient {
         if (guideSnapshot != null) {
             payload.add("guide_snapshot", guideSnapshot);
         }
+        payload.add("online_player_states", ObserverEvents.captureOnlinePlayerStates(server));
         sendEventAndAnnounce(server, player, "vision", payload, false, true);
     }
 
@@ -749,6 +815,7 @@ public final class ObserverHttpClient {
         if (guideSnapshot != null) {
             payload.add("guide_snapshot", guideSnapshot);
         }
+        payload.add("online_player_states", ObserverEvents.captureOnlinePlayerStates(server));
         sendEventAndAnnounce(server, player, "vision", payload, false, true);
     }
 
@@ -801,6 +868,7 @@ public final class ObserverHttpClient {
         if (guideSnapshot != null) {
             payload.add("guide_snapshot", guideSnapshot);
         }
+        payload.add("online_player_states", ObserverEvents.captureOnlinePlayerStates(server));
         DmChatNetwork.pushStatus(player, true);
         JsonObject event = buildEventObject(
                 playerName,
@@ -1906,12 +1974,69 @@ public final class ObserverHttpClient {
         return t;
     }
 
+    /** Извлечь 0..N world_action объектов без дублей (приоритет world_actions[] над одиночным world_action). */
+    public static List<JsonObject> extractWorldActions(@Nullable JsonObject parsedBody) {
+        if (parsedBody == null) {
+            return List.of();
+        }
+        if (parsedBody.has("world_actions") && parsedBody.get("world_actions").isJsonArray()) {
+            JsonArray arr = parsedBody.getAsJsonArray("world_actions");
+            List<JsonObject> out = new ArrayList<>();
+            for (JsonElement el : arr) {
+                if (el != null && el.isJsonObject()) {
+                    out.add(el.getAsJsonObject());
+                }
+            }
+            if (!out.isEmpty()) {
+                return out;
+            }
+        }
+        if (parsedBody.has("world_action") && parsedBody.get("world_action").isJsonObject()) {
+            return List.of(parsedBody.getAsJsonObject("world_action"));
+        }
+        return List.of();
+    }
+
+    /** Выполняет world_action / world_actions[] и secondary_dm из JSON-ответа (events, voice stream, voice call). */
+    public static void executeWorldActionEnvelope(MinecraftServer server, @Nullable JsonObject parsedBody) {
+        if (server == null || parsedBody == null) {
+            return;
+        }
+        List<JsonObject> worldActions = extractWorldActions(parsedBody);
+        JsonObject secondaryDm = (parsedBody.has("secondary_dm") && parsedBody.get("secondary_dm").isJsonObject()) ?
+                parsedBody.getAsJsonObject("secondary_dm") : null;
+        if (worldActions.isEmpty() && secondaryDm == null) {
+            return;
+        }
+        final List<JsonObject> finalActions = worldActions;
+        final JsonObject finalSecDm = secondaryDm;
+        server.execute(() -> {
+            for (JsonObject act : finalActions) {
+                SkyExecutor.execute(server, act, false);
+            }
+            if (finalSecDm != null) {
+                String sRecip = extractNullableString(finalSecDm, "recipient");
+                String sText = extractNullableString(finalSecDm, "text");
+                if (sRecip != null && !sRecip.isBlank() && sText != null && !sText.isBlank()) {
+                    ServerPlayer reqSp = server.getPlayerList().getPlayerByName(sRecip.trim());
+                    if (reqSp != null) {
+                        sendPrivate(server, reqSp.getUUID(), sText, true, false, true);
+                    }
+                }
+            }
+        });
+    }
+
     private static void announceEventsResponse(
                                                MinecraftServer server,
                                                String responseBody,
                                                boolean logEmpty,
                                                @Nullable UUID privateRecipientUuid) {
         JsonObject parsedBody = JsonParser.parseString(responseBody).getAsJsonObject();
+        if (parsedBody.has("has_pending_orders") && !parsedBody.get("has_pending_orders").isJsonNull()) {
+            pendingWorldOrdersFlag = parsedBody.get("has_pending_orders").getAsBoolean();
+        }
+        executeWorldActionEnvelope(server, parsedBody);
         String comment = extractNullableString(parsedBody, "comment");
         if (comment == null || comment.isBlank()) {
             if (logEmpty) {
@@ -1930,7 +2055,9 @@ public final class ObserverHttpClient {
                 parsedBody.get("proactive").getAsBoolean();
         String respRecipient = extractNullableString(parsedBody, "recipient");
         final String text = comment;
-        server.execute(() -> {
+        long audioDurationMs = pcmBytes != null ? VoicePcmCodec.estimateDurationMs(pcmBytes.length, sampleRate) : 0L;
+        long preludeMs = (isPrivate && isProactive && privateRecipientUuid == null) ? 950L : 0L;
+        scheduleSynchronizedSpeechTurn(server, audioDurationMs, preludeMs, () -> {
             if (isPrivate) {
                 UUID targetUuid = privateRecipientUuid;
                 if (targetUuid == null && respRecipient != null && !respRecipient.isBlank()) {

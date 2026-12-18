@@ -867,6 +867,31 @@ class RagPipeline:
             return self.store.recent_vision(allowed_scopes=allowed_scopes, limit=limit)
         return hits
 
+    def add_pending_intervention(self, **kwargs: Any) -> dict[str, Any]:
+        if not self.ready or self.store is None:
+            return {"ok": False, "reason": "memory_not_ready"}
+        return self.store.add_pending_intervention(**kwargs)
+
+    def list_pending_interventions(self, *, status: str | None = "pending") -> list[dict[str, Any]]:
+        if not self.ready or self.store is None:
+            return []
+        return self.store.list_pending_interventions(status=status)
+
+    def mark_pending_status(self, row_id: int, status: str) -> bool:
+        if not self.ready or self.store is None:
+            return False
+        return self.store.mark_pending_status(row_id, status)
+
+    def prune_expired_pending(self, *, now: float | None = None) -> int:
+        if not self.ready or self.store is None:
+            return 0
+        return self.store.prune_expired_pending(now=now)
+
+    def cancel_pending_for_requester(self, requester: str) -> int:
+        if not self.ready or self.store is None:
+            return 0
+        return self.store.cancel_pending_for_requester(requester)
+
 
 @lru_cache(maxsize=1)
 def get_pipeline() -> RagPipeline:

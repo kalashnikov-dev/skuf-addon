@@ -523,3 +523,160 @@ def test_events_records_playback_for_echo_and_overlap(monkeypatch, tmp_path: Pat
 
     get_pipeline.cache_clear()
     get_rag_settings.cache_clear()
+
+
+def test_chat_arriving_during_voice_stt_coalesces_into_single_turn(monkeypatch, tmp_path: Path) -> None:
+    import base64
+    import json
+    import struct
+    import threading
+    import time
+    from app import main as main_mod
+    from app.rag.pipeline import get_pipeline
+    from app.rag.settings import get_rag_settings
+    from app.router import RouteSpec
+    from app.voice_stt import SttResult
+    from app.voice_turn_queue import ScopeTurnCoalescer
+
+    # Unit seam: scope isolation during voice intake
+    c = ScopeTurnCoalescer()
+    tok = c.begin_voice_intake("global", player="Arsen")
+    assert c.try_absorb_chat_into_voice("private:dev", [("ev-dm", {"type": "chat"})]) is False
+    assert c.try_absorb_chat_into_voice("global", [("ev-123", {"type": "chat", "message": "123"})]) is True
+    drained = c.finish_voice_intake("global", tok)
+    assert len(drained) == 1 and drained[0][0] == "ev-123"
+    assert c.try_absorb_chat_into_voice("global", [("ev-after", {"type": "chat"})]) is False
+
+    # Integration seam: exact <Arsen> 123 + voice race
+    monkeypatch.setenv("MEMORY_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_ROUTES", "gemini:gemini-3.1-flash-lite")
+    monkeypatch.setenv("DREAM_ENABLED", "false")
+    monkeypatch.setenv("AUTO_FACT_EXTRACTION", "false")
+    monkeypatch.setenv("VOICE_ENABLED", "false")
+    monkeypatch.delenv("EVENTS_API_KEY", raising=False)
+    get_rag_settings.cache_clear()
+    get_pipeline.cache_clear()
+
+    stt_entered = threading.Event()
+    release_stt = threading.Event()
+    seen_prompts: list[str] = []
+    stt_reply = ["артур бля ты хорош"]
+
+    class SlowStt:
+        def is_active(self) -> bool:
+            return True
+
+        def configured(self) -> bool:
+            return True
+
+        def transcribe(self, _wav: bytes) -> SttResult:
+            stt_entered.set()
+            release_stt.wait(timeout=3.0)
+            return SttResult(text=stt_reply[0], model="gigaam:ctc", latency_ms=200)
+
+        def snapshot(self) -> dict:
+            return {"active": True, "configured": True}
+
+    pcm = b"\x00\x00" * 1600
+    wav_hdr = struct.pack(
+        "<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(pcm), b"WAVE", b"fmt ", 16, 1, 1, 16000, 32000, 2, 16, b"data", len(pcm)
+    )
+    wav_b64 = base64.b64encode(wav_hdr + pcm).decode("ascii")
+
+    with TestClient(main_mod.app) as client:
+        main_mod.get_playback_tracker().reset()
+        main_mod.get_turn_coalescer().reset()
+        monkeypatch.setattr(main_mod, "voice_stt", SlowStt())
+
+        def fake_call(route: RouteSpec, messages: list[dict], **kwargs: object) -> SimpleNamespace:
+            last = messages[-1]["content"]
+            seen_prompts.append(last[0]["text"] if isinstance(last, list) else str(last))
+            return SimpleNamespace(
+                content="вижу и 123 и голос разом",
+                route_key=route.key,
+                provider=route.provider,
+                model_used=route.key,
+                latency_ms=5,
+            )
+
+        def fake_stream(route: RouteSpec, messages: list[dict], **kwargs: object):
+            yield fake_call(route, messages, **kwargs).content
+
+        monkeypatch.setattr(main_mod.bog_arthur.router, "call_route", fake_call)
+        monkeypatch.setattr(main_mod.bog_arthur.router, "stream_route", fake_stream)
+
+        voice_events: list[dict] = []
+
+        def run_voice() -> None:
+            with client.stream(
+                "POST",
+                "/voice/input/stream",
+                json={"player": "Arsen", "online_players": ["Arsen"], "wav_b64": wav_b64, "whispering": False},
+            ) as resp:
+                assert resp.status_code == 200
+                for raw in resp.iter_lines():
+                    if raw.strip():
+                        voice_events.append(json.loads(raw))
+
+        t_voice = threading.Thread(target=run_voice)
+        t_voice.start()
+        assert stt_entered.wait(timeout=3.0)
+
+        chat_resp = client.post(
+            "/events",
+            json={
+                "online_players": ["Arsen"],
+                "events": [
+                    {
+                        "event_id": "chat-123",
+                        "timestamp": time.time(),
+                        "player": "Arsen",
+                        "type": "chat",
+                        "payload": {"message": "123"},
+                    }
+                ],
+            },
+        )
+        assert chat_resp.status_code == 200
+        assert chat_resp.json()["comment"] is None
+        release_stt.set()
+        t_voice.join(timeout=5.0)
+
+        assert len(seen_prompts) == 1
+        assert "123" in seen_prompts[0]
+        assert "бля ты хорош" in seen_prompts[0]
+        assert any(ev.get("type") == "text" for ev in voice_events)
+
+        # Safety check: if voice STT comes back empty after absorbing chat, chat is NOT lost
+        seen_prompts.clear()
+        stt_entered.clear()
+        release_stt.clear()
+        stt_reply[0] = ""
+        voice_events.clear()
+        t_voice2 = threading.Thread(target=run_voice)
+        t_voice2.start()
+        assert stt_entered.wait(timeout=3.0)
+        chat_resp2 = client.post(
+            "/events",
+            json={
+                "online_players": ["Arsen"],
+                "events": [
+                    {
+                        "event_id": "chat-456",
+                        "timestamp": time.time(),
+                        "player": "Arsen",
+                        "type": "chat",
+                        "payload": {"message": "456"},
+                    }
+                ],
+            },
+        )
+        assert chat_resp2.status_code == 200 and chat_resp2.json()["comment"] is None
+        release_stt.set()
+        t_voice2.join(timeout=5.0)
+        assert len(seen_prompts) == 1 and "456" in seen_prompts[0]
+        assert any(ev.get("type") == "text" for ev in voice_events)
+
+    get_pipeline.cache_clear()
+    get_rag_settings.cache_clear()
+

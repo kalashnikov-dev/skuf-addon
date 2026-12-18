@@ -40,6 +40,7 @@ _RU_SUFFIXES = (
     "ой", "ей", "ом", "ем", "ам", "ям", "ах", "ях", "ов", "ев", "ия", "ья",
     "у", "ю", "а", "я", "е", "и", "ы", "о", "ь",
 )
+_RU_DIMINUTIVES = ("чик", "ик", "ек", "ок")
 _RU_NOM_ENDINGS = ("", "а", "я", "о", "е", "й", "ь", "ий", "ый")
 _STOP_WORDS = {
     "как", "что", "где", "кто", "или", "это", "ты", "вы", "он", "она", "они", "мы",
@@ -48,6 +49,46 @@ _STOP_WORDS = {
     "будет", "быть", "может", "надо", "очень", "меня", "тебя", "него", "нее",
     "бог", "ска", "бля", "норм", "похуй", "такой", "такая", "такое", "такие",
 }
+
+
+_TRANSLIT_MULTI: tuple[tuple[str, str], ...] = (
+    ("дж", "j"),
+    ("щ", "shch"),
+    ("ш", "sh"),
+    ("ч", "ch"),
+    ("ж", "zh"),
+    ("х", "kh"),
+    ("ц", "ts"),
+    ("ю", "yu"),
+    ("я", "ya"),
+)
+_TRANSLIT_CHAR: dict[str, str] = str.maketrans(
+    {
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+        "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n",
+        "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f",
+        "ъ": "", "ы": "y", "ь": "", "э": "e",
+    }
+)
+
+
+def translit_ru_to_lat(text: str) -> str:
+    """Transliterate Cyrillic text into ASCII Latin for cross-script matching."""
+    out = _norm_ru(text)
+    for src, dst in _TRANSLIT_MULTI:
+        out = out.replace(src, dst)
+    return out.translate(_TRANSLIT_CHAR)
+
+
+def phonetic_skeleton(text: str) -> str:
+    """Canonical cross-script phonetic key combining RU->Lat translit and spelling equivalents."""
+    s = re.sub(r"[^a-z0-9]", "", translit_ru_to_lat(text))
+    if not s:
+        return ""
+    s = s.replace("ph", "f").replace("kh", "h").replace("qu", "kv").replace("sch", "shch")
+    s = re.sub(r"c(?!h)", "k", s)
+    s = s.replace("w", "v").replace("x", "ks").replace("y", "i").replace("j", "i")
+    return re.sub(r"([a-z])\1+", r"\1", s)
 
 
 def _norm_ru(text: str) -> str:
@@ -69,6 +110,12 @@ def _ru_lemma_candidates(word: str) -> list[str]:
                 if cand not in seen:
                     seen.add(cand)
                     out.append(cand)
+            for dim in _RU_DIMINUTIVES:
+                if stem.endswith(dim) and len(stem) - len(dim) >= 4:
+                    dstem = stem[: -len(dim)]
+                    if dstem not in seen:
+                        seen.add(dstem)
+                        out.append(dstem)
     return out
 
 
@@ -133,6 +180,30 @@ class LorebookResolver:
 
     def resolve_nickname(self, mc_nick: str) -> str:
         return self.nickname_map.get((mc_nick or "").strip().lower(), mc_nick)
+
+    def resolve_to_online(self, token: str, online_players: list[str] | tuple[str, ...]) -> str | None:
+        """Resolve an inflected Russian name/alias back to an active MC nickname in online_players."""
+        tok_norm = _norm_ru(token)
+        if not tok_norm or not online_players:
+            return None
+        canon_to_online: dict[str, str] = {}
+        for pl in online_players:
+            pl_clean = (pl or "").strip()
+            if not pl_clean:
+                continue
+            canon_to_online.setdefault(_norm_ru(pl_clean), pl_clean)
+            mapped = self.resolve_nickname(pl_clean)
+            if mapped:
+                canon_to_online.setdefault(_norm_ru(mapped), pl_clean)
+        for cand in _ru_lemma_candidates(tok_norm):
+            if cand in canon_to_online:
+                return canon_to_online[cand]
+            mapped_canon = self.alias_map.get(cand)
+            if mapped_canon:
+                pl_hit = canon_to_online.get(_norm_ru(mapped_canon))
+                if pl_hit:
+                    return pl_hit
+        return None
 
     def detect_entities(self, text: str, *, players: list[str] | None = None) -> list[str]:
         found: list[str] = []

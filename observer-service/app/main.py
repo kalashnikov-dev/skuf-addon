@@ -54,7 +54,22 @@ from app.rag import (  # noqa: E402
 from app.rag.facts import GLOBAL_SCOPE, normalize_scope, private_scope  # noqa: E402
 from app.rag.settings import get_rag_settings  # noqa: E402
 from app.router import CircuitBreaker, LLMRouter  # noqa: E402
-from app.storyteller import BogIntervention, format_intervention_prompt_hint, plan_intervention  # noqa: E402
+from app.storyteller import (  # noqa: E402
+    WORLD_CATALOG,
+    BogIntervention,
+    OrderResolution,
+    WorldActionSpec,
+    default_god_note_text,
+    evaluate_pending_trigger,
+    extract_prank_orders_with_llm,
+    format_intervention_prompt_hint,
+    format_prank_orders_prompt_hint,
+    format_world_action_prompt_hint,
+    parse_prank_order,
+    pick_world_effect,
+    plan_intervention,
+    resolve_prank_orders,
+)
 from app.trajectories import TrajectoryLogger  # noqa: E402
 from app.voice_call import VoiceCallManager  # noqa: E402
 from app.voice_live import SAMPLE_RATE, ClauseBuffer, LiveVoiceService  # noqa: E402
@@ -99,6 +114,7 @@ _vision_cache: VisionMemoryCache | None = None
 _playback_tracker: VoicePlaybackTracker | None = None
 _turn_coalescer: ScopeTurnCoalescer | None = None
 _last_voice_reply_ts: dict[str, float] = {}
+_cached_player_states: dict[str, dict[str, Any]] = {}
 _turn_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 _voice_lock_pair: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 
@@ -257,6 +273,10 @@ class EventsResponse(BaseModel):
     recipient: str | None = None
     vision_request: bool = False
     proactive: bool = False
+    world_action: dict[str, Any] | None = None
+    world_actions: list[dict[str, Any]] = Field(default_factory=list)
+    secondary_dm: dict[str, Any] | None = None
+    has_pending_orders: bool = False
 
 
 class ChatRequest(BaseModel):
@@ -307,6 +327,7 @@ class VoiceInputRequest(BaseModel):
     whispering: bool = False
     mic_mode: str = "wake"
     online_players: list[str] = Field(default_factory=list)
+    online_player_states: dict[str, Any] | None = None
     dimension: str | None = None
     pos: list[int] | None = None
     guide_snapshot: dict[str, Any] | None = None
@@ -327,6 +348,9 @@ class VoiceInputResponse(BaseModel):
     recipient: str | None = None
     vision_request: bool = False
     proactive: bool = False
+    world_action: dict[str, Any] | None = None
+    world_actions: list[dict[str, Any]] = Field(default_factory=list)
+    secondary_dm: dict[str, Any] | None = None
 
 
 def _generic_openai_configured() -> bool:
@@ -679,6 +703,7 @@ async def app_lifespan(app: FastAPI):
     voice_stt = VoiceSttService.from_env()
     voice_call_manager = VoiceCallManager.from_env()
     _last_voice_reply_ts.clear()
+    _cached_player_states.clear()
     get_playback_tracker().reset()
     get_turn_coalescer().reset()
     if not live_voice.configured() or not voice_stt.configured():
@@ -1269,12 +1294,16 @@ async def _prepare_turn_inputs(
         resolve_name=resolve_fn,
     )
 
+    player_states = _extract_player_states(body, resolve_fn)
+    telemetry_hint = _format_online_player_states_hint(player_states, body.online_players)
+
     dynamic_hints: list[str] = [
         get_mood_engine().prompt_hint(),
         "" if is_private_turn else get_anti_repeat().build_hint(),
         get_dossier_store().format_for_players(active_players or body.online_players, resolve_name=resolve_fn),
         pipe.format_relations_and_arc_hint(active_players or body.online_players, resolve_name=resolve_fn),
         get_event_ledger().format_factcheck_hint(body.online_players, resolve_name=resolve_fn),
+        telemetry_hint,
         *memory_gate_hints,
         contradiction_hint,
     ]
@@ -1341,10 +1370,496 @@ async def receive_events_stream(body: EventsRequest):
     return StreamingResponse(_gen(), media_type="application/x-ndjson")
 
 
+def _extract_player_states(body: EventsRequest, resolve_fn: Callable[[str], str]) -> dict[str, dict[str, Any]]:
+    states: dict[str, dict[str, Any]] = {}
+    for name in body.online_players:
+        n = (name or "").strip()
+        if n:
+            kl = n.lower()
+            base = dict(_cached_player_states.get(kl, {}))
+            base.update({"player": n, "online": True})
+            base.setdefault("proactive_mode", "on")
+            base.setdefault("in_call", False)
+            states[kl] = base
+    for ev in body.events:
+        p = ev.payload if isinstance(ev.payload, dict) else {}
+        raw_states = p.get("online_player_states")
+        if isinstance(raw_states, dict):
+            for k, v in raw_states.items():
+                if not isinstance(v, dict):
+                    continue
+                kl = str(k).strip().lower()
+                if not kl:
+                    continue
+                merged = dict(states.get(kl, {"player": str(k).strip(), "online": True}))
+                merged.update(v)
+                states[kl] = merged
+                _cached_player_states[kl] = dict(merged)
+        ev_player = str(ev.player or "").strip()
+        if ev_player and ev_player.lower() not in {"server", "кто-то"}:
+            kl = ev_player.lower()
+            st = dict(states.get(kl, {"player": ev_player, "online": True}))
+            if ev.dimension:
+                st["dimension"] = str(ev.dimension)
+            snap = p.get("guide_snapshot")
+            if isinstance(snap, dict):
+                if snap.get("dimension"):
+                    st["dimension"] = str(snap["dimension"])
+                if snap.get("biome"):
+                    st["biome"] = str(snap["biome"])
+                if "in_cave" in snap:
+                    st["in_cave"] = bool(snap["in_cave"])
+                if isinstance(snap.get("nearby_machines"), list):
+                    st["nearby_machines"] = [
+                        str(m.get("name") or "") if isinstance(m, dict) else str(m) for m in snap["nearby_machines"]
+                    ]
+                if isinstance(snap.get("vitals"), dict):
+                    st["vitals"] = dict(snap["vitals"])
+                    if snap["vitals"].get("hp") is not None:
+                        st["hp"] = float(snap["vitals"]["hp"])
+                        st["dead"] = float(snap["vitals"]["hp"]) <= 0.0
+            if p.get("proactive_mode"):
+                st["proactive_mode"] = str(p["proactive_mode"])
+            states[kl] = st
+            _cached_player_states[kl] = dict(st)
+            canon = (resolve_fn(ev_player) or "").strip().lower()
+            if canon and canon != kl:
+                states[canon] = st
+    return states
+
+
+def _format_online_player_states_hint(
+    player_states: dict[str, dict[str, Any]],
+    online_players: list[str] | tuple[str, ...],
+) -> str:
+    parts: list[str] = []
+    seen: set[str] = set()
+    keys = [p.strip().lower() for p in online_players if p and p.strip()]
+    for kl in keys or list(player_states.keys()):
+        if kl in seen:
+            continue
+        seen.add(kl)
+        st = player_states.get(kl)
+        if not isinstance(st, dict):
+            continue
+        has_rich = any(k in st for k in ("dead", "hp", "biome", "in_cave", "afk", "dimension"))
+        if not has_rich:
+            continue
+        name = str(st.get("player") or kl)
+        facts: list[str] = []
+        is_dead = bool(st.get("dead")) or (st.get("hp") is not None and float(st.get("hp")) <= 0.0)
+        facts.append("МЁРТВ (на экране смерти)" if is_dead else "жив")
+        if st.get("biome"):
+            facts.append(f"биом={st['biome']}")
+        elif st.get("dimension"):
+            facts.append(f"мир={st['dimension']}")
+        if "in_cave" in st:
+            facts.append("в пещере/под землёй" if st.get("in_cave") else "на поверхности")
+        if st.get("afk"):
+            facts.append("АФК")
+        parts.append(f"{name}: {', '.join(facts)}")
+    if not parts:
+        return ""
+    return (
+        f"[ЖИВОЙ СТАТУС ИГРОКОВ ОНЛАЙН (факт с сервера): {'; '.join(parts)}] "
+        "При вопросе о другом игроке (жив/где он/глянь экран) опирайся ТОЛЬКО на эти факты "
+        "или реальный скрин; если чужого скрина нет — НЕ выдумывай шахту, предметы или действия."
+    )
+
+
+def _record_world_action_memory(act: WorldActionSpec) -> None:
+    """Persist exact executed SkyExecutor action + god_note contents into EventLedger for follow-up fact-checking."""
+    note_clean = (act.note or "").strip().replace("\n", " / ")
+    if act.effect_id == "god_note" or note_clean:
+        text_body = f"SkyExecutor {act.effect_id}->{act.target_player} (текст внутри: «{note_clean}»)"
+    else:
+        text_body = f"SkyExecutor {act.effect_id}->{act.target_player}"
+    try:
+        get_event_ledger().record_note("world_action", text_body, player=act.target_player)
+    except Exception:
+        logger.debug("record_note failed for world_action")
+
+
+_SPLIT_BRAIN_REFUSAL_RE = re.compile(
+    r"(?:\bне\s+(?:буду|стану|могу\s+(?:такое|это)\s+пис\w*|хочу\s+(?:это|такое)\s+пис\w*)\b"
+    r"|\bсам\s+(?:передай\w*|пиши\w*|кидай\w*|лезь|отнеси|отправь)\b"
+    r"|\b(?:отказываюсь|почтальон)\b)",
+    re.IGNORECASE | re.UNICODE,
+)
+_ACTION_CONFIRMED_RE = re.compile(
+    r"\b(?:закинул\w*|подкинул\w*|кинул\w*|отправил\w*|вручил\w*|передал\w*|пшикнул\w*|пукнул\w*|шарахнул\w*|толкнул\w*|сделал\w*)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _recent_scope_turns(pipe: Any, scope: str, *, requester: str = "") -> list[dict[str, str]]:
+    if pipe is None or not getattr(pipe, "ready", False) or getattr(pipe, "session", None) is None:
+        return []
+    try:
+        rows = pipe.session.recent(n=4, scope=scope)
+    except Exception:
+        return []
+    out: list[dict[str, str]] = []
+    for row in rows:
+        txt = str(getattr(row, "text", "") or "").strip()
+        if not txt:
+            continue
+        role = str(getattr(row, "role", "user") or "user")
+        pl = str(getattr(row, "player", "") or ("Бог А" if role == "assistant" else requester)).strip()
+        out.append({"role": role, "player": pl, "text": txt})
+    return out
+
+
+def _evaluate_prank_orders(
+    msg_text: str,
+    *,
+    requester: str,
+    online_players: list[str] | tuple[str, ...],
+    player_states: dict[str, dict[str, Any]],
+    pipe: Any,
+    resolve_fn: Callable[[str], str],
+    arbiter: ProactiveArbiter,
+    allow_implicit_self: bool = False,
+    router: Any | None = None,
+    recent_turns: list[Any] | tuple[Any, ...] = (),
+) -> tuple[list[OrderResolution], str | None]:
+    clean_msg = (msg_text or "").strip()
+    if not clean_msg or not (requester or "").strip():
+        return [], None
+
+    def _order_alias_resolver(tok: str) -> str:
+        if bog_arthur is not None:
+            hit = bog_arthur.corpus.lorebook.resolve_to_online(tok, online_players)
+            if hit:
+                return hit
+        return resolve_fn(tok)
+
+    if router is not None or recent_turns:
+        orders = extract_prank_orders_with_llm(
+            clean_msg,
+            router=router,
+            requester=requester,
+            online_players=online_players,
+            recent_turns=recent_turns,
+            alias_resolver=_order_alias_resolver,
+            allow_implicit_self=allow_implicit_self,
+        )
+    else:
+        fb = parse_prank_order(
+            clean_msg,
+            requester=requester,
+            online_players=online_players,
+            alias_resolver=_order_alias_resolver,
+            allow_implicit_self=allow_implicit_self,
+        )
+        orders = [fb] if fb is not None else []
+    if not orders:
+        return [], None
+    if any(o.cancel for o in orders):
+        cancelled = pipe.cancel_pending_for_requester(requester)
+        return [], (
+            f"[ЗАКАЗ ШАЛОСТИ -> ОТМЕНЕНО: {cancelled}] "
+            f"Подтверди {requester}, что снял активные отложенные шалости (или их не было)."
+        )
+
+    store = pipe.store if (pipe.ready and pipe.store is not None) else None
+    req_rel = store.get_player_relation(requester.lower()) if store else None
+    target_rels: dict[str, dict[str, Any] | None] = {}
+    target_cd: dict[str, float] = {}
+    recent_by_player: dict[str, tuple[str, ...]] = {}
+    now_ts = time.time()
+    for o in orders:
+        canon_tgt = resolve_fn(o.target).strip() or o.target
+        c_low = canon_tgt.lower()
+        if c_low not in target_rels:
+            target_rels[c_low] = store.get_player_relation(c_low) if store else None
+            target_cd[c_low] = arbiter.world_order_cooldown_remaining(canon_tgt, now=now_ts)
+            recent_by_player[c_low] = arbiter.recent_world_effects(canon_tgt)
+
+    resolutions = resolve_prank_orders(
+        orders,
+        requester_relation=req_rel,
+        target_relations=target_rels,
+        target_states=player_states,
+        online_players=online_players,
+        resolve_fn=resolve_fn,
+        requester_can_order=arbiter.can_place_order(requester, now=now_ts),
+        target_world_cd_by_player=target_cd,
+        recent_requester_effects=arbiter.recent_world_effects(requester),
+        recent_effects_by_player=recent_by_player,
+        now=now_ts,
+    )
+
+    extra_hints: list[str] = []
+    accepted_for_hint: list[OrderResolution] = []
+    queued_any = False
+    for res in resolutions:
+        if res.outcome == "queued" and res.pending_spec is not None:
+            add_res = pipe.add_pending_intervention(**res.pending_spec, now=now_ts)
+            if add_res.get("ok"):
+                queued_any = True
+                accepted_for_hint.append(res)
+            else:
+                extra_hints.append(
+                    f"[ЗАКАЗ ШАЛОСТИ -> ОТКАЗ (очередь полна, лимит 2 заказа): цель={res.target}] "
+                    f"Скажи {requester}, чтобы не наглел и сначала дождался прошлых заказов или отменил."
+                )
+        else:
+            accepted_for_hint.append(res)
+    if queued_any:
+        arbiter.record_order_placed(requester, now=now_ts)
+
+    hint = format_prank_orders_prompt_hint(accepted_for_hint, now=now_ts)
+    if extra_hints:
+        hint = "\n".join([h for h in [hint, *extra_hints] if h])
+    return resolutions, (hint or None)
+
+
+def _evaluate_prank_order(
+    msg_text: str,
+    *,
+    requester: str,
+    online_players: list[str] | tuple[str, ...],
+    player_states: dict[str, dict[str, Any]],
+    pipe: Any,
+    resolve_fn: Callable[[str], str],
+    arbiter: ProactiveArbiter,
+    allow_implicit_self: bool = False,
+    router: Any | None = None,
+    recent_turns: list[Any] | tuple[Any, ...] = (),
+) -> tuple[OrderResolution | None, str | None]:
+    res_list, hint = _evaluate_prank_orders(
+        msg_text,
+        requester=requester,
+        online_players=online_players,
+        player_states=player_states,
+        pipe=pipe,
+        resolve_fn=resolve_fn,
+        arbiter=arbiter,
+        allow_implicit_self=allow_implicit_self,
+        router=router,
+        recent_turns=recent_turns,
+    )
+    return (res_list[0] if res_list else None), hint
+
+
+def _commit_prank_order_resolutions(
+    resolutions: list[OrderResolution] | tuple[OrderResolution, ...],
+    *,
+    requester: str,
+    pipe: Any,
+    arbiter: ProactiveArbiter,
+) -> list[WorldActionSpec]:
+    committed: list[WorldActionSpec] = []
+    now_ts = time.time()
+    store = pipe.store if (pipe.ready and pipe.store is not None) else None
+    placed = False
+    for res in resolutions:
+        if res is None or res.outcome not in {"execute_now", "backfire"} or res.world_action is None:
+            continue
+        if not placed:
+            arbiter.record_order_placed(requester, now=now_ts)
+            placed = True
+        act = res.world_action
+        is_gift = bool(WORLD_CATALOG.get(act.effect_id, {}).get("item_gift"))
+        arbiter.record_world_sent(act.target_player, act.effect_id, is_item_gift=is_gift, now=now_ts)
+        _record_world_action_memory(act)
+        if store is not None and res.outcome == "backfire":
+            try:
+                store.bump_player_relation(requester.lower(), requester, annoyance_delta=0.05)
+            except Exception:
+                pass
+        committed.append(act)
+    return committed
+
+
+def _commit_prank_order_resolution(
+    res: OrderResolution | None,
+    *,
+    requester: str,
+    pipe: Any,
+    arbiter: ProactiveArbiter,
+) -> WorldActionSpec | None:
+    if res is None:
+        return None
+    acts = _commit_prank_order_resolutions([res], requester=requester, pipe=pipe, arbiter=arbiter)
+    return acts[0] if acts else None
+
+
+def _reconcile_world_actions_reply(
+    reply: str | None,
+    resolutions: list[OrderResolution] | tuple[OrderResolution, ...],
+) -> str | None:
+    """Keep chat/voice coherent with executed SkyExecutor actions even when a fallback model refuses."""
+    exec_actions = [
+        r.world_action
+        for r in resolutions
+        if r is not None and r.outcome == "execute_now" and r.world_action is not None
+    ]
+    if not exec_actions:
+        return reply
+    txt = (reply or "").strip()
+    if txt and not (_SPLIT_BRAIN_REFUSAL_RE.search(txt) and not _ACTION_CONFIRMED_RE.search(txt)):
+        return reply
+    lines: list[str] = []
+    for action in exec_actions:
+        if action.effect_id == "god_note":
+            preview = (action.note or "").strip().replace("\n", " / ")
+            if preview:
+                lines.append(f"закинул записку {action.target_player}\nвнутри: «{preview[:140]}»")
+            else:
+                lines.append(f"закинул записку {action.target_player}")
+        else:
+            desc = WORLD_CATALOG.get(action.effect_id, {}).get("desc_ru", action.effect_id)
+            lines.append(f"сделал для {action.target_player}: {desc}")
+    return "\n".join(lines)
+
+
+def _reconcile_world_action_reply(
+    reply: str | None,
+    res: OrderResolution | None,
+    action: WorldActionSpec | None,
+) -> str | None:
+    if res is None or action is None:
+        return reply
+    return _reconcile_world_actions_reply(reply, [res])
+
+
+def _resolve_prank_order_text(
+    msg_text: str,
+    *,
+    requester: str,
+    online_players: list[str] | tuple[str, ...],
+    player_states: dict[str, dict[str, Any]],
+    pipe: Any,
+    resolve_fn: Callable[[str], str],
+    arbiter: ProactiveArbiter,
+    allow_implicit_self: bool = False,
+    router: Any | None = None,
+    recent_turns: list[Any] | tuple[Any, ...] = (),
+) -> tuple[WorldActionSpec | None, str | None]:
+    res_list, hint = _evaluate_prank_orders(
+        msg_text,
+        requester=requester,
+        online_players=online_players,
+        player_states=player_states,
+        pipe=pipe,
+        resolve_fn=resolve_fn,
+        arbiter=arbiter,
+        allow_implicit_self=allow_implicit_self,
+        router=router,
+        recent_turns=recent_turns,
+    )
+    acts = _commit_prank_order_resolutions(res_list, requester=requester, pipe=pipe, arbiter=arbiter)
+    return (acts[0] if acts else None), hint
+
+
+def _handle_private_prank_orders(
+    *,
+    private_events: list[GameEvent],
+    canon_sender: str,
+    body: EventsRequest,
+    player_states: dict[str, dict[str, Any]],
+    pipe: Any,
+    resolve_fn: Callable[[str], str],
+    arbiter: ProactiveArbiter,
+    router: Any | None = None,
+    recent_turns: list[Any] | tuple[Any, ...] = (),
+) -> tuple[list[OrderResolution], str | None]:
+    chat_msgs = [
+        str((e.payload or {}).get("message") or "").strip()
+        for e in private_events
+        if e.type == "chat" and isinstance(e.payload, dict)
+    ]
+    msg_text = " ".join(m for m in chat_msgs if m).strip()
+    if not msg_text:
+        return [], None
+    allow_implicit = any(
+        bool((e.payload or {}).get("allow_implicit_self"))
+        for e in private_events
+        if isinstance(e.payload, dict)
+    )
+    requester = canon_sender or private_events[0].player
+    return _evaluate_prank_orders(
+        msg_text,
+        requester=requester,
+        online_players=body.online_players,
+        player_states=player_states,
+        pipe=pipe,
+        resolve_fn=resolve_fn,
+        arbiter=arbiter,
+        allow_implicit_self=allow_implicit,
+        router=router,
+        recent_turns=recent_turns,
+    )
+
+
+def _check_pending_interventions(
+    *,
+    pipe: Any,
+    arbiter: ProactiveArbiter,
+    body: EventsRequest,
+    player_states: dict[str, dict[str, Any]],
+) -> tuple[WorldActionSpec | None, dict[str, Any] | None, str | None]:
+    now_ts = time.time()
+    pipe.prune_expired_pending(now=now_ts)
+    rows = pipe.list_pending_interventions(status="pending")
+    for row in rows:
+        tgt = str(row.get("target") or "").strip()
+        if row.get("trigger_type") == "cooldown_wait" and arbiter.world_order_cooldown_remaining(tgt, now=now_ts) > 0.0:
+            continue
+        if not evaluate_pending_trigger(row, player_states, now=now_ts):
+            continue
+        intv = BogIntervention(
+            intervention_id=f"pend-{row['id']}",
+            kind="prank",
+            channel="WORLD",
+            target_player=tgt,
+            reason="pending_order",
+            relation_tone="neutral",
+            intensity=0.65,
+        )
+        act = pick_world_effect(
+            intv,
+            scene_snap=player_states.get(tgt.lower()),
+            recent_effects=arbiter.recent_world_effects(tgt),
+            explicit_effect_id=row.get("effect_id"),
+        )
+        if act is None:
+            continue
+        req = str(row.get("requester") or "").strip()
+        reveal = bool(row.get("reveal_requester"))
+        stored_note = str(row.get("note") or "").strip()
+        note = stored_note or act.note
+        if act.effect_id == "god_note" and not note:
+            note = f"Заказано игроком {req}." if (reveal and req) else default_god_note_text(tgt)
+        act = WorldActionSpec(
+            effect_id=act.effect_id,
+            kind="prank",
+            target_player=tgt,
+            reason="pending_order",
+            note=note,
+            duration_sec=act.duration_sec,
+            requester=req if reveal else None,
+        )
+        pipe.mark_pending_status(int(row["id"]), "executed")
+        arbiter.record_world_sent(tgt, act.effect_id, now=now_ts)
+        _record_world_action_memory(act)
+        sec_dm = None
+        if req and req.lower() != tgt.lower():
+            online_req = next((p for p in body.online_players if p.strip().lower() == req.lower()), None)
+            if online_req:
+                desc = WORLD_CATALOG.get(act.effect_id, {}).get("desc_ru", act.effect_id)
+                sec_dm = {"recipient": online_req, "text": f"по {tgt} отработало: {desc}"}
+        return act, sec_dm, format_world_action_prompt_hint(act)
+    return None, None, None
+
+
 async def _execute_events_turn(
     body: EventsRequest,
     *,
     interjection_sink: Callable[[str, bool, str | None], Any] | None = None,
+    bypass_coalescer: bool = False,
 ) -> EventsResponse:
     kinds = ", ".join(f"{e.player}:{e.type}" for e in body.events) or "(empty)"
     _safe_print(f"[observer] /events received: {kinds}", flush=True)
@@ -1418,6 +1933,35 @@ async def _execute_events_turn(
         e.type == "vision" and bool((e.payload or {}).get("auto_peek")) for e in body.events
     )
     is_force_peek = any(bool((e.payload or {}).get("force_peek")) for e in body.events)
+    if (
+        not bypass_coalescer
+        and not is_proactive_turn
+        and not is_auto_peek_turn
+        and not raw_vision_present
+        and all(e.type == "chat" for e in body.events)
+    ):
+        coalescer = get_turn_coalescer()
+        chat_pairs = list(zip(body.events, events_dicts, strict=True))
+        if coalescer.try_absorb_chat_into_voice(turn_scope, chat_pairs):
+            logger.info("Chat turn absorbed into in-flight voice STT intake (scope=%s)", turn_scope)
+            return EventsResponse(comment=None)
+        if coalescer.has_pending(turn_scope):
+            for ev_item, ev_dict in chat_pairs:
+                msg_t = str((ev_dict.get("payload") or {}).get("message") or "").strip()
+                coalescer.submit(
+                    turn_scope,
+                    QueuedUtterance(
+                        player=ev_item.player,
+                        transcript=msg_t,
+                        event=ev_item,
+                        event_dict=ev_dict,
+                        online_players=list(body.online_players),
+                        guide_snapshot=(ev_dict.get("payload") or {}).get("guide_snapshot"),
+                        pos=list(ev_item.pos) if ev_item.pos else None,
+                    ),
+                )
+            logger.info("Chat turn merged into pending ScopeTurnCoalescer batch (scope=%s)", turn_scope)
+            return EventsResponse(comment=None)
     turn_lock = get_turn_lock()
     if (is_proactive_turn or (is_auto_peek_turn and not is_force_peek)) and turn_lock.locked():
         logger.info("Skipping proactive turn because Bog A turn_lock is busy")
@@ -1432,12 +1976,61 @@ async def _execute_events_turn(
 
     proactive_kind = ""
     planned_intervention: BogIntervention | None = None
+    world_action: WorldActionSpec | None = None
+    world_actions_list: list[WorldActionSpec] = []
+    private_order_resolutions: list[OrderResolution] = []
+    world_action_committed = False
+    secondary_dm: dict[str, Any] | None = None
+    order_hint: str | None = None
+    pending_hint: str | None = None
     chat_entries: list[tuple[str, str]] = []
     query_text = ""
     reply: str | None = None
     obs: Any = None
+    player_states = _extract_player_states(body, resolve_fn)
     try:
-        if is_proactive_turn:
+        if is_private_turn and not (is_proactive_turn or is_auto_peek_turn):
+            ev_recent = _recent_scope_turns(pipe, turn_scope, requester=canon_sender)
+            private_order_resolutions, order_hint = await asyncio.to_thread(
+                _handle_private_prank_orders,
+                private_events=private_events,
+                canon_sender=canon_sender,
+                body=body,
+                player_states=player_states,
+                pipe=pipe,
+                resolve_fn=resolve_fn,
+                arbiter=get_proactive_arbiter(),
+                router=bog_arthur.router,
+                recent_turns=ev_recent,
+            )
+            world_actions_list = [
+                r.world_action
+                for r in private_order_resolutions
+                if r.outcome in {"execute_now", "backfire"} and r.world_action is not None
+            ]
+            if world_actions_list:
+                world_action = world_actions_list[0]
+
+        if is_proactive_turn or any(e.type == "dimension" for e in body.events):
+            p_act, p_sec_dm, p_hint = _check_pending_interventions(
+                pipe=pipe,
+                arbiter=get_proactive_arbiter(),
+                body=body,
+                player_states=player_states,
+            )
+            if p_act is not None:
+                world_action = p_act
+                world_action_committed = True
+                secondary_dm = p_sec_dm
+                pending_hint = p_hint
+                if is_proactive_turn:
+                    is_private_turn = True
+                    private_recipient = p_act.target_player
+                    canon_sender = resolve_fn(p_act.target_player).strip() or p_act.target_player
+                    turn_scope = private_scope(canon_sender)
+                    proactive_kind = "pending_order"
+
+        if is_proactive_turn and world_action is None:
             anchors: list[dict] = []
             force_proactive = any(bool((ev.payload or {}).get("force_proactive")) for ev in body.events)
             for ev in events_dicts:
@@ -1473,7 +2066,10 @@ async def _execute_events_turn(
             )
             if not decision.allowed or decision.anchor is None:
                 logger.info("Proactive pulse gated out: %s", decision.reason)
-                return EventsResponse(comment=None)
+                return EventsResponse(
+                    comment=None,
+                    has_pending_orders=bool(pipe.ready and pipe.list_pending_interventions(status="pending")),
+                )
             proactive_kind = str(decision.anchor.get("kind") or "pulse")
             target_player = str(decision.target_player or decision.anchor.get("player") or "").strip()
             if proactive_kind != "mishap_spree" and target_player and target_player.lower() not in {"server", "кто-то"}:
@@ -1486,14 +2082,43 @@ async def _execute_events_turn(
                     if (pipe.ready and pipe.store is not None)
                     else None
                 )
+                arb = get_proactive_arbiter()
+                a_mode = str(decision.anchor.get("proactive_mode") or "on").strip().lower()
+                ch = arb.choose_channel(canon_sender, proactive_mode=a_mode)
                 planned_intervention = plan_intervention(
                     decision.anchor,
                     target_player=canon_sender,
                     relation=rel,
                     mood_code=get_mood_engine().state.current,
                     recent_kinds=decision.recent_kinds,
-                    channel="DM",
+                    channel=ch,
                 )
+                if planned_intervention.channel == "WORLD":
+                    snap_ctx = (events_dicts[0].get("payload") or {}).get("guide_snapshot") if events_dicts else None
+                    cand = pick_world_effect(
+                        planned_intervention,
+                        scene_snap=snap_ctx if isinstance(snap_ctx, dict) else player_states.get(canon_sender.lower()),
+                        recent_effects=arb.recent_world_effects(canon_sender),
+                        allow_item_gift=arb.can_give_item_gift(canon_sender),
+                    )
+                    if cand is not None:
+                        world_action = WorldActionSpec(
+                            effect_id=cand.effect_id,
+                            kind=cand.kind,
+                            target_player=target_player,
+                            reason=cand.reason,
+                            note=cand.note,
+                            duration_sec=cand.duration_sec,
+                        )
+                    else:
+                        planned_intervention = plan_intervention(
+                            decision.anchor,
+                            target_player=canon_sender,
+                            relation=rel,
+                            mood_code=get_mood_engine().state.current,
+                            recent_kinds=decision.recent_kinds,
+                            channel="DM",
+                        )
             preserved_payload: dict[str, Any] = {"anchor": decision.anchor}
             orig_payload = (events_dicts[0].get("payload") or {}) if events_dicts else {}
             if isinstance(orig_payload.get("guide_snapshot"), dict):
@@ -1525,14 +2150,33 @@ async def _execute_events_turn(
                     if (pipe.ready and pipe.store is not None)
                     else None
                 )
+                arb = get_proactive_arbiter()
+                ch = arb.choose_channel(canon_sender, proactive_mode=peek_mode)
                 planned_intervention = plan_intervention(
                     peek_anchor,
                     target_player=canon_sender,
                     relation=rel,
                     mood_code=get_mood_engine().state.current,
                     recent_kinds=decision.recent_kinds,
-                    channel="DM",
+                    channel=ch,
                 )
+                if planned_intervention.channel == "WORLD":
+                    snap_ctx = peek_payload.get("guide_snapshot") if isinstance(peek_payload.get("guide_snapshot"), dict) else player_states.get(canon_sender.lower())
+                    cand = pick_world_effect(
+                        planned_intervention,
+                        scene_snap=snap_ctx,
+                        recent_effects=arb.recent_world_effects(canon_sender),
+                        allow_item_gift=arb.can_give_item_gift(canon_sender),
+                    )
+                    if cand is not None:
+                        world_action = WorldActionSpec(
+                            effect_id=cand.effect_id,
+                            kind=cand.kind,
+                            target_player=peek_player,
+                            reason=cand.reason,
+                            note=cand.note,
+                            duration_sec=cand.duration_sec,
+                        )
 
         prep = await _prepare_turn_inputs(
             body,
@@ -1549,6 +2193,12 @@ async def _execute_events_turn(
         dynamic_hints = list(prep["dynamic_hints"])
         if planned_intervention is not None:
             dynamic_hints.append(format_intervention_prompt_hint(planned_intervention))
+        if order_hint:
+            dynamic_hints.append(order_hint)
+        elif pending_hint:
+            dynamic_hints.append(pending_hint)
+        elif world_action is not None:
+            dynamic_hints.append(format_world_action_prompt_hint(world_action))
 
         snap_pos, snap_biome = _extract_scene_coords(
             prep.get("guide_snapshot"),
@@ -1665,7 +2315,14 @@ async def _execute_events_turn(
         except Exception as exc:
             logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)
             _safe_print(f"[observer] BogA.observe error: {exc}", flush=True)
-            return EventsResponse(comment=None, private=is_private_turn, recipient=private_recipient)
+            return EventsResponse(
+                comment=None,
+                private=is_private_turn,
+                recipient=private_recipient,
+                world_action=world_action.to_dict() if (world_action and world_action_committed) else None,
+                world_actions=[a.to_dict() for a in world_actions_list] if world_action_committed else [],
+                secondary_dm=secondary_dm,
+            )
 
         if not (is_proactive_turn or is_auto_peek_turn):
             try:
@@ -1674,6 +2331,21 @@ async def _execute_events_turn(
                 logger.exception("remember_events failed")
 
         reply = _normalize_comment(obs.reply)
+        if private_order_resolutions and world_actions_list and not world_action_committed:
+            reply = _reconcile_world_actions_reply(reply, private_order_resolutions)
+            if reply:
+                committed_acts = _commit_prank_order_resolutions(
+                    private_order_resolutions,
+                    requester=canon_sender or (private_events[0].player if private_events else ""),
+                    pipe=pipe,
+                    arbiter=get_proactive_arbiter(),
+                )
+                world_actions_list = committed_acts
+                world_action = committed_acts[0] if committed_acts else None
+                world_action_committed = bool(committed_acts)
+            else:
+                world_actions_list = []
+                world_action = None
         get_trajectory_logger().log_turn(
             events_text=obs.events_text or query_text,
             reply=reply,
@@ -1696,6 +2368,15 @@ async def _execute_events_turn(
                     player=private_recipient if is_private_turn else None,
                     intervention_kind=planned_intervention.kind if planned_intervention else None,
                 )
+                if world_action is not None and not world_action_committed:
+                    is_gift = bool(WORLD_CATALOG.get(world_action.effect_id, {}).get("item_gift"))
+                    get_proactive_arbiter().record_world_sent(
+                        world_action.target_player,
+                        world_action.effect_id,
+                        is_item_gift=is_gift,
+                    )
+                    _record_world_action_memory(world_action)
+                    world_action_committed = True
             if raw_vision_present and vision_player:
                 get_vision_cache().set_reply_hint(player=vision_player, scope=turn_scope, reply_hint=reply)
             try:
@@ -1782,6 +2463,11 @@ async def _execute_events_turn(
         if raw_vision_present and not is_auto_peek_turn and vision_player:
             _last_voice_reply_ts[vision_player.strip().lower()] = time.time() + audio_duration_s
 
+        committed_wa_dicts = (
+            [a.to_dict() for a in world_actions_list]
+            if world_action_committed and world_actions_list
+            else ([world_action.to_dict()] if (world_action and world_action_committed) else [])
+        )
         return EventsResponse(
             comment=reply,
             audio_pcm_b64=audio_b64,
@@ -1791,11 +2477,28 @@ async def _execute_events_turn(
             private=is_private_turn,
             recipient=private_recipient,
             proactive=bool(is_proactive_turn or is_auto_peek_turn),
+            world_action=committed_wa_dicts[0] if committed_wa_dicts else None,
+            world_actions=committed_wa_dicts,
+            secondary_dm=secondary_dm,
+            has_pending_orders=bool(pipe.ready and pipe.list_pending_interventions(status="pending")),
         )
 
     _safe_print("[observer] BogA returned no comment; staying silent", flush=True)
     logger.warning("BogA returned no comment; staying silent")
-    return EventsResponse(comment=None, private=is_private_turn, recipient=private_recipient)
+    committed_wa_dicts = (
+        [a.to_dict() for a in world_actions_list]
+        if world_action_committed and world_actions_list
+        else ([world_action.to_dict()] if (world_action and world_action_committed) else [])
+    )
+    return EventsResponse(
+        comment=None,
+        private=is_private_turn,
+        recipient=private_recipient,
+        world_action=committed_wa_dicts[0] if committed_wa_dicts else None,
+        world_actions=committed_wa_dicts,
+        secondary_dm=secondary_dm,
+        has_pending_orders=bool(pipe.ready and pipe.list_pending_interventions(status="pending")),
+    )
 
 
 @app.post("/feedback", dependencies=[Depends(require_events_auth)])
@@ -2066,28 +2769,52 @@ async def receive_voice_input(body: VoiceInputRequest):
     payload: dict[str, Any] = {
         "message": stt_res.text,
         "voice_input": True,
+        "allow_implicit_self": True,
         "private": bool(body.whispering),
     }
+    if body.online_player_states is not None:
+        payload["online_player_states"] = body.online_player_states
     if body.guide_snapshot is not None:
         payload["guide_snapshot"] = body.guide_snapshot
     if body.whispering:
         payload["recipient"] = body.player
 
+    ev_obj = GameEvent(
+        event_id=f"voice-{uuid.uuid4().hex[:12]}",
+        timestamp=time.time(),
+        player=body.player,
+        type="chat",
+        payload=payload,
+        dimension=body.dimension,
+        pos=body.pos,
+    )
     ev_req = EventsRequest(
         online_players=body.online_players or [body.player],
-        events=[
-            GameEvent(
-                event_id=f"voice-{uuid.uuid4().hex[:12]}",
-                timestamp=time.time(),
-                player=body.player,
-                type="chat",
-                payload=payload,
-                dimension=body.dimension,
-                pos=body.pos,
-            )
-        ],
+        events=[ev_obj],
     )
     ev_resp = await receive_events(ev_req)
+    if not ev_resp.world_actions and ev_resp.world_action is None and not body.whispering and bog_arthur is not None:
+        pipe_v = get_pipeline()
+        res_fn_v = bog_arthur.corpus.lorebook.resolve_nickname
+        pstates_v = _extract_player_states(ev_req, res_fn_v)
+        req_v = res_fn_v(body.player).strip() or body.player
+        res_v, _ = await asyncio.to_thread(
+            _evaluate_prank_orders,
+            stt_res.text,
+            requester=req_v,
+            online_players=ev_req.online_players,
+            player_states=pstates_v,
+            pipe=pipe_v,
+            resolve_fn=res_fn_v,
+            arbiter=get_proactive_arbiter(),
+            allow_implicit_self=True,
+            router=bog_arthur.router,
+            recent_turns=_recent_scope_turns(pipe_v, GLOBAL_SCOPE, requester=req_v),
+        )
+        acts_v = _commit_prank_order_resolutions(res_v, requester=req_v, pipe=pipe_v, arbiter=get_proactive_arbiter())
+        if acts_v:
+            ev_resp.world_actions = [a.to_dict() for a in acts_v]
+            ev_resp.world_action = ev_resp.world_actions[0]
     if ev_resp.comment and player_key:
         _last_voice_reply_ts[player_key] = time.time()
 
@@ -2104,11 +2831,54 @@ async def receive_voice_input(body: VoiceInputRequest):
         voice_model=ev_resp.voice_model,
         private=ev_resp.private,
         recipient=ev_resp.recipient,
+        world_action=ev_resp.world_action,
+        world_actions=ev_resp.world_actions,
+        secondary_dm=ev_resp.secondary_dm,
     )
 
 
 def _ndjson_line(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False) + "\n"
+
+
+async def _flush_absorbed_chats_lines(
+    absorbed: list[tuple[Any, dict[str, Any]]],
+    online_players: list[str],
+    t_req0: float,
+) -> list[str]:
+    """Flush chat events absorbed during a voice STT that turned out empty/untriggered."""
+    if not absorbed:
+        return []
+    ev_req = EventsRequest(
+        online_players=online_players,
+        events=[ev for ev, _ in absorbed],
+    )
+    resp = await _execute_events_turn(ev_req, bypass_coalescer=True)
+    lines: list[str] = []
+    if resp.world_actions:
+        lines.append(
+            _ndjson_line(
+                {
+                    "type": "world_actions" if len(resp.world_actions) > 1 else "world_action",
+                    "world_action": resp.world_actions[0],
+                    "world_actions": resp.world_actions,
+                }
+            )
+        )
+    if resp.comment:
+        lines.append(_ndjson_line({"type": "text", "comment": resp.comment, "llm_latency_ms": 0}))
+    lines.append(
+        _ndjson_line(
+            {
+                "type": "done",
+                "ttfa_ms": 0,
+                "llm_latency_ms": 0,
+                "total_ms": int((time.perf_counter() - t_req0) * 1000),
+                "voice_duration_s": 0.0,
+            }
+        )
+    )
+    return lines
 
 
 @app.post("/voice/input/stream", dependencies=[Depends(require_events_auth)])
@@ -2123,7 +2893,23 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             yield _ndjson_line({"type": "meta", "triggered": False, "reason": "invalid_wav"})
             return
 
-        stt_res = await asyncio.to_thread(get_voice_stt().transcribe, wav_bytes)
+        is_private_pre = bool(body.whispering)
+        if is_private_pre and bog_arthur is not None:
+            canon_pre = bog_arthur.corpus.lorebook.resolve_nickname(body.player).strip() or body.player
+            intake_scope = private_scope(canon_pre)
+        elif is_private_pre:
+            intake_scope = private_scope(body.player)
+        else:
+            intake_scope = GLOBAL_SCOPE
+        coalescer_pre = get_turn_coalescer()
+        intake_id = coalescer_pre.begin_voice_intake(intake_scope, player=body.player)
+        absorbed_chats: list[tuple[Any, dict[str, Any]]] = []
+        try:
+            stt_res = await asyncio.to_thread(get_voice_stt().transcribe, wav_bytes)
+        finally:
+            absorbed_chats = coalescer_pre.finish_voice_intake(intake_scope, intake_id)
+
+        online_for_flush = list(body.online_players or [body.player])
         if not stt_res.text:
             stt_err = stt_res.error or "empty_transcript"
             logger.warning("/voice/input/stream %s: STT empty/error (%s)", body.player, stt_err)
@@ -2137,6 +2923,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     "stt_latency_ms": stt_res.latency_ms,
                 }
             )
+            for fl in await _flush_absorbed_chats_lines(absorbed_chats, online_for_flush, t_req0):
+                yield fl
             return
 
         player_key = (body.player or "").strip().lower()
@@ -2160,6 +2948,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     "stt_latency_ms": stt_res.latency_ms,
                 }
             )
+            for fl in await _flush_absorbed_chats_lines(absorbed_chats, online_for_flush, t_req0):
+                yield fl
             return
 
         try:
@@ -2192,6 +2982,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     "stt_latency_ms": stt_res.latency_ms,
                 }
             )
+            for fl in await _flush_absorbed_chats_lines(absorbed_chats, online_for_flush, t_req0):
+                yield fl
             return
 
         if tracker.is_playing() and is_backchannel(stt_res.text):
@@ -2211,6 +3003,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     "stt_latency_ms": stt_res.latency_ms,
                 }
             )
+            for fl in await _flush_absorbed_chats_lines(absorbed_chats, online_for_flush, t_req0):
+                yield fl
             return
 
         if should_request_voice_screenshot(
@@ -2278,8 +3072,11 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
         payload: dict[str, Any] = {
             "message": stt_res.text,
             "voice_input": True,
+            "allow_implicit_self": True,
             "private": is_private_turn,
         }
+        if body.online_player_states is not None:
+            payload["online_player_states"] = body.online_player_states
         if body.guide_snapshot is not None:
             payload["guide_snapshot"] = body.guide_snapshot
         if is_private_turn:
@@ -2294,18 +3091,18 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             dimension=body.dimension,
             pos=body.pos,
         )
-        ev_req = EventsRequest(online_players=body.online_players or [body.player], events=[ev_obj])
-        events_dicts = [
-            {
-                "event_id": ev_obj.event_id,
-                "timestamp": ev_obj.timestamp,
-                "player": ev_obj.player,
-                "type": ev_obj.type,
-                "payload": dict(payload),
-                "dimension": ev_obj.dimension,
-                "pos": ev_obj.pos,
-            }
-        ]
+        voice_ev_dict = {
+            "event_id": ev_obj.event_id,
+            "timestamp": ev_obj.timestamp,
+            "player": ev_obj.player,
+            "type": ev_obj.type,
+            "payload": dict(payload),
+            "dimension": ev_obj.dimension,
+            "pos": ev_obj.pos,
+        }
+        merged_events = [ev for ev, _ in absorbed_chats] + [ev_obj]
+        events_dicts = [d for _, d in absorbed_chats] + [voice_ev_dict]
+        ev_req = EventsRequest(online_players=body.online_players or [body.player], events=merged_events)
 
         pipe = get_pipeline()
         resolve_fn = bog_arthur.corpus.lorebook.resolve_nickname
@@ -2323,7 +3120,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             player=body.player,
             transcript=stt_res.text,
             event=ev_obj,
-            event_dict=events_dicts[0],
+            event_dict=voice_ev_dict,
             online_players=list(ev_req.online_players),
             guide_snapshot=body.guide_snapshot,
             pos=list(body.pos) if body.pos else None,
@@ -2331,6 +3128,20 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
 
         if tracker.is_playing() or coalescer.has_pending(turn_scope):
             batch, is_leader = coalescer.submit(turn_scope, utt)
+            for abs_ev, abs_dict in absorbed_chats:
+                abs_msg = str((abs_dict.get("payload") or {}).get("message") or "").strip()
+                coalescer.submit(
+                    turn_scope,
+                    QueuedUtterance(
+                        player=abs_ev.player,
+                        transcript=abs_msg,
+                        event=abs_ev,
+                        event_dict=abs_dict,
+                        online_players=list(ev_req.online_players),
+                        guide_snapshot=(abs_dict.get("payload") or {}).get("guide_snapshot"),
+                        pos=list(abs_ev.pos) if abs_ev.pos else None,
+                    ),
+                )
             if not is_leader:
                 _safe_print(
                     f"[observer] /voice/input/stream {body.player} (whisper={is_private_turn}): "
@@ -2397,6 +3208,27 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 last_item = m_items[-1]
                 pos_p, biome_p = _extract_scene_coords(prep_p.get("guide_snapshot"), last_item.pos)
                 combined_transcript = " ".join(it.transcript for it in m_items if it.transcript)
+                v_pstates = _extract_player_states(m_req, resolve_fn)
+                v_req_sender = (resolve_fn(last_item.player).strip() or last_item.player) if last_item.player else canon_sender
+                c_recent = _recent_scope_turns(pipe, turn_scope, requester=v_req_sender)
+                c_res_list, c_ohint = await asyncio.to_thread(
+                    _evaluate_prank_orders,
+                    combined_transcript,
+                    requester=v_req_sender,
+                    online_players=m_req.online_players,
+                    player_states=v_pstates,
+                    pipe=pipe,
+                    resolve_fn=resolve_fn,
+                    arbiter=get_proactive_arbiter(),
+                    allow_implicit_self=True,
+                    router=bog_arthur.router,
+                    recent_turns=c_recent,
+                )
+                if c_ohint:
+                    hints_p.append(c_ohint)
+                nonlocal_res_holder.clear()
+                if any(r.outcome in {"execute_now", "backfire"} and r.world_action is not None for r in c_res_list):
+                    nonlocal_res_holder.append((c_res_list, v_req_sender))
                 b64_p, mime_p, hint_p = _resolve_vision_lookback(
                     last_item.player,
                     turn_scope,
@@ -2433,6 +3265,8 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 return prep_p, obs_p, rep_p, lat_p
 
             preempt_task: asyncio.Task[Any] | None = None
+            nonlocal_res_holder: list[tuple[list[OrderResolution], str]] = []
+            nonlocal_wa_holder: list[dict[str, Any]] = []
             coalesced_turn_lock = get_turn_lock()
             coalesced_turn_acquired = False
             try:
@@ -2496,6 +3330,17 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     except Exception:
                         logger.exception("remember_events failed in coalesced stream")
 
+                    if nonlocal_res_holder:
+                        c_res_final_list, c_req_final = nonlocal_res_holder[0]
+                        reply_c = _reconcile_world_actions_reply(reply_c, c_res_final_list)
+                        if reply_c:
+                            c_acts_final = _commit_prank_order_resolutions(
+                                c_res_final_list,
+                                requester=c_req_final,
+                                pipe=pipe,
+                                arbiter=arbiter,
+                            )
+                            nonlocal_wa_holder.extend(a.to_dict() for a in c_acts_final)
                     model_c = obs_c.model_used if obs_c is not None else None
                     stage_c = obs_c.stage if obs_c is not None else "stream"
                     get_trajectory_logger().log_turn(
@@ -2541,14 +3386,6 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         f"[observer] coalesced text ok ({model_c}, {llm_lat_c}ms, merged={len(items)}): {reply_c[:120]}",
                         flush=True,
                     )
-                    yield _ndjson_line(
-                        {
-                            "type": "text",
-                            "comment": reply_c,
-                            "model_used": model_c,
-                            "llm_latency_ms": llm_lat_c,
-                        }
-                    )
                     if voice_active:
                         voice_lock = get_voice_lock()
                         voice_acquired = False
@@ -2558,6 +3395,17 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         except asyncio.TimeoutError:
                             logger.warning("Timed out waiting for voice_lock in coalesced stream — continuing")
                         try:
+                            rem_play = tracker.remaining_playback_s()
+                            if rem_play > 0.05:
+                                await asyncio.sleep(rem_play)
+                            yield _ndjson_line(
+                                {
+                                    "type": "text",
+                                    "comment": reply_c,
+                                    "model_used": model_c,
+                                    "llm_latency_ms": llm_lat_c,
+                                }
+                            )
                             stream_audio_start = 0.0
                             async for pcm, vmodel, vname, sr in voice_svc.synthesize_stream(
                                 reply_c,
@@ -2590,6 +3438,15 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         finally:
                             if voice_acquired and voice_lock.locked():
                                 voice_lock.release()
+                    else:
+                        yield _ndjson_line(
+                            {
+                                "type": "text",
+                                "comment": reply_c,
+                                "model_used": model_c,
+                                "llm_latency_ms": llm_lat_c,
+                            }
+                        )
 
                 c_total_ms = int((time.perf_counter() - t_req0) * 1000)
                 c_dur_s = round(c_audio_bytes / (SAMPLE_RATE * 2), 2)
@@ -2604,6 +3461,14 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     f"ttfa={c_ttfa_ms}ms, total={c_total_ms}ms)",
                     flush=True,
                 )
+                if nonlocal_wa_holder:
+                    yield _ndjson_line(
+                        {
+                            "type": "world_actions" if len(nonlocal_wa_holder) > 1 else "world_action",
+                            "world_action": nonlocal_wa_holder[0],
+                            "world_actions": nonlocal_wa_holder,
+                        }
+                    )
                 yield _ndjson_line(
                     {
                         "type": "done",
@@ -2665,6 +3530,28 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 canon_sender=canon_sender,
             )
             stream_hints = list(prep["dynamic_hints"])
+            v_states_single = _extract_player_states(ev_req, resolve_fn)
+            v_requester = resolve_fn(body.player).strip() or body.player
+            v_recent = _recent_scope_turns(pipe, turn_scope, requester=v_requester)
+            v_order_res_list, v_order_hint = await asyncio.to_thread(
+                _evaluate_prank_orders,
+                stt_res.text,
+                requester=v_requester,
+                online_players=ev_req.online_players,
+                player_states=v_states_single,
+                pipe=pipe,
+                resolve_fn=resolve_fn,
+                arbiter=get_proactive_arbiter(),
+                allow_implicit_self=True,
+                router=bog_arthur.router,
+                recent_turns=v_recent,
+            )
+            if v_order_hint:
+                stream_hints.append(v_order_hint)
+            has_pending_world_action = any(
+                r.outcome in {"execute_now", "backfire"} and r.world_action is not None
+                for r in v_order_res_list
+            )
             stream_pos, stream_biome = _extract_scene_coords(prep.get("guide_snapshot"), body.pos)
             look_b64, look_mime, look_hint = _resolve_vision_lookback(
                 body.player,
@@ -2708,6 +3595,10 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 finally:
                     loop.call_soon_threadsafe(delta_q.put_nowait, ("end", None))
 
+            playback_gate = asyncio.Event()
+            if not voice_active:
+                playback_gate.set()
+
             async def _llm_driver() -> None:
                 nonlocal llm_latency_ms, turn_acquired
                 t_llm0 = time.perf_counter()
@@ -2718,11 +3609,13 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 stream_err: Exception | None = None
                 try:
                     async def _on_voice_delta(val: str) -> None:
-                        if voice_active:
+                        # Defer TTS streaming on active world-action turns until reply & action are reconciled
+                        if voice_active and not has_pending_world_action:
                             for cl in cbuf.push(val):
                                 await clause_q.put(cl)
 
                     async def _on_voice_interjection(filler: str) -> None:
+                        await playback_gate.wait()
                         await out_q.put(("ndjson", {"type": "text", "comment": filler, "interjection": True}))
                         if voice_active:
                             await clause_q.put(filler)
@@ -2734,6 +3627,18 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         on_interjection=_on_voice_interjection,
                     )
                     await thread_task
+                    if stream_err is not None and not full_parts:
+                        obs = result_holder.get("result")
+                        raw_pre = None
+                    else:
+                        obs = result_holder.get("result")
+                        raw_pre = obs.reply if obs is not None else "".join(full_parts)
+                    reconciled_pre = _normalize_comment(raw_pre) if raw_pre else None
+                    if has_pending_world_action and v_order_res_list:
+                        reconciled_pre = _reconcile_world_actions_reply(reconciled_pre, v_order_res_list)
+                        if voice_active and reconciled_pre:
+                            for cl in cbuf.push(reconciled_pre):
+                                await clause_q.put(cl)
                     if voice_active:
                         rem = cbuf.flush()
                         if rem:
@@ -2743,7 +3648,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         await clause_q.put(None)
 
                 obs = result_holder.get("result")
-                if stream_err is not None and not full_parts:
+                if stream_err is not None and not full_parts and not has_pending_world_action:
                     logger.error(
                         "BogA.observe_stream failed (%s): %s",
                         type(stream_err).__name__,
@@ -2752,8 +3657,28 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                     )
                     reply = None
                 else:
-                    raw_reply = obs.reply if obs is not None else "".join(full_parts)
-                    reply = _normalize_comment(raw_reply)
+                    reply = reconciled_pre if has_pending_world_action else _normalize_comment(
+                        obs.reply if obs is not None else "".join(full_parts)
+                    )
+                if has_pending_world_action and v_order_res_list and reply:
+                    v_committed_acts = _commit_prank_order_resolutions(
+                        v_order_res_list,
+                        requester=v_requester,
+                        pipe=pipe,
+                        arbiter=get_proactive_arbiter(),
+                    )
+                    if v_committed_acts:
+                        wa_dicts = [a.to_dict() for a in v_committed_acts]
+                        await out_q.put(
+                            (
+                                "ndjson",
+                                {
+                                    "type": "world_actions" if len(wa_dicts) > 1 else "world_action",
+                                    "world_action": wa_dicts[0],
+                                    "world_actions": wa_dicts,
+                                },
+                            )
+                        )
                 llm_latency_ms = obs.latency_ms if obs is not None else int((time.perf_counter() - t_llm0) * 1000)
                 model_used = obs.model_used if obs is not None else None
                 stage = obs.stage if obs is not None else "stream"
@@ -2796,6 +3721,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         asyncio.create_task(_auto_extract_core(ext_router, pl, txt, scope=turn_scope))
 
                 if reply:
+                    await playback_gate.wait()
                     _safe_print(f"[observer] stream text ok ({model_used}, {llm_latency_ms}ms): {reply[:120]}", flush=True)
                     await out_q.put(
                         (
@@ -2812,6 +3738,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
             async def _tts_driver(preconnect_fut: asyncio.Task[Any] | None = None) -> None:
                 nonlocal ttfa_ms, total_audio_bytes, seq
                 if not voice_active:
+                    playback_gate.set()
                     return
                 pending_pre = preconnect_fut
                 voice_lock = get_voice_lock()
@@ -2822,6 +3749,10 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 except asyncio.TimeoutError:
                     logger.warning("Timed out waiting for voice_lock in stream — continuing")
                 try:
+                    rem_play = tracker.remaining_playback_s()
+                    if rem_play > 0.05:
+                        await asyncio.sleep(rem_play)
+                    playback_gate.set()
                     stream_audio_start = 0.0
                     while True:
                         clause = await clause_q.get()
@@ -2869,6 +3800,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                 except Exception:
                     logger.exception("TTS streaming failed in /voice/input/stream")
                 finally:
+                    playback_gate.set()
                     if pending_pre is not None:
                         if pending_pre.done() and not pending_pre.cancelled():
                             try:
@@ -2994,6 +3926,38 @@ async def voice_call_websocket(ws: WebSocket):
                 )
             )
 
+    async def _on_user_order(speaker: str, user_text: str, call_online: list[str]) -> dict[str, Any] | None:
+        if bog_arthur is None:
+            return None
+        rfn = bog_arthur.corpus.lorebook.resolve_nickname
+        req = rfn(speaker).strip() or speaker
+        states_copy: dict[str, dict[str, Any]] = {}
+        for pl in call_online or ([speaker] if speaker else []):
+            kl = pl.strip().lower()
+            st = dict(_cached_player_states.get(kl, {"player": pl, "online": True, "proactive_mode": "on"}))
+            if kl == (speaker or "").strip().lower():
+                st["in_call"] = False
+            states_copy[kl] = st
+        res_call, _ = _evaluate_prank_orders(
+            user_text,
+            requester=req,
+            online_players=call_online or ([speaker] if speaker else []),
+            player_states=states_copy,
+            pipe=pipe,
+            resolve_fn=rfn,
+            arbiter=get_proactive_arbiter(),
+            allow_implicit_self=True,
+            router=bog_arthur.router,
+            recent_turns=_recent_scope_turns(pipe, private_scope(req), requester=req),
+        )
+        acts_call = _commit_prank_order_resolutions(
+            res_call, requester=req, pipe=pipe, arbiter=get_proactive_arbiter()
+        )
+        if not acts_call:
+            return None
+        wa_dicts = [a.to_dict() for a in acts_call]
+        return {"world_action": wa_dicts[0], "world_actions": wa_dicts}
+
     await mgr.handle_websocket(
         ws,
         resolve_name=resolve_fn,
@@ -3006,6 +3970,7 @@ async def voice_call_websocket(ws: WebSocket):
         dossier=get_dossier_store(),
         on_turn_complete=_on_turn,
         on_vision_frame=_on_vision_frame,
+        on_user_order=_on_user_order,
         auth_error=auth_error,
     )
 

@@ -392,40 +392,55 @@ public final class ServerVisionAssembler {
     }
 
     /** Запрос кадра по триггеру из чата с Smart-Skip (если достаточно данных) и фоллбэком при таймауте. */
+    public static String buildChatVisionCaption(@Nullable String message, boolean isPrivate) {
+        String clean = stripDmVisionPrefix(message);
+        return isPrivate ? DM_VISION_PREFIX + clean : clean;
+    }
+
     public static void requestFromChat(ServerPlayer player, String message) {
+        requestFromChat(player, message, false);
+    }
+
+    public static void requestFromChat(ServerPlayer player, String message, boolean isPrivate) {
         if (player == null || player.getServer() == null) {
             return;
         }
         if (!ObserverConfig.ENABLED.get()) {
             return;
         }
+        final String cleanMessage = stripDmVisionPrefix(message);
         requestClientGuiTelemetry(player, 300L, clientGui -> {
             if (player.hasDisconnected() || player.getServer() == null || !player.getServer().isRunning()) {
                 return;
             }
-            if (decideVisionMode(message, clientGui, false) == VisionMode.DATA_ONLY) {
+            if (decideVisionMode(cleanMessage, clientGui, false) == VisionMode.DATA_ONLY) {
                 SkufAddon.LOGGER.info(
-                        "[Observer/Vision] Smart-Skip DATA_ONLY for {}: '{}'",
+                        "[Observer/Vision] Smart-Skip DATA_ONLY (private={}) for {}: '{}'",
+                        isPrivate,
                         player.getGameProfile().getName(),
-                        message.trim());
-                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, message);
+                        cleanMessage);
+                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, cleanMessage);
                 mergeClientGui(snapshot, clientGui);
+                if (isPrivate) {
+                    ObserverHttpClient.sendPrivateChatEvent(player.getServer(), player, cleanMessage, snapshot);
+                    return;
+                }
                 JsonObject payload = new JsonObject();
-                payload.addProperty("message", message);
+                payload.addProperty("message", cleanMessage);
                 payload.addProperty("smart_skip", true);
                 payload.add("guide_snapshot", snapshot);
                 ObserverHttpClient.sendEventAndAnnounce(player.getServer(), player, "chat", payload, false, true);
                 return;
             }
-            dispatchChatScreenshotRequest(player, message);
+            dispatchChatScreenshotRequest(player, cleanMessage, isPrivate);
         });
     }
 
-    private static void dispatchChatScreenshotRequest(ServerPlayer player, String message) {
+    private static void dispatchChatScreenshotRequest(ServerPlayer player, String message, boolean isPrivate) {
         long now = System.currentTimeMillis();
         Long last = LAST_VISION_MS.get(player.getUUID());
         if (last != null && (now - last) < cooldownMs) {
-            sendPlainChatFallback(player.getServer(), player, message, "cooldown");
+            sendPlainChatFallback(player.getServer(), player, message, "cooldown", isPrivate);
             return;
         }
 
@@ -435,6 +450,7 @@ public final class ServerVisionAssembler {
             reqId = NEXT_REQUEST_ID.getAndIncrement();
         }
         final int finalReqId = reqId;
+        final String effectiveCaption = buildChatVisionCaption(message, isPrivate);
         MinecraftServer server = player.getServer();
         UUID pid = player.getUUID();
 
@@ -446,13 +462,13 @@ public final class ServerVisionAssembler {
             server.execute(() -> {
                 ServerPlayer target = server.getPlayerList().getPlayer(pid);
                 if (target != null) {
-                    sendPlainChatFallback(server, target, message, "timeout");
+                    sendPlainChatFallback(server, target, message, "timeout", isPrivate);
                 }
             });
         }, CHAT_FALLBACK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
 
-        PENDING_REQUESTS.put(finalReqId, new PendingRequest(pid, message, fallback));
-        VisionNetwork.sendCaptureRequest(player, finalReqId, message);
+        PENDING_REQUESTS.put(finalReqId, new PendingRequest(pid, effectiveCaption, fallback));
+        VisionNetwork.sendCaptureRequest(player, finalReqId, effectiveCaption);
     }
 
     /** Прямой запрос кадра командой /boga look [комментарий]. */
@@ -709,11 +725,16 @@ public final class ServerVisionAssembler {
     }
 
     private static void sendPlainChatFallback(MinecraftServer server, ServerPlayer player, String raw,
-                                              String skipReason) {
+                                              String skipReason, boolean isPrivate) {
+        JsonObject telemetry = ObserverGuideContext.captureSceneTelemetry(player);
+        if (isPrivate) {
+            ObserverHttpClient.sendPrivateChatEvent(server, player, raw, telemetry);
+            return;
+        }
         JsonObject payload = new JsonObject();
         payload.addProperty("message", raw);
         payload.addProperty("vision_skipped", skipReason);
-        payload.add("guide_snapshot", ObserverGuideContext.captureSceneTelemetry(player));
+        payload.add("guide_snapshot", telemetry);
         ObserverHttpClient.sendEventAndAnnounce(server, player, "chat", payload, false, true);
     }
 }

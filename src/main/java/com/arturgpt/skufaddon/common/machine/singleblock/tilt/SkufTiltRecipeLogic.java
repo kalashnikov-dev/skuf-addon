@@ -434,8 +434,25 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         return hiddenTilt;
     }
 
-    /** Package-private hook for Forge GameTests to drive real hidden-tilt discharge ticks. */
-    void setHiddenTiltForTest(int value) {
+    /** Безопасное снижение скрытого УТ (благосклонность Бога А / диагностика). Возвращает фактически снятый объём. */
+    public int reduceHiddenTilt(int amount) {
+        if (amount <= 0 || hiddenTilt <= 0) {
+            return 0;
+        }
+        int removed = Math.min(hiddenTilt, amount);
+        hiddenTilt -= removed;
+        if (hiddenTilt == 0) {
+            hiddenStallTicks = 0;
+            hiddenPausePenaltyApplied = false;
+            lastHiddenJamOrdinal = HiddenTiltJam.NONE.ordinal();
+        }
+        getMachine().markDirty();
+        updateTiltTickSubscription();
+        return removed;
+    }
+
+    /** Public test hook for Forge GameTests to drive real hidden-tilt behavior across packages. */
+    public void setHiddenTiltForTest(int value) {
         this.hiddenTilt = Math.max(0, value);
         updateTiltTickSubscription();
     }

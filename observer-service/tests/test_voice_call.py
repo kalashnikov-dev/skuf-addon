@@ -828,3 +828,65 @@ def test_ws_voice_call_pickup_greeting_seeds_history_and_records_call_end(
     assert not any("секрет про базу" in t.lower() or "понял, молчу" in t.lower() for t in global_texts)
     ledger_hint = main_mod.get_event_ledger().format_factcheck_hint(["Dev"])
     assert "звонок" in ledger_hint.lower()
+
+
+def test_ws_voice_call_emits_world_action_on_prank_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import json
+
+    from app.voice_call import VoiceCallManager
+
+    main_mod = _setup_test_app_env(monkeypatch, tmp_path)
+    out_pcm = b"\x11\x22" * 160
+    fake_sess = _FakeCallLiveSession(
+        script=[
+            SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=out_pcm))]),
+                    input_transcription=SimpleNamespace(text="Алло, братец мой, напугай."),
+                    output_transcription=SimpleNamespace(text="лови пугало, мазохист"),
+                    interrupted=False,
+                    turn_complete=True,
+                ),
+                tool_call=None,
+                session_resumption_update=None,
+                go_away=None,
+            ),
+        ]
+    )
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(live=SimpleNamespace(connect=lambda *, model, config: fake_sess))
+    )
+    mgr = VoiceCallManager(
+        api_key="test-gemini-key",
+        models=("gemini-4-live",),
+        client_factory=lambda _k: fake_client,
+        idle_timeout_sec=10.0,
+        max_duration_sec=60.0,
+    )
+    monkeypatch.setattr(main_mod.VoiceCallManager, "from_env", lambda: mgr)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/voice/call") as ws:
+            ws.send_json({"type": "start", "player": "Dev", "mode": "private", "online_players": ["Dev", "Arsen"]})
+            assert ws.receive_json()["type"] == "ready"
+            ws.send_bytes(b"\x01\x02" * 320)
+            ws.send_json({"type": "audio_end"})
+
+            ws_events: list[dict[str, Any]] = []
+            for _ in range(10):
+                msg = ws.receive()
+                if msg.get("text"):
+                    ev = json.loads(msg["text"])
+                    ws_events.append(ev)
+                    if ev.get("type") == "transcript" and ev.get("role") == "assistant":
+                        break
+
+            ws.send_json({"type": "hangup"})
+            ended = ws.receive_json()
+            assert ended["type"] == "ended"
+
+    wa_evs = [ev for ev in ws_events if ev.get("type") == "world_action"]
+    assert len(wa_evs) == 1
+    assert wa_evs[0]["world_action"]["target_player"] == "Dev"
+    assert wa_evs[0]["world_action"]["in_call_order"] is True
+

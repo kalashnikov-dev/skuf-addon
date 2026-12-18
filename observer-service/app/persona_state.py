@@ -373,6 +373,11 @@ class ProactiveArbiter:
         urgent_min_interval_sec: float = 300.0,
         max_ceiling_sec: float = 1500.0,
         poisson_window: bool = False,
+        world_min_interval_sec: float = 1500.0,
+        world_order_interval_sec: float | None = None,
+        world_probability: float = 0.25,
+        order_cooldown_sec: float = 900.0,
+        max_gifts_per_hour: int = 2,
         rng: random.Random | None = None,
     ) -> None:
         self.min_silence_sec = max(0.0, float(min_silence_sec))
@@ -383,6 +388,15 @@ class ProactiveArbiter:
         self.urgent_min_interval_sec = max(0.0, float(urgent_min_interval_sec))
         self.max_ceiling_sec = max(self.min_proactive_interval_sec, float(max_ceiling_sec))
         self.poisson_window = bool(poisson_window)
+        self.world_min_interval_sec = max(0.0, float(world_min_interval_sec))
+        self.world_order_interval_sec = (
+            max(0.0, float(world_order_interval_sec))
+            if world_order_interval_sec is not None
+            else min(self.world_min_interval_sec, 180.0)
+        )
+        self.world_probability = max(0.0, min(1.0, float(world_probability)))
+        self.order_cooldown_sec = max(0.0, float(order_cooldown_sec))
+        self.max_gifts_per_hour = max(0, int(max_gifts_per_hour))
         self._rng = rng if rng is not None else random.Random()
 
         self._lock = threading.Lock()
@@ -398,6 +412,10 @@ class ProactiveArbiter:
 
         self._player_missed_rolls: dict[str, int] = {}
         self._player_recent_kinds: dict[str, deque[str]] = {}
+        self._player_world_ts: dict[str, float] = {}
+        self._player_recent_effects: dict[str, deque[str]] = {}
+        self._requester_order_ts: dict[str, float] = {}
+        self._player_gift_ts: dict[str, deque[float]] = {}
 
         self.total_sent: int = 0
         self.total_blocked: int = 0
@@ -419,6 +437,10 @@ class ProactiveArbiter:
             urgent_min_silence_sec=_fenv("PROACTIVE_URGENT_SILENCE_SEC", "120"),
             urgent_min_interval_sec=_fenv("PROACTIVE_URGENT_INTERVAL_SEC", "300"),
             max_ceiling_sec=_fenv("PROACTIVE_MAX_CEILING_SEC", "1500"),
+            world_min_interval_sec=_fenv("PROACTIVE_WORLD_INTERVAL_SEC", "1500"),
+            world_order_interval_sec=_fenv("PROACTIVE_WORLD_ORDER_INTERVAL_SEC", "180"),
+            world_probability=_fenv("PROACTIVE_WORLD_PROB", "0.25"),
+            order_cooldown_sec=_fenv("PROACTIVE_ORDER_COOLDOWN_SEC", "900"),
             poisson_window=True,
         )
 
@@ -466,6 +488,91 @@ class ProactiveArbiter:
             if kind:
                 self.last_kind_ts[kind] = ts
             self.total_sent += 1
+
+    def _target_world_cd(self, player: str | None, interval_sec: float, *, now: float | None = None) -> float:
+        t = time.time() if now is None else float(now)
+        pkey = self._pkey(player)
+        if not pkey or interval_sec <= 0.0:
+            return 0.0
+        with self._lock:
+            last_w = self._player_world_ts.get(pkey, 0.0)
+            if last_w <= 0.0:
+                return 0.0
+            return max(0.0, interval_sec - (t - last_w))
+
+    def world_cooldown_remaining(self, player: str | None, *, now: float | None = None) -> float:
+        return self._target_world_cd(player, self.world_min_interval_sec, now=now)
+
+    def world_order_cooldown_remaining(self, player: str | None, *, now: float | None = None) -> float:
+        return self._target_world_cd(player, self.world_order_interval_sec, now=now)
+
+    def recent_world_effects(self, player: str | None) -> tuple[str, ...]:
+        pkey = self._pkey(player)
+        if not pkey:
+            return ()
+        with self._lock:
+            return tuple(self._player_recent_effects.get(pkey, ()))
+
+    def can_give_item_gift(self, player: str | None, *, now: float | None = None) -> bool:
+        t = time.time() if now is None else float(now)
+        pkey = self._pkey(player)
+        if not pkey or self.max_gifts_per_hour <= 0:
+            return False
+        with self._lock:
+            dq = self._player_gift_ts.get(pkey)
+            if not dq:
+                return True
+            while dq and (t - dq[0]) >= 3600.0:
+                dq.popleft()
+            return len(dq) < self.max_gifts_per_hour
+
+    def choose_channel(self, player: str | None, *, proactive_mode: str = "on", now: float | None = None) -> str:
+        mode = (proactive_mode or "on").strip().lower()
+        if mode != "on" or self.world_probability <= 0.0:
+            return "DM"
+        if self.world_cooldown_remaining(player, now=now) > 0.0:
+            return "DM"
+        return "WORLD" if self._rng.random() <= self.world_probability else "DM"
+
+    def record_world_sent(
+        self,
+        player: str | None,
+        effect_id: str,
+        *,
+        is_item_gift: bool = False,
+        now: float | None = None,
+    ) -> None:
+        ts = time.time() if now is None else float(now)
+        pkey = self._pkey(player)
+        if not pkey:
+            return
+        with self._lock:
+            self._player_world_ts[pkey] = ts
+            if effect_id:
+                dq = self._player_recent_effects.setdefault(pkey, deque(maxlen=4))
+                dq.append(effect_id)
+            if is_item_gift:
+                gdq = self._player_gift_ts.setdefault(pkey, deque(maxlen=8))
+                while gdq and (ts - gdq[0]) >= 3600.0:
+                    gdq.popleft()
+                gdq.append(ts)
+
+    def can_place_order(self, requester: str | None, *, now: float | None = None) -> bool:
+        t = time.time() if now is None else float(now)
+        pkey = self._pkey(requester)
+        if not pkey or self.order_cooldown_sec <= 0.0:
+            return True
+        with self._lock:
+            last_o = self._requester_order_ts.get(pkey, 0.0)
+            return last_o <= 0.0 or (t - last_o) >= self.order_cooldown_sec
+
+    def record_order_placed(self, requester: str | None, *, now: float | None = None) -> None:
+        ts = time.time() if now is None else float(now)
+        pkey = self._pkey(requester)
+        if not pkey:
+            return
+        with self._lock:
+            self._requester_order_ts[pkey] = ts
 
     def _poisson_passes(self, pkey: str, *, anchor_ts: float, now: float) -> bool:
         if anchor_ts <= 0.0 or (now - anchor_ts) >= self.max_ceiling_sec:
