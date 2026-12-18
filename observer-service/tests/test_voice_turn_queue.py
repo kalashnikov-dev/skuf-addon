@@ -550,6 +550,7 @@ def test_chat_arriving_during_voice_stt_coalesces_into_single_turn(monkeypatch, 
     # Integration seam: exact <Arsen> 123 + voice race
     monkeypatch.setenv("MEMORY_DIR", str(tmp_path))
     monkeypatch.setenv("LLM_ROUTES", "gemini:gemini-3.1-flash-lite")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     monkeypatch.setenv("DREAM_ENABLED", "false")
     monkeypatch.setenv("AUTO_FACT_EXTRACTION", "false")
     monkeypatch.setenv("VOICE_ENABLED", "false")

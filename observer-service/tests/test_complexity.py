@@ -83,12 +83,15 @@ def test_interjection_picker_rotates_mixes_common_and_enforces_cooldown():
         seen.append(picked)
 
 
-def test_boga_and_router_propagate_dynamic_effort_and_cap_free_fallbacks():
+def test_boga_and_router_propagate_dynamic_effort_and_cap_free_fallbacks(monkeypatch):
     from types import SimpleNamespace
 
     from app.bog_a import BogA
     from app.corpus import load_corpus
     from app.router import LLMRouter, RouteSpec
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
 
     captured_kwargs: list[dict] = []
 

@@ -53,3 +53,6 @@ jobs:
         run: |
           cd observer-service
           python -m pytest tests -q
+
+      - name: Run offline prank extraction eval
+        run: python observer-service/scripts/eval_pranks.py --offline
