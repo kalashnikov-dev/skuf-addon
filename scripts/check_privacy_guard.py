@@ -56,6 +56,10 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 MAX_SCAN_BYTES = 2 * 1024 * 1024
 SELF_REL = "scripts/check_privacy_guard.py"
 
+OBSERVER_JAVA_PREFIX = "src/main/java/com/arturgpt/skufaddon/observer/"
+FTB_QUESTS_IMPORT_RE = re.compile(r"^\s*import\s+dev\.ftb\.mods\.ftbquests\.quest\.")
+FTB_CLIENT_ONLY_TITLE_RE = re.compile(r"\.(?:getTitle|getAltTitle|getMutableTitle)\s*\(")
+
 
 def _normalize_rel(raw: str, repo_root: Path) -> str:
     p = Path(raw)
@@ -115,12 +119,26 @@ def check_paths(rel_paths: list[str], repo_root: Path) -> list[str]:
             continue  # binary file
 
         text = raw_bytes.decode("utf-8", errors="ignore")
+        check_ftb_client_title = (
+            low.startswith(OBSERVER_JAVA_PREFIX)
+            and low.endswith(".java")
+            and any(FTB_QUESTS_IMPORT_RE.match(ln) for ln in text.splitlines())
+        )
         for lineno, line in enumerate(text.splitlines(), 1):
             if "privacy-guard:allow" in line:
                 continue
             for label, pat in SECRET_PATTERNS:
                 if pat.search(line):
                     violations.append(f"{rel}:{lineno}: detected potential secret ({label})")
+            if check_ftb_client_title:
+                stripped = line.strip()
+                if stripped.startswith(("//", "/*", "*")):
+                    continue
+                if FTB_CLIENT_ONLY_TITLE_RE.search(stripped):
+                    violations.append(
+                        f"{rel}:{lineno}: client-only FTB Quests title method (@OnlyIn(Dist.CLIENT)); "
+                        "use getRawTitle() + TextUtils.parseRawText()"
+                    )
     return violations
 
 
