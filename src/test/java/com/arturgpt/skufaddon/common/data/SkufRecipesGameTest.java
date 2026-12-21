@@ -19,6 +19,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -117,5 +118,51 @@ public final class SkufRecipesGameTest {
                 .<Object>map(c -> ((FluidIngredient) c.getContent()).getStacks()[0]).toList();
         return gt.recipeType.db().find(Map.of(ItemRecipeCapability.CAP, items, FluidRecipeCapability.CAP, fluids),
                 candidate -> candidate.getId().equals(gt.getId())) != null;
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 40)
+    public static void productionLinesThroughIV(GameTestHelper helper) {
+        var manager = helper.getLevel().getServer().getRecipeManager();
+        for (int tier = GTValues.LV; tier <= GTValues.IV; tier++) {
+            String name = GTValues.VN[tier].toLowerCase(Locale.ROOT);
+            for (String model : List.of("smoldering_pukan", "normis_filtration_machine", "cnc_machine",
+                    "pot_distillery", "vibe_stabilizer")) {
+                String recipe = model.equals("smoldering_pukan") ? model + "_hull_" + name :
+                        model + (tier == GTValues.LV ? "" : "_" + name);
+                var gt = requireRecipe(helper, manager, tier, "assembler/craft_" + recipe);
+                var outputs = gt.getOutputContents(ItemRecipeCapability.CAP);
+                var product = ((Ingredient) outputs.get(0).getContent()).getItems()[0];
+                if (!SkufAddon.id(name + "_" + model).equals(ForgeRegistries.ITEMS.getKey(product.getItem()))) {
+                    helper.fail("Wrong model from " + gt.getId());
+                }
+            }
+        }
+
+        // A more specific filter recipe can shadow the original water or rotten flesh path in GT's index.
+        for (String key : List.of("normis_filtration/normis_filtration", "normis_filtration/normie_dust_from_trash",
+                "vibe_stabilizer/vent_sweat", "cnc_machine/cnc_bit_from_rod", "cnc_machine/cnc_cutter_assembly",
+                "alloy_smelter/honest_steel_alloy", "macerator/normie_dust_maceration",
+                "centrifuge/sweat_from_rotten_flesh")) {
+            requireRecipe(helper, manager, GTValues.LV, key);
+        }
+        for (String key : List.of("pot_distillery/jizhnyak_distillation", "autoclave/correct_matter_crystallization",
+                "autoclave/grow_dodik_crystal", "cnc_machine/polish_correct_matter",
+                "cnc_machine/polish_crystallized_dodik_sweat", "vibe_stabilizer/stabilized_vibe_synthesis")) {
+            requireRecipe(helper, manager, GTValues.MV, key);
+        }
+        for (String key : List.of("normis_filtration/wash_ignore_slag", "pot_distillery/distill_dense_jizhnyak",
+                "vibe_stabilizer/recover_vibe_from_scrubber", "cnc_machine/mill_pokhuit_frames")) {
+            requireRecipe(helper, manager, GTValues.EV, key);
+        }
+        helper.succeed();
+    }
+
+    private static GTRecipe requireRecipe(GameTestHelper helper, RecipeManager manager, int tier, String key) {
+        var id = new ResourceLocation("gtceu", key);
+        var gt = (GTRecipe) manager.byKey(id).orElseThrow(() -> new IllegalStateException("Missing " + id));
+        if (!indexed(gt) || gt.getInputEUt().getTotalEU() > GTValues.VA[tier]) {
+            helper.fail("Unavailable at " + GTValues.VN[tier] + ": " + id);
+        }
+        return gt;
     }
 }

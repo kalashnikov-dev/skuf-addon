@@ -4,12 +4,14 @@ import com.arturgpt.skufaddon.common.machine.multiblock.sauna.SaunaEgoraMachine;
 
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.data.chemical.ChemicalHelper;
+import com.gregtechceu.gtceu.api.data.chemical.material.Material;
 import com.gregtechceu.gtceu.common.data.GTItems;
 import com.gregtechceu.gtceu.common.data.GTMachines;
 import com.gregtechceu.gtceu.common.data.GTMaterials;
 import com.gregtechceu.gtceu.common.data.GTRecipeTypes;
 import com.gregtechceu.gtceu.data.recipe.CustomTags;
 import com.gregtechceu.gtceu.data.recipe.VanillaRecipeHelper;
+import com.gregtechceu.gtceu.data.recipe.builder.GTRecipeBuilder;
 
 import net.minecraft.data.recipes.FinishedRecipe;
 import net.minecraft.world.item.Items;
@@ -26,6 +28,9 @@ public class SkufRecipes {
         vanillaCrafting(provider);
         bootstrapFix(provider);
         machineCrafting(provider);
+        industrialMachines(provider, GTValues.EV);
+        industrialMachines(provider, GTValues.IV);
+        factoryLines(provider);
         vpChain(provider);
         productionChain(provider);
         stabilizerChain(provider);
@@ -35,8 +40,89 @@ public class SkufRecipes {
         gameplayBreakdownChain(provider);
         chelyabinskProvalChain(provider);
         endgameChain(provider);
-        mvpOrphanFixes(provider);
-        exampleRecipes(provider);
+        sweatProcessing(provider);
+        skufizatorChain(provider);
+    }
+
+    // Each model can be built from stock parts. Upgrading a line never requires breaking a running machine.
+    private static void industrialMachines(Consumer<FinishedRecipe> provider, int tier) {
+        boolean iv = tier == GTValues.IV;
+        var pump = iv ? GTItems.ELECTRIC_PUMP_IV : GTItems.ELECTRIC_PUMP_EV;
+        industrialModel("normis_filtration_machine", tier)
+                .inputItems(pump).inputItems(dust, SkufMaterials.normieDust, 8)
+                .outputItems(SkufSingleblockMachines.NORMIS_FILTRATION_MACHINE[tier].asStack())
+                .save(provider);
+        industrialModel("cnc_machine", tier)
+                .inputItems(iv ? GTItems.ELECTRIC_MOTOR_IV : GTItems.ELECTRIC_MOTOR_EV)
+                .inputItems(SkufItems.CNC_CUTTER)
+                .outputItems(SkufSingleblockMachines.CNC_MACHINE[tier].asStack())
+                .save(provider);
+        industrialModel("pot_distillery", tier)
+                .inputItems(pump).inputItems(frameGt, SkufMaterials.skufit, 2)
+                .outputItems(SkufSingleblockMachines.POT_DISTILLERY[tier].asStack())
+                .save(provider);
+        industrialModel("vibe_stabilizer", tier)
+                .inputItems(iv ? GTItems.SENSOR_IV : GTItems.SENSOR_EV)
+                .inputItems(SkufItems.CORRECT_MATTER_MICROCAPSULE)
+                .outputItems(SkufSingleblockMachines.VIBE_STABILIZER[tier].asStack())
+                .save(provider);
+    }
+
+    private static GTRecipeBuilder industrialModel(String family, int tier) {
+        boolean iv = tier == GTValues.IV;
+        var fluid = iv ? SkufMaterials.coolantOfDenial : SkufMaterials.stabilizedVibe;
+        return GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_" + family + (iv ? "_iv" : "_ev"))
+                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[tier].asStack())
+                .inputItems(iv ? CustomTags.IV_CIRCUITS : CustomTags.EV_CIRCUITS)
+                .inputItems(iv ? SkufItems.CORRECT_DEVELOPER_SCHEMATIC : SkufItems.DODIK_CIRCUIT_EXTREME)
+                .inputItems(cableGtSingle, iv ? GTMaterials.Tungsten : GTMaterials.Aluminium, 2)
+                .inputFluids(fluid.getFluid(500))
+                .duration(300).EUt(GTValues.VA[tier]);
+    }
+
+    private static void factoryLines(Consumer<FinishedRecipe> provider) {
+        // The LV stabilizer vents sweat. Actual stabilized vibe still needs MV and Correct Matter.
+        SkufRecipeTypes.VIBE_STABILIZER_RECIPES.recipeBuilder("vent_sweat")
+                .inputItems(dust, SkufMaterials.normieDust)
+                .inputFluids(SkufMaterials.sweat.getFluid(500))
+                .outputFluids(SkufMaterials.puffSmoke.getFluid(500))
+                .duration(120).EUt(GTValues.VA[GTValues.LV]).save(provider);
+
+        // GT's default gem plates require a whole block. CNC handles the first plate before mass production.
+        GTRecipeTypes.AUTOCLAVE_RECIPES.recipeBuilder("grow_dodik_crystal")
+                .inputItems(dust, SkufMaterials.crystallizedDodikSweat)
+                .inputFluids(GTMaterials.Water.getFluid(250))
+                .outputItems(gem, SkufMaterials.crystallizedDodikSweat)
+                .duration(200).EUt(GTValues.VA[GTValues.MV]).save(provider);
+        for (var material : new Material[] {
+                SkufMaterials.correctMatter, SkufMaterials.crystallizedDodikSweat }) {
+            SkufRecipeTypes.CNC_RECIPES.recipeBuilder("polish_" + material.getName())
+                    .inputItems(gem, material).circuitMeta(3).outputItems(plate, material)
+                    .duration(160).EUt(GTValues.VA[GTValues.MV]).save(provider);
+        }
+
+        // Higher-tier recipes are optional production shortcuts and never supply their own prerequisites.
+        // A water + flesh batch shadows the bootstrap recipes in GT's ingredient index.
+        SkufRecipeTypes.NORMIS_FILTRATION_RECIPES.recipeBuilder("wash_ignore_slag")
+                .inputItems(dust, SkufMaterials.slagIgnore)
+                .inputFluids(SkufMaterials.dilutedSweat.getFluid(1500))
+                .outputItems(dust, SkufMaterials.normieDust, 4)
+                .outputFluids(SkufMaterials.sweat.getFluid(1000))
+                .duration(80).EUt(GTValues.VA[GTValues.EV]).save(provider);
+        SkufRecipeTypes.POT_DISTILLERY_RECIPES.recipeBuilder("distill_dense_jizhnyak")
+                .inputFluids(SkufMaterials.denseJizhnyak.getFluid(1000))
+                .outputItems(dust, SkufMaterials.correctMatter, 3)
+                .outputFluids(SkufMaterials.puffSmoke.getFluid(1000))
+                .duration(120).EUt(GTValues.VA[GTValues.EV]).save(provider);
+        SkufRecipeTypes.VIBE_STABILIZER_RECIPES.recipeBuilder("recover_vibe_from_scrubber")
+                .inputItems(SkufItems.CORRECT_MATTER_MICROCAPSULE)
+                .inputFluids(SkufMaterials.dilutedSweat.getFluid(1500))
+                .outputFluids(SkufMaterials.stabilizedVibe.getFluid(4000))
+                .duration(120).EUt(GTValues.VA[GTValues.EV]).save(provider);
+        SkufRecipeTypes.CNC_RECIPES.recipeBuilder("mill_pokhuit_frames")
+                .inputItems(ingot, SkufMaterials.pokhuit, 6).circuitMeta(4)
+                .outputItems(frameGt, SkufMaterials.pokhuit, 4)
+                .duration(80).EUt(GTValues.VA[GTValues.EV]).save(provider);
     }
 
     private static void vpChain(Consumer<FinishedRecipe> provider) {
@@ -145,7 +231,7 @@ public class SkufRecipes {
                 .circuitMeta(1)
                 .outputItems(SkufItems.DODIK_CIRCUIT_BASIC)
                 .duration(200)
-                .EUt(GTValues.V[GTValues.LV])
+                .EUt(GTValues.VA[GTValues.LV])
                 .save(provider);
 
         // MV: dodik_circuit_advanced from 2x dodik_circuit_basic + 2x pokhuitPlate
@@ -155,7 +241,7 @@ public class SkufRecipes {
                 .inputItems(plate, SkufMaterials.pokhuit, 2)
                 .outputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
                 .duration(240)
-                .EUt(GTValues.V[GTValues.MV])
+                .EUt(GTValues.VA[GTValues.MV])
                 .save(provider);
 
         // HV: dodik_circuit_extreme from 2x dodik_circuit_advanced + 2x crystallizedDodikSweatPlate
@@ -165,7 +251,7 @@ public class SkufRecipes {
                 .inputItems(plate, SkufMaterials.crystallizedDodikSweat, 2)
                 .outputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
                 .duration(300)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
     }
 
@@ -377,14 +463,14 @@ public class SkufRecipes {
                 .EUt(480)
                 .save(provider);
 
-        // SKU-75: craft_proval_concrete
+        // Four panels per casing keep the shell affordable.
         GTRecipeTypes.MIXER_RECIPES.recipeBuilder("craft_proval_concrete")
                 .inputItems(dust, SkufMaterials.chelyabinskShale, 4)
                 .inputItems(dust, SkufMaterials.honestSteel, 1)
                 .inputItems(com.gregtechceu.gtceu.common.data.GTBlocks.CASING_STEEL_SOLID.asItem(), 1)
-                .outputItems(SkufBlocks.CASING_PROVAL_CONCRETE, 2)
+                .outputItems(SkufBlocks.CASING_PROVAL_CONCRETE, 4)
                 .duration(100)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
     }
 
@@ -480,7 +566,7 @@ public class SkufRecipes {
 
         GTRecipeTypes.AUTOCLAVE_RECIPES.recipeBuilder("vibe_infused_crystallization")
                 .inputItems(dust, SkufMaterials.correctMatter, 2)
-                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(500))
+                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(1000))
                 .outputItems(gem, SkufMaterials.correctMatter, 3)
                 .duration(300)
                 .EUt(60)
@@ -494,7 +580,7 @@ public class SkufRecipes {
                 .outputItems(dust, SkufMaterials.slagIgnore)
                 .outputFluids(SkufMaterials.puffSmoke.getFluid(250))
                 .duration(200)
-                .EUt(GTValues.V[GTValues.MV])
+                .EUt(GTValues.VA[GTValues.MV])
                 .save(provider);
 
         GTRecipeTypes.CENTRIFUGE_RECIPES.recipeBuilder("reclaim_zhizhnyak_loss")
@@ -547,7 +633,7 @@ public class SkufRecipes {
                 .outputItems(dust, SkufMaterials.normieDust, 1)
                 .outputItems(dust, SkufMaterials.slagIgnore, 1)
                 .duration(120)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
     }
 
@@ -616,7 +702,7 @@ public class SkufRecipes {
                 .circuitMeta(8)
                 .outputItems(SkufMultiblockMachines.SAUNA_EGORA.asStack())
                 .duration(600)
-                .EUt(GTValues.V[GTValues.EV])
+                .EUt(GTValues.VA[GTValues.EV])
                 .save(provider);
     }
 
@@ -627,7 +713,7 @@ public class SkufRecipes {
                 .circuitMeta(4)
                 .outputItems(SkufItems.CAPACITOR)
                 .duration(160)
-                .EUt(GTValues.V[GTValues.MV])
+                .EUt(GTValues.VA[GTValues.MV])
                 .save(provider);
 
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_broken_monitor_block")
@@ -635,10 +721,11 @@ public class SkufRecipes {
                 .inputItems(dust, SkufMaterials.normieDust, 2)
                 .inputItems(plate, SkufMaterials.honestSteel, 1)
                 .inputItems(gem, SkufMaterials.correctMatter)
+                .inputItems(Items.GLASS, 4)
                 .circuitMeta(7)
-                .outputItems(SkufBlocks.brokenMonitorBlock().asStack())
+                .outputItems(SkufBlocks.brokenMonitorBlock().asStack(4))
                 .duration(300)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
 
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_charred_developer_circuit")
@@ -648,7 +735,7 @@ public class SkufRecipes {
                 .circuitMeta(5)
                 .outputItems(SkufItems.CHARRED_DEVELOPER_CIRCUIT)
                 .duration(200)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
 
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_demo")
@@ -659,14 +746,14 @@ public class SkufRecipes {
                 .circuitMeta(9)
                 .outputItems(SkufItems.DEMO)
                 .duration(160)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
 
         SkufRecipeTypes.RAZBOR_GEYMPLAYA_RECIPES.recipeBuilder("demo_to_technical_tears")
                 .inputItems(SkufItems.DEMO)
                 .outputFluids(SkufMaterials.technicalTears.getFluid(1000))
                 .duration(240)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
 
         GTRecipeTypes.CENTRIFUGE_RECIPES.recipeBuilder("dry_technical_tears")
@@ -674,7 +761,7 @@ public class SkufRecipes {
                 .outputItems(dust, SkufMaterials.technicalTears)
                 .outputFluids(GTMaterials.Water.getFluid(250))
                 .duration(160)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
 
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_razbor_geympleya")
@@ -686,7 +773,7 @@ public class SkufRecipes {
                 .circuitMeta(12)
                 .outputItems(SkufMultiblockMachines.RAZBOR_GEYMPLAYA.asStack())
                 .duration(600)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
     }
 
@@ -711,7 +798,7 @@ public class SkufRecipes {
                 .circuitMeta(8)
                 .outputItems(SkufMultiblockMachines.CHELYABINSK_PROVAL.asStack())
                 .duration(600)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
     }
 
@@ -750,7 +837,7 @@ public class SkufRecipes {
                 .circuitMeta(10)
                 .outputItems(SkufItems.ANTIZOOMER_CORE)
                 .duration(300)
-                .EUt(2048)
+                .EUt(GTValues.VA[GTValues.EV])
                 .save(provider);
 
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_correct_developer_schematic")
@@ -760,7 +847,7 @@ public class SkufRecipes {
                 .circuitMeta(11)
                 .outputItems(SkufItems.CORRECT_DEVELOPER_SCHEMATIC)
                 .duration(300)
-                .EUt(2048)
+                .EUt(GTValues.VA[GTValues.EV])
                 .save(provider);
 
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_absolute_pohuit")
@@ -772,7 +859,7 @@ public class SkufRecipes {
                 .circuitMeta(12)
                 .outputItems(SkufItems.ABSOLUTE_POHUIT)
                 .duration(600)
-                .EUt(8192)
+                .EUt(GTValues.VA[GTValues.IV])
                 .save(provider);
 
         GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("craft_correct_matter_microcapsule")
@@ -792,7 +879,7 @@ public class SkufRecipes {
                 .circuitMeta(14)
                 .outputItems(SkufItems.ARTURIAN_MAINFRAME)
                 .duration(800)
-                .EUt(8192)
+                .EUt(GTValues.VA[GTValues.IV])
                 .save(provider);
 
         // SKU-74: compress_vibe_singularity (AUTOCLAVE_RECIPES accepts 1 fluid input — matches quest 8.1)
@@ -816,7 +903,7 @@ public class SkufRecipes {
                 .save(provider);
     }
 
-    private static void mvpOrphanFixes(Consumer<FinishedRecipe> provider) {
+    private static void sweatProcessing(Consumer<FinishedRecipe> provider) {
         // condensed_sweat source: concentrate raw sweat (also feeds repair_burnt_capacitor)
         GTRecipeTypes.CENTRIFUGE_RECIPES.recipeBuilder("condense_sweat")
                 .inputFluids(SkufMaterials.sweat.getFluid(1000))
@@ -835,7 +922,7 @@ public class SkufRecipes {
                 .circuitMeta(2)
                 .outputItems(dust, SkufMaterials.crystallizedDodikSweat, 2)
                 .duration(200)
-                .EUt(GTValues.V[GTValues.MV])
+                .EUt(GTValues.VA[GTValues.MV])
                 .save(provider);
 
         // ugar gas scrubber: ugar gas + water -> diluted sweat (EV+)
@@ -852,17 +939,17 @@ public class SkufRecipes {
                 .inputFluids(SkufMaterials.coolantOfDenial.getFluid(500))
                 .outputFluids(SkufMaterials.hiddenSweat.getFluid(1000))
                 .duration(240)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
 
         // SKU-18: hidden_sweat consumer -> purified into stabilized_vibe + slag_ignore
         SkufRecipeTypes.VIBE_STABILIZER_RECIPES.recipeBuilder("process_hidden_sweat")
                 .inputFluids(SkufMaterials.hiddenSweat.getFluid(1000))
                 .inputItems(dust, SkufMaterials.normieDust, 2)
-                .outputFluids(SkufMaterials.stabilizedVibe.getFluid(500))
+                .outputFluids(SkufMaterials.stabilizedVibe.getFluid(2000))
                 .outputItems(dust, SkufMaterials.slagIgnore, 1)
                 .duration(200)
-                .EUt(GTValues.V[GTValues.HV])
+                .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
 
         // SKU-18: ugar_gas source from centrifuging burnt cable debris (centrifuge supports fluid outputs)
@@ -871,7 +958,7 @@ public class SkufRecipes {
                 .outputItems(dust, SkufMaterials.normieDust, 2)
                 .outputFluids(SkufMaterials.ugarGas.getFluid(500))
                 .duration(120)
-                .EUt(GTValues.V[GTValues.LV])
+                .EUt(GTValues.VA[GTValues.LV])
                 .save(provider);
 
         // SKU-18: ugar_gas source from distilling puff_smoke in Pot Distillery
@@ -879,7 +966,7 @@ public class SkufRecipes {
                 .inputFluids(SkufMaterials.puffSmoke.getFluid(1000))
                 .outputFluids(SkufMaterials.ugarGas.getFluid(500))
                 .duration(160)
-                .EUt(GTValues.V[GTValues.LV])
+                .EUt(GTValues.VA[GTValues.LV])
                 .save(provider);
     }
 
@@ -935,7 +1022,7 @@ public class SkufRecipes {
                 'S', ChemicalHelper.get(frameGt, SkufMaterials.pokhuit));
     }
 
-    private static void exampleRecipes(Consumer<FinishedRecipe> provider) {
+    private static void skufizatorChain(Consumer<FinishedRecipe> provider) {
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_skufizator")
                 .inputItems(SkufItems.MYPOSHKO_SCRIPT)
                 .inputItems(SkufItems.PRAVILNAYA_VESH, 2)
@@ -944,7 +1031,7 @@ public class SkufRecipes {
                 .circuitMeta(6)
                 .outputItems(SkufMultiblockMachines.SKUFIZATOR.asStack())
                 .duration(600)
-                .EUt(GTValues.V[GTValues.MV])
+                .EUt(GTValues.VA[GTValues.MV])
                 .save(provider);
 
         SkufRecipeTypes.SKUFIZATION_RECIPES.recipeBuilder("pokhuit_from_skufit")
