@@ -7,93 +7,79 @@ import com.gregtechceu.gtceu.api.machine.MultiblockMachineDefinition;
 import com.gregtechceu.gtceu.api.machine.multiblock.PartAbility;
 import com.gregtechceu.gtceu.api.pattern.BlockPattern;
 import com.gregtechceu.gtceu.api.pattern.FactoryBlockPattern;
+import com.gregtechceu.gtceu.api.pattern.MultiblockShapeInfo;
 import com.gregtechceu.gtceu.api.pattern.TraceabilityPredicate;
-import com.gregtechceu.gtceu.api.pattern.util.RelativeDirection;
+import com.gregtechceu.gtceu.common.data.GTMachines;
 import com.gregtechceu.gtceu.config.ConfigHolder;
+
+import net.minecraft.core.Direction;
+
+import java.util.List;
 
 import static com.gregtechceu.gtceu.api.pattern.Predicates.abilities;
 import static com.gregtechceu.gtceu.api.pattern.Predicates.ability;
 import static com.gregtechceu.gtceu.api.pattern.Predicates.blocks;
 import static com.gregtechceu.gtceu.api.pattern.Predicates.controller;
 
-/**
- * Gameplay Breakdown: flat widescreen panel — 14 wide × 3 deep × 7 tall.
- * <p>
- * Same axis convention as {@link com.arturgpt.skufaddon.common.machine.multiblock.sauna.SaunaEgoraPatterns}:
- * depth (3) along {@link RelativeDirection#FRONT}/{@link RelativeDirection#BACK} behind the controller;
- * width (14) along {@link RelativeDirection#LEFT}/{@link RelativeDirection#RIGHT};
- * height (7) along {@link RelativeDirection#UP}.
- * <p>
- * Place the controller on the bottom-center of the front face, facing outward — the panel extends left and right.
- */
+/** Two aisles, from the rear service wall to the screen facing the player. */
 public final class RazborGeympleyaPatterns {
 
-    public static final int WIDTH = 14;
-    public static final int DEPTH = 3;
+    public static final int WIDTH = 15;
+    public static final int DEPTH = 2;
     public static final int HEIGHT = 7;
-
-    private static final int CONTROLLER_WIDTH = (WIDTH - 1) / 2;
+    public static final int SCREEN_WIDTH = WIDTH - 2;
+    public static final int SCREEN_HEIGHT = HEIGHT - 2;
+    private static final int CENTER = WIDTH / 2;
+    private static final String FRAME = "P".repeat(WIDTH);
+    private static final String PANEL = "P" + "X".repeat(SCREEN_WIDTH) + "P";
+    private static final String[] FRONT = {
+            frameRow(CENTER, "C"),
+            PANEL, PANEL, PANEL, PANEL, PANEL, FRAME
+    };
 
     private RazborGeympleyaPatterns() {}
 
-    public static BlockPattern create(MultiblockMachineDefinition definition) {
-        // FRONT = depth (3 chars, panel behind controller), LEFT = width (14 aisles).
-        FactoryBlockPattern pattern = FactoryBlockPattern.start(
-                RelativeDirection.FRONT, RelativeDirection.UP, RelativeDirection.LEFT);
-        for (int w = 0; w < WIDTH; w++) {
-            pattern = pattern.aisle(
-                    sliceRow(w, 0, false),
-                    sliceRow(w, 1, false),
-                    sliceRow(w, 2, false),
-                    sliceRow(w, 3, false),
-                    sliceRow(w, 4, false),
-                    sliceRow(w, 5, false),
-                    sliceRow(w, 6, false));
-        }
+    private static String frameRow(int start, String parts) {
+        return FRAME.substring(0, start) + parts + FRAME.substring(start + parts.length());
+    }
 
-        return pattern
+    public static BlockPattern create(MultiblockMachineDefinition definition) {
+        return FactoryBlockPattern.start()
+                .aisle(FRAME, FRAME, FRAME, FRAME, FRAME, FRAME, FRAME)
+                .aisle(FRONT)
                 .where('C', controller(blocks(definition.getBlock())))
-                .where('P', casing())
+                .where('P', frameOrHatch())
                 .where('X', blocks(SkufBlocks.brokenMonitorBlock().get()))
                 .build();
     }
 
-    /** One width column at a given height: {@code [back][mid][front]} depth slice. */
-    public static String sliceRow(int widthIndex, int heightIndex, boolean shape) {
-        char back = backCell(widthIndex, heightIndex, shape);
-        char mid = screenOrCasing(widthIndex, heightIndex);
-        char front = frontCell(widthIndex, heightIndex);
-        return "" + back + mid + front;
+    public static List<MultiblockShapeInfo> preview(MultiblockMachineDefinition definition) {
+        return List.of(preview(definition, Direction.NORTH), preview(definition, Direction.SOUTH));
     }
 
-    private static char backCell(int widthIndex, int heightIndex, boolean shape) {
-        if (shape && heightIndex == 0) {
-            return switch (widthIndex) {
-                case 3 -> 'I';
-                case 4 -> 'E';
-                case 5 -> 'M';
-                case 6 -> 'O';
-                default -> 'P';
-            };
+    // Both examples use the same pattern. Only glass and the controller have dedicated positions.
+    private static MultiblockShapeInfo preview(MultiblockMachineDefinition definition, Direction hatchFacing) {
+        var builder = MultiblockShapeInfo.builder()
+                .where('C', definition, Direction.SOUTH)
+                .where('P', SkufBlocks.pokhuitFrame().getDefaultState())
+                .where('X', SkufBlocks.brokenMonitorBlock().getDefaultState())
+                .where('E', GTMachines.ENERGY_INPUT_HATCH[GTValues.HV], hatchFacing)
+                .where('I', GTMachines.ITEM_IMPORT_BUS[GTValues.HV], hatchFacing)
+                .where('O', GTMachines.FLUID_EXPORT_HATCH[GTValues.HV], hatchFacing);
+        boolean maintenance = ConfigHolder.INSTANCE.machines.enableMaintenance;
+        if (maintenance) builder.where('M', GTMachines.MAINTENANCE_HATCH, hatchFacing);
+        if (hatchFacing == Direction.NORTH) {
+            String serviceRow = frameRow(CENTER - 2, maintenance ? "IEPMO" : "IEPPO");
+            return builder.aisle(serviceRow, FRAME, FRAME, FRAME, FRAME, FRAME, FRAME).aisle(FRONT).build();
         }
-        return 'P';
+        var front = FRONT.clone();
+        front[3] = "I" + "X".repeat(SCREEN_WIDTH) + "O";
+        front[HEIGHT - 1] = frameRow(CENTER, "E");
+        if (maintenance) front[0] = frameRow(CENTER, "CM");
+        return builder.aisle(FRAME, FRAME, FRAME, FRAME, FRAME, FRAME, FRAME).aisle(front).build();
     }
 
-    private static char screenOrCasing(int widthIndex, int heightIndex) {
-        if (heightIndex >= 1 && heightIndex <= 5 && widthIndex >= 1 && widthIndex <= 12) {
-            return 'X';
-        }
-        return 'P';
-    }
-
-    private static char frontCell(int widthIndex, int heightIndex) {
-        if (widthIndex == CONTROLLER_WIDTH && heightIndex == 0) {
-            return 'C';
-        }
-        return screenOrCasing(widthIndex, heightIndex);
-    }
-
-    private static TraceabilityPredicate casing() {
+    private static TraceabilityPredicate frameOrHatch() {
         return blocks(SkufBlocks.pokhuitFrame().get())
                 .or(ability(PartAbility.INPUT_ENERGY, GTValues.tiersBetween(GTValues.HV, GTValues.MAX))
                         .setMinGlobalLimited(1)

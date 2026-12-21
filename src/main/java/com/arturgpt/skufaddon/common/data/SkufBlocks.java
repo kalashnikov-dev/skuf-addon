@@ -35,7 +35,7 @@ public final class SkufBlocks {
         BROKEN_MONITOR_BLOCK = SkufAddon.REGISTRATE
                 .block("block_broken_monitor", Block::new)
                 .properties(props -> props
-                        .mapColor(MapColor.COLOR_PURPLE)
+                        .mapColor(MapColor.COLOR_BLACK)
                         .sound(SoundType.GLASS)
                         .strength(0.8f, 0.8f)
                         .requiresCorrectToolForDrops())

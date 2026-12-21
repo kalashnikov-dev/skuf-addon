@@ -2,6 +2,7 @@
   "parent": "minecraft:block/block",
   "loader": "gtceu:machine",
   "machine": "skufaddon:razbor_geympleya",
+  "dynamic_renders": [{"type": "skufaddon:gameplay_glass"}],
   "texture_overrides": {
     "all": "gtceu:block/casings/solid/machine_casing_inert_ptfe"
   },

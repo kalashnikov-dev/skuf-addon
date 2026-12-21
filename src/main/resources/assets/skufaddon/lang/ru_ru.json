@@ -230,8 +230,8 @@
   "block.skufaddon.pokhuit_frame": "Похуит (Каркас)",
   "item.skufaddon.pokhuit_frame": "Похуит (Каркас)",
 
-  "block.skufaddon.block_broken_monitor": "Разбитый Монитор",
-  "item.skufaddon.block_broken_monitor": "Разбитый Монитор",
+  "block.skufaddon.block_broken_monitor": "Матрица Последней Нервной Клетки",
+  "item.skufaddon.block_broken_monitor": "Матрица Последней Нервной Клетки",
   "block.skufaddon.casing_pohuit_reinforced": "Усиленный Похуитовый Корпус",
   "item.skufaddon.casing_pohuit_reinforced": "Усиленный Похуитовый Корпус",
   "block.skufaddon.casing_proval_concrete": "Провальный Бетон",
@@ -253,7 +253,8 @@
 
   "block.skufaddon.razbor_geympleya": "Разбор Геймплея",
   "item.skufaddon.razbor_geympleya": "Разбор Геймплея",
-  "skufaddon.multiblock.razbor_geympleya.tooltip.0": "Для просмотра демок и телок на твиче. Мониторы уже разбиты заранее — экономия времени.",
+  "skufaddon.multiblock.razbor_geympleya.tooltip.0": "«Я просто пальцем показал, где ты ошибся». — Артур",
+  "skufaddon.multiblock.razbor_geympleya.tooltip.1": "Люки и шины можно ставить вместо любого каркаса на рамке или задней стенке.",
 
   "block.skufaddon.chelyabinsk_proval": "Челябинский Провал",
   "item.skufaddon.chelyabinsk_proval": "Челябинский Провал",

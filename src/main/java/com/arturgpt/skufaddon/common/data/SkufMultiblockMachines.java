@@ -33,8 +33,6 @@ import static com.gregtechceu.gtceu.common.data.GTRecipeModifiers.OC_NON_PERFECT
 
 public class SkufMultiblockMachines {
 
-    private static final int RAZBOR_GEYMPLAYA_HATCH_TIER = GTValues.HV;
-
     private static final net.minecraft.resources.ResourceLocation SKUFIZATOR_CASING = GTCEu
             .id("block/casings/solid/machine_casing_inert_ptfe");
 
@@ -125,11 +123,13 @@ public class SkufMultiblockMachines {
                 .recipeModifiers(OC_NON_PERFECT_SUBTICK, BATCH_MODE)
                 .appearanceBlock(SkufBlocks.pokhuitFrame())
                 .pattern(RazborGeympleyaPatterns::create)
-                .shapeInfos(SkufMultiblockMachines::razborGeympleyaShapeInfos)
+                .shapeInfos(RazborGeympleyaPatterns::preview)
+                .hasBER(true)
                 .workableCasingModel(
                         RAZBOR_GEYMPLAYA_CASING,
                         SkufAddon.id("block/multiblock/razbor_geympleya"))
-                .tooltips(Component.translatable("skufaddon.multiblock.razbor_geympleya.tooltip.0"))
+                .tooltips(Component.translatable("skufaddon.multiblock.razbor_geympleya.tooltip.0"),
+                        Component.translatable("skufaddon.multiblock.razbor_geympleya.tooltip.1"))
                 .register();
     }
 
@@ -148,46 +148,6 @@ public class SkufMultiblockMachines {
                         SkufAddon.id("block/multiblock/chelyabinsk_proval"))
                 .tooltips(Component.translatable("skufaddon.multiblock.chelyabinsk_proval.tooltip.0"))
                 .register();
-    }
-
-    private static List<MultiblockShapeInfo> razborGeympleyaShapeInfos(MultiblockMachineDefinition definition) {
-        return List.of(
-                razborGeympleyaShapeInfo(definition, Direction.EAST),
-                razborGeympleyaShapeInfo(definition, Direction.WEST, true),
-                razborGeympleyaShapeInfo(definition, Direction.SOUTH),
-                razborGeympleyaShapeInfo(definition, Direction.NORTH));
-    }
-
-    private static MultiblockShapeInfo razborGeympleyaShapeInfo(MultiblockMachineDefinition definition,
-                                                                Direction outwardFacing) {
-        return razborGeympleyaShapeInfo(definition, outwardFacing, false);
-    }
-
-    private static MultiblockShapeInfo razborGeympleyaShapeInfo(MultiblockMachineDefinition definition,
-                                                                Direction outwardFacing,
-                                                                boolean mirrorWidth) {
-        var base = MultiblockShapeInfo.builder()
-                .where('C', definition, outwardFacing)
-                .where('P', SkufBlocks.pokhuitFrame().getDefaultState())
-                .where('X', SkufBlocks.brokenMonitorBlock().getDefaultState())
-                .where('E', ENERGY_INPUT_HATCH[RAZBOR_GEYMPLAYA_HATCH_TIER], outwardFacing)
-                .where('I', ITEM_IMPORT_BUS[RAZBOR_GEYMPLAYA_HATCH_TIER], outwardFacing)
-                .where('M', MAINTENANCE_HATCH, outwardFacing)
-                .where('O', FLUID_EXPORT_HATCH[RAZBOR_GEYMPLAYA_HATCH_TIER], outwardFacing);
-
-        var builder = base;
-        for (int w = 0; w < RazborGeympleyaPatterns.WIDTH; w++) {
-            int widthIndex = mirrorWidth ? RazborGeympleyaPatterns.WIDTH - 1 - w : w;
-            builder = builder.aisle(
-                    RazborGeympleyaPatterns.sliceRow(widthIndex, 0, true),
-                    RazborGeympleyaPatterns.sliceRow(widthIndex, 1, true),
-                    RazborGeympleyaPatterns.sliceRow(widthIndex, 2, true),
-                    RazborGeympleyaPatterns.sliceRow(widthIndex, 3, true),
-                    RazborGeympleyaPatterns.sliceRow(widthIndex, 4, true),
-                    RazborGeympleyaPatterns.sliceRow(widthIndex, 5, true),
-                    RazborGeympleyaPatterns.sliceRow(widthIndex, 6, true));
-        }
-        return builder.build();
     }
 
     private static List<MultiblockShapeInfo> saunaShapeInfos(MultiblockMachineDefinition definition) {

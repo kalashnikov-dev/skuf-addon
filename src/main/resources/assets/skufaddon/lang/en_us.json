@@ -230,8 +230,8 @@
   "block.skufaddon.pokhuit_frame": "Pokhuit Frame",
   "item.skufaddon.pokhuit_frame": "Pokhuit Frame",
 
-  "block.skufaddon.block_broken_monitor": "Broken Monitor",
-  "item.skufaddon.block_broken_monitor": "Broken Monitor",
+  "block.skufaddon.block_broken_monitor": "Last Nerve Display Panel",
+  "item.skufaddon.block_broken_monitor": "Last Nerve Display Panel",
   "block.skufaddon.casing_pohuit_reinforced": "Reinforced Pokhuit Casing",
   "item.skufaddon.casing_pohuit_reinforced": "Reinforced Pokhuit Casing",
   "block.skufaddon.casing_proval_concrete": "Proval Concrete Casing",
@@ -253,7 +253,8 @@
 
   "block.skufaddon.razbor_geympleya": "Gameplay Breakdown",
   "item.skufaddon.razbor_geympleya": "Gameplay Breakdown",
-  "skufaddon.multiblock.razbor_geympleya.tooltip.0": "For watching demos and girls on Twitch. Monitors already broken in advance — saves time.",
+  "skufaddon.multiblock.razbor_geympleya.tooltip.0": "“I just pointed out where you went wrong.” — Arthur",
+  "skufaddon.multiblock.razbor_geympleya.tooltip.1": "Hatches and buses can replace any frame on the bezel or back panel.",
 
   "block.skufaddon.chelyabinsk_proval": "Chelyabinsk Proval",
   "item.skufaddon.chelyabinsk_proval": "Chelyabinsk Proval",
