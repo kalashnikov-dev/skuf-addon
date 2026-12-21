@@ -49,7 +49,7 @@
 
 - свои **материалы** (скуфит, похуит, пот, жижняк и т.д.);
 - свои **машины** с уникальной механикой **УТ (уровень угара / tilt)**;
-- **мультиблоки**: Скуфизатор, Сауна Егора, Разбор Геймплея;
+- **мультиблоки**: Скуфизатор, Челябинский Провал, Разбор Геймплея, Сауна Егора и [«Ваще похуй»](vp.md);
 - **корпуса** «Тлеющий Пукан» (аналог hull GT);
 - прогрессия через кастомные рецепты в vanilla GT-машинах и своих рецепт-тайпах;
 - клиентский эффект **перегрева** на пике УТ;
@@ -401,7 +401,7 @@ amount = BASE_HEAT + 3 * (tierDiff + 1) - maintenanceProblems
 |---|---|---|---|
 | `NORMIS_FILTRATION_MACHINE` | `*_normis_filtration_machine` | `normis_filtration` | Нормис Фильтратор |
 | `CNC_MACHINE` | `*_cnc_machine` | `cnc_machine` | ЧПУ-станок |
-| `POT_DISTILLERY` | `*_pot_distillery` | `pot_distillery` | Пот-Дистиллятор |
+| `POT_DISTILLERY` | `*_pot_distillery` | `pot_distillery` | Потогонный Аппарат |
 | `VIBE_STABILIZER` | `*_vibe_stabilizer` | `vibe_stabilizer` | Стабилизатор Вайба |
 
 Фабрика: `holder -> new SkufTiltMachine(holder, tier)`, hull-модель `block/machines/<baseName>`.
@@ -420,7 +420,7 @@ amount = BASE_HEAT + 3 * (tierDiff + 1) - maintenanceProblems
 |---|---|
 | LV | Честная Сталь |
 | MV | Похуит |
-| HV | Кристаллизованный Пот Додика |
+| HV | Окаменевший Пот Додика |
 
 ---
 
@@ -478,13 +478,19 @@ Y3–Y5:      только ##P## (труба)
 | Рецепт-тайп | `razbor_geympleya` |
 | Модификаторы | OC + BATCH |
 | Корпус | frame похуита |
-| Экран | блок **Разбитый Монитор** (сетка 12×5 внутри) |
-| Размер | **14 wide × 3 deep × 7 tall** |
+| Экран | 65 блоков **Матрицы Последней Нервной Клетки** (13×5 в рамке). Белые трещины расходятся от центральной матрицы прямо над контроллером. |
+| Размер | **15 × 2 × 7** (ширина, глубина, высота). Контроллер на восьмом месте нижнего ряда спереди. Люки и шины можно ставить вместо любого из 39 каркасов рамки и 105 каркасов задней стенки. |
 | Energy | HV…MAX |
 
-Крафт: Демка + Скрипт Мыпошко + 2× Обугленная Плата + 4× Кабельные Обломки + дым.
+Крафт: Демка + Скрипт Мыпошко + 2× Обугленная Плата + 4× Останки Кабеля + дым.
 
-Основной процесс: **Демка → 1000 mB Технических Слёз**.
+Основной процесс даёт 1 000 мБ Технических Слёз из одной Демки.
+
+### 9.4. Ваще похуй (`vashche_pohuy`)
+
+[Рука и сеть ретрансляторов](vp.md) открываются на IV. `VpHand` задаёт пять проекций. `VpController` выбирает меньший тир между люками и катушками. Лимиты от IV до UHV составляют 4, 8, 12, 20 и 32 канала. `VpNetwork` сохраняет порядок подключений, цели и переключатели, включая каналы в резерве. Общая сводка для GUI и Jade формируется в `VpController.describe`.
+
+Станок с УТ под действием сети получает тройной прогресс за оплаченный тик. Расход после оверклока GT умножается на `min(2 × множитель УТ, 4)`. Только новые прибавки скрытого УТ умножаются на 1,5.
 
 ---
 
@@ -499,7 +505,7 @@ Y3–Y5:      только ##P## (труба)
 | `skufit` | Скуфит | ingot, ore, liquid 1200K | plate/rod/gear/bolt/foil/**frame** |
 | `pokhuit` | Похуит | ingot, ore, liquid 2400K | то же + **кабель MV** (V[MV], 4A, loss 4) |
 | `honest_steel` | Честная Сталь | ingot, liquid 1700K | plate/rod/foil + **кабель LV** |
-| `crystallized_dodik_sweat` | Кристаллизованный Пот Додика | gem | plate + **кабель HV** |
+| `crystallized_dodik_sweat` | Окаменевший Пот Додика | gem | plate + **кабель HV** |
 | `correct_matter` | Правильная Материя | gem | plate (блок для Скуфизатора) |
 | `chelyabinsk_shale` | Челябинский Сланец | dust, ore | радиоактивность 1.0, byproduct ural_isotope |
 | `ural_isotope` | Уральский Изотоп | dust | радиоактивность 2.0 |
@@ -508,7 +514,7 @@ Y3–Y5:      только ##P## (труба)
 
 | ID | RU |
 |---|---|
-| `normie_dust` | Нормис-пыль |
+| `normie_dust` | Прах Нормиса |
 | `slag_ignore` | Шлак Игнора |
 | `technical_tears` | Технические Слёзы (dust + liquid) |
 
@@ -523,7 +529,7 @@ Y3–Y5:      только ##P## (труба)
 | `zhizhnyak_loss` | Жижняк Потерь | liquid | 330 |
 | `ugar_gas` | Газ Угара | gas | 720 |
 | `hidden_sweat` | Скрытый Пот | liquid acid | 360 |
-| `condensed_sweat` | Сгущённый Пот | liquid | 305 |
+| `condensed_sweat` | Концентрат Пота | liquid | 305 |
 | `diluted_sweat` | Разбавленный Пот | liquid | 300 |
 | `coolant_of_denial` | Охладитель Отрицания | liquid | 255 |
 | `warm_vibe_steam` | Тёплый Вайбовый Пар | gas | 380 |
@@ -543,12 +549,12 @@ Y3–Y5:      только ##P## (труба)
 | `dodik_circuit_3` | Запиздош-мейнфрейм | HV |
 | `pravilnaya_vesh` | Правильная Вещь | mid/end компонент |
 | `cnc_bit` / `cnc_cutter` | ЧПУ-резец / Резак | CNC-цепочка |
-| `capacitor` / `burnt_capacitor` | Конденсатор / Подгоревший | recycling + монитор |
-| `burnt_cable_debris` | Кабельные Обломки | крафт Разбора |
+| `capacitor` / `burnt_capacitor` | Конденсатор Терпения / Подгоревший Конденсатор | recycling + монитор |
+| `burnt_cable_debris` | Останки Кабеля | крафт Разбора |
 | `charred_developer_circuit` | Обугленная Плата Разработчика | mid |
 | `myposhko_script` | Скрипт Мыпошко | крафт мультиблоков |
 | `egor_core` | Ядро Егора | крафт Сауны |
-| `correct_matter_microcapsule` | Микрокапсула Правильной Материи | endgame |
+| `correct_matter_microcapsule` | Микродоза Правильной Материи | endgame |
 | `antizoomer_core` | Антизумерное Ядро | endgame |
 | `correct_developer_schematic` | Правильная Разрабская Схема | endgame |
 | `normis_singularity` | Нормисная Сингулярность | endgame / Сауна |
@@ -560,7 +566,7 @@ Y3–Y5:      только ##P## (труба)
 
 | | |
 |---|---|
-| `block_broken_monitor` | Разбитый Монитор — экран Разбора Геймплея |
+| `block_broken_monitor` | Матрица Последней Нервной Клетки — экран Разбора Геймплея |
 | хелперы | `skufitFrame()`, `pokhuitFrame()`, `correctMatterBlock()` — обёртки над GT material blocks |
 
 ---
@@ -583,33 +589,34 @@ Y3–Y5:      только ##P## (труба)
 
 ---
 
-## 13. Цепочки прогрессии (все рецепты)
+## 13. Основные цепочки прогрессии
 
 Источник истины: `SkufRecipes.init` вызывает цепочки по порядку.
 
 ### 13.1. Bootstrap / базовое
 
 ```text
-Гнилая плоть ×2  --[Macerator]-->  Нормис-пыль
-Нормис-пыль      --[Centrifuge c5]-->  250 mB Дым от Пыхчения
+Гнилая плоть ×2  --[Centrifuge LV]--> 100 мБ Пота
+Гнилая плоть ×2  --[Macerator]-->  Прах Нормиса
+Прах Нормиса      --[Centrifuge c5]-->  250 mB Дым от Пыхчения
 
 Вода 1000 mB     --[Normis Filtration]-->  200 mB Пот
-Гнилая плоть     --[Normis Filtration]-->  Нормис-пыль + 100 mB Пот
+Гнилая плоть     --[Normis Filtration]-->  Прах Нормиса + 100 mB Пот
 ```
 
 ### 13.2. Схемы (SKU-47)
 
 ```text
 2× plate Честная Сталь + 200 mB Пот + c1  --[Chemical LV]-->  Плата Додика
-2× Плата Додика + 2× plate Похуит + c2    --[Chemical MV]-->  Людская Плата
-2× Людская + 2× plate Кр.Пот Додика + c3  --[Chemical HV]-->  Запиздош-мейнфрейм
+2× Плата Додика + 2× plate Похуит         --[Chemical MV, без программы]-->  Людская Плата
+2× Людская + 2× plate Окаменевший Пот Додика --[Chemical HV, без программы]-->  Запиздош-мейнфрейм
 ```
 
 ### 13.3. Производственная цепочка
 
 ```text
-Скуфит + 2× Нормис-пыль           --[Alloy Smelter]-->  2× Честная Сталь
-Нормис-пыль + Пот + Дым           --[Mixer]-->  Жижняк
+Скуфит + 2× Прах Нормиса           --[Alloy Smelter]-->  2× Честная Сталь
+Прах Нормиса + Пот + Дым           --[Mixer]-->  Жижняк
 Жижняк                            --[Pot Distillery]-->  dust Правильная Материя + Дым
 dust Правильная Материя + вода    --[Autoclave]-->  gem Правильная Материя
 Жижняк + c2                       --[Centrifuge]-->  Уральский Изотоп + Пот
@@ -623,25 +630,25 @@ rod Честная Сталь + c1            --[CNC]-->  2× ЧПУ-резец
 
 ```text
 dust Правильная Материя + Пот     --[Vibe Stabilizer]-->  Стабилизированный Вайб
-2× dust + Вайб                    --[Autoclave]-->  3× gem Правильная Материя
+2× dust + 1000 мБ Вайба           --[Autoclave]-->  3× gem Правильная Материя
 ```
 
 ### 13.5. Recycling
 
 ```text
 Жижняк Потерь + c5  -->  Шлак Игнора + Дым
-Жижняк Потерь + c4  -->  Пот + Нормис-пыль
-Конденсатор + Дым   --[Arc]-->  Подгоревший Конденсатор
-2× Подгоревший + Сгущённый Пот --[Arc]-->  ingot Честная Сталь
-2× кабель Честная Сталь + Дым --[Arc]-->  2× Кабельные Обломки
-3× Обломки --[Macerator]-->  2× Нормис-пыль + Газ Угара
+Жижняк Потерь + c4  -->  Пот + Прах Нормиса
+Конденсатор Терпения + Дым   --[Arc]-->  Подгоревший Конденсатор
+2× Подгоревший + Концентрат Пота --[Arc]-->  ingot Честная Сталь
+2× кабель Честная Сталь + Дым --[Arc]-->  2× Останки Кабеля
+3× Останки Кабеля --[Macerator]-->  2× Прах Нормиса
 ```
 
 ### 13.6. Мыпошко / сауна / разбор / endgame (сжато)
 
 ```text
-Нормис + gem + Вайб + Людская     -->  Скрипт Мыпошко
-2× Техн.Слёзы(dust) + Вайб        -->  Нормис + Дым   (comfort)
+Прах Нормиса + gem + Вайб + Людская     -->  Скрипт Мыпошко
+2× Техн.Слёзы(dust) + Вайб        -->  Прах Нормиса + Дым   (comfort)
 
 [Сауна info] Вода --> Тёплый Вайбовый Пар
 gem×2 + plate×4 + Вайб + c8       -->  Ядро Егора
@@ -650,27 +657,27 @@ gem×2 + plate×4 + Вайб + c8       -->  Ядро Егора
 Ядро Егора + 2× Сингулярность
   + frames + Вайб                 -->  Сауна Егора
 
-plate×2 + dust Похуит + c4        -->  Конденсатор
-Подгоревший + Нормис + plate + gem -->  Разбитый Монитор
+plate×2 + dust Похуит + c4        -->  Конденсатор Терпения
+Подгоревший + 2× Прах Нормиса + plate + gem + 4× стекло + c7 --> 4× Матрица Последней Нервной Клетки
 Людская + Шлак + Вайб             -->  Обугленная Плата
-Обугленная + Скрипт + Нормис      -->  Демка
+Обугленная + Скрипт + Прах Нормиса      -->  Демка
 Демка                             --[Разбор]-->  Технические Слёзы (fluid)
 fluid Слёзы                       -->  dust Слёзы + вода
 Демка + Скрипт + ...              -->  Разбор Геймплея
 
 Жижняк + c3                       -->  Плотный Жижняк + Жижняк Потерь
 Плотный + Вайб                    -->  Газ Падика
-16× Нормис + 4× Шлак + c16        -->  Нормисная Сингулярность
+16× Прах Нормиса + 4× Шлак + c16        -->  Нормисная Сингулярность
 ...                               -->  Антизумерное Ядро, Схема,
-                                         Абсолютный Похуит, Микрокапсула,
+                                         Абсолютный Похуит, Микродоза Правильной Материи,
                                          Артурийский Мейнфрейм
 
-Пот + c1                          -->  Сгущённый Пот (Centrifuge / Pot Distillery)
-dust Правильная + Сгущённый + c2  -->  Кр. Пот Додика
+Пот + c1                          -->  Концентрат Пота (Centrifuge)
+dust Правильная + Концентрат Пота + c2  -->  Окаменевший Пот Додика
 Газ Угара + вода                  -->  Разбавленный Пот
 Пот + Охладитель                  -->  Скрытый Пот
-Скрытый Пот + 2× Нормис-пыль      --[Vibe Stabilizer]-->  Стабилизированный Вайб + Шлак Игнора (SKU-18)
-3× Кабельные Обломки              --[Macerator]-->  2× Нормис-пыль + Газ Угара (SKU-18)
+Скрытый Пот + 2× Прах Нормиса      --[Vibe Stabilizer]-->  Стабилизированный Вайб + Шлак Игнора (SKU-18)
+3× Останки Кабеля              --[Macerator]-->  2× Прах Нормиса (SKU-18)
 Дым от Пыхчения                   --[Pot Distillery]-->  Газ Угара (SKU-18)
 
 
@@ -679,21 +686,22 @@ dust Правильная + Сгущённый + c2  -->  Кр. Пот Доди�
 Скуфит + Пот                      --[Скуфизация]-->  2× Похуит
 ```
 
-### 13.7. Крафт машин (Канон SKU-54)
+### 13.7. Крафт машин
 
-**Shaped (vanilla / верстак)** — **только LV** машины + LV Smoldering Pukan (ручной старт / bootstrap, см. `vanillaCrafting`).
+У каждой модели свой Тлеющий Пукан. В таблице приведены дополнительные компоненты для сборщика.
+Для LV есть также рецепты на верстаке.
 
-**Assembler (Сборщик)** — **все тиры (LV/MV/HV+)**:
-* Для **LV**: Assembler-рецепты опциональны, но более выгодны (автоматизация, быстрая сборка).
-* Для **MV и выше**: сборка **СТРОГО в Assembler** (ручные крафты на верстаке удалены для исключения дубликатов в JEI/EMI).
+| Тир | Плата и схема | Кабель | Жидкость |
+|---|---|---|---|
+| LV | Плата Додика I | Честная Сталь | — |
+| MV | Людская Плата | Похуит | — |
+| HV | Запиздош-мейнфрейм | Окаменевший Пот Додика | — |
+| EV | Запиздош-мейнфрейм и схема EV | 2 алюминиевых | 500 мБ Стабилизированного Вайба |
+| IV | Правильная Разрабская Схема и схема IV | 2 вольфрамовых | 500 мБ Охладителя Отрицания |
 
-| Тир | Корпус | Схема | Кабель | Способ сборки |
-|---|---|---|---|---|
-| LV | Пукан LV | Плата Додика | Честная Сталь | Верстак (Bootstrap) или Ассемблер |
-| MV | Пукан MV | Людская | Похуит | Строго Ассемблер |
-| HV | Пукан HV | Запиздош | Кр. Пот Додика | Строго Ассемблер |
-
-Специфичный «низ» рецепта: Нормис-пыль / CNC-bit / frame скуфита / frame похуита (+ plate Правильной Материи на MV/HV стабилизаторе).
+На EV и IV к базовому набору добавь две позиции. Для фильтра это помпа и 8 порций Праха,
+для ЧПУ мотор и Резак, для Потогонного Аппарата помпа и 2 рамы Скуфита,
+для стабилизатора датчик и Микродоза. Помпа, мотор и датчик должны соответствовать тиру станка.
 
 ---
 
@@ -900,140 +908,5 @@ UID: `skufaddon:tilt_provider`. Работает только если BE — `M
 
 ## 20. Диаграммы
 
-### Архитектура и прогрессия ArthurTech (Steam → UHV)
-
-```mermaid
-flowchart TD
-  %% --- CHAPTER 1: STEAM ---
-  subgraph C1 ["1 · Грязный двор (Steam)"]
-    C1_SkufitOre["skufit_vein<br/>(Руда Скуфита)"] --> C1_SkufitIngot["skufit_ingot<br/>[Скуфитовый Слиток]"]
-    C1_Flesh["Органика / Отходы"] --> C1_NormieDust["normie_dust_dust<br/>[Нормис-пыль]"]
-    C1_SkufitIngot --> C1_Steel["honest_steel_ingot<br/>(((1.5 · Честная Сталь)))"]
-    C1_NormieDust --> C1_Steel
-    C1_SkufitIngot --> C1_Sweat["sweat<br/>(Скуфий Пот)"]
-  end
-
-  %% --- CHAPTER 2: LV ---
-  subgraph C2 ["2 · ЧПУ-станкчанин (LV)"]
-    C1_Steel --> C2_Hull["lv_smoldering_pukan<br/>(((2.1 · Тлеющий Корпус LV)))"]
-    C2_Hull --> C2_CNC["lv_cnc_machine<br/>[[2.2 · LV ЧПУ Станок]]"]
-    C2_CNC --> C2_Cutter["cnc_cutter<br/>[2.3 · ЧПУ Резец]"]
-    C2_Hull --> C2_Filter["lv_normis_filtration_machine<br/>[[2.4 · LV Фильтр]]"]
-    C2_Filter --> C2_Distill["lv_pot_distillery<br/>[[2.5 · LV Дистиллятор]]"]
-    C1_Sweat --> C2_Jizhnyak["jizhnyak<br/>[2.6 · Жижняк]"]
-    C1_NormieDust --> C2_Jizhnyak
-    C2_Jizhnyak --> C2_Distill
-    C2_Distill --> C2_Matter["correct_matter_gem<br/>[2.7 · Правильная Материя]"]
-    C2_Matter --> C2_Dodik1["dodik_circuit_1<br/>(((2.8 · Схема Додика I)))"]
-    C2_Cutter --> C2_Dodik1
-  end
-
-  %% --- CHAPTER 3: MV ---
-  subgraph C3 ["3 · Разрабская неоднозначность (MV)"]
-    C2_Dodik1 --> C3_Dodik2["dodik_circuit_2<br/>(((3.1 · Схема Додика II)))"]
-    C3_Dodik2 --> C3_Skufizator["skufizator<br/>[[3.2 · Скуфизатор]]"]
-    C1_SkufitIngot --> C3_Skufizator
-    C3_Skufizator --> C3_Pokhuit["pokhuit_ingot<br/>[3.3 · Похуит]"]
-    C3_Dodik2 --> C3_Stab["mv_vibe_stabilizer<br/>[[3.4 · Стабилизатор Вайба]]"]
-    C2_Jizhnyak --> C3_Isotope["ural_isotope_dust<br/>[3.5 · Уральский Изотоп]"]
-    C3_Stab --> C3_Isotope
-    C1_NormieDust --> C3_Myposhko["myposhko_script<br/>[3.6 · Скрипт Мыпошко]"]
-    C3_Pokhuit --> C3_Myposhko
-    C3_Myposhko --> C3_Vesh["pravilnaya_vesh<br/>(((3.7 · Правильная Вещь)))"]
-    C3_Isotope --> C3_Vesh
-  end
-
-  %% --- CHAPTER 4: HV ---
-  subgraph C4 ["4 · Разбор Геймплея (HV)"]
-    C3_Vesh --> C4_Dodik3["dodik_circuit_3<br/>(((4.1 · Схема Додика III)))"]
-    C4_Dodik3 --> C4_Cap["capacitor<br/>[4.2 · Конденсатор]"]
-    C4_Cap --> C4_Monitor["block_broken_monitor<br/>[[4.3 · Разбитый Монитор]]"]
-    C4_Dodik3 --> C4_Charred["charred_developer_circuit<br/>[4.4 · Обугленная Схема]"]
-    C4_Charred --> C4_Demo["demo<br/>[4.5 · Рабочее ДЕМО]"]
-    C4_Monitor --> C4_Razbor["razbor_geympleya<br/>[[4.6 · Разбор Геймплея]]"]
-    C4_Demo --> C4_Razbor
-    C4_Razbor --> C4_Tears["technical_tears_dust<br/>(((4.7 · Технические Слёзы)))"]
-  end
-
-  %% --- CHAPTER 5: SAUNA & CHELYABINSK ---
-  subgraph C5 ["5 · Сауна и Челябинск (HV/EV)"]
-    C4_Tears --> C5_EgorCore["egor_core<br/>(((5.1 · Ядро Егора)))"]
-    C5_EgorCore --> C5_Sauna["sauna_egora<br/>[[5.2 · Сауна Егора]]"]
-    C2_Jizhnyak --> C5_Dense["dense_jizhnyak<br/>[5.3 · Плотный Жижняк]"]
-    C5_Sauna --> C5_Dense
-    C5_Dense --> C5_Shale["chelyabinsk_shale_dust<br/>[5.4 · Челябинский Сланец]"]
-    C5_Sauna --> C5_Coolant["coolant_of_denial<br/>(((5.5 · Запрещённый Хладагент)))"]
-    C5_Shale --> C5_Coolant
-  end
-
-  %% --- CHAPTER 6: ENDGAME ---
-  subgraph C6 ["6 · Абсолютный Похуизм (эндгейм)"]
-    C5_Coolant --> C6_Mainframe["arturian_mainframe<br/>(((6.1 · Главный Фрейм Артура)))"]
-    C6_Mainframe --> C6_Pohuit["absolute_pohuit<br/>[6.2 · Абсолютный Похуизм]"]
-    C6_Mainframe --> C6_Micro["correct_matter_microcapsule<br/>[6.3 · Микрокапсула Материи]"]
-    C6_Pohuit --> C6_Anti["antizoomer_core<br/>[[6.4 · Антизумерное Ядро]]"]
-    C6_Micro --> C6_Schem["correct_developer_schematic<br/>[6.5 · Схема Разработчика]"]
-    C6_Anti --> C6_Singularity["normis_singularity<br/>(((6.6 · Сингулярность Нормиса)))"]
-    C6_Schem --> C6_Singularity
-  end
-
-  %% --- CHAPTER 7: LuV ---
-  subgraph C7 ["7 · Распадение Смысла (LuV)"]
-    C6_Singularity --> C7_Reinforced["casing_pohuit_reinforced<br/>(((7.1 · Усиленный Похуитовый Корпус)))"]
-    C7_Reinforced --> C7_Neutron["memetic_neutron_dust<br/>[[7.2 · Меметический Нейтрон]]"]
-    C7_Reinforced --> C7_Defective["defective_meaning_dust<br/>[[7.3 · Дефектный Смысл]]"]
-    C7_Neutron --> C7_Stabilizer["absolute_pohuit<br/>(((7.4 · Стабилизатор Смысла)))"]
-    C7_Defective --> C7_Stabilizer
-  end
-
-  %% --- CHAPTER 8: ZPM ---
-  subgraph C8 ["8 · Сингулярный Порядок (ZPM)"]
-    C7_Stabilizer --> C8_Vtykatel["vibe_singularity<br/>(((8.1 · Сингулярный Втыкатель)))"]
-    C8_Vtykatel --> C8_SingularVibe["vibe_singularity<br/>[[8.2 · Сингулярность Вайба]]"]
-    C8_SingularVibe --> C8_OrderCore["factory_order_core<br/>(((8.3 · Ядро Заводского Порядка)))"]
-  end
-
-  %% --- CHAPTER 9: UV ---
-  subgraph C9 ["9 · Обращение Энтропии (UV)"]
-    C8_OrderCore --> C9_Concrete["casing_proval_concrete<br/>(((9.1 · Провальный Бетон)))"]
-    C9_Concrete --> C9_FactoryFrame["casing_proval_concrete<br/>(((9.2 · Каркас Финальной Фабрики)))"]
-  end
-
-  %% --- CHAPTER 10: UHV ---
-  subgraph C10 ["10 · Деревенский Покой (UHV)"]
-    C9_FactoryFrame --> C10_Gate["arturian_mainframe<br/>(((10.1 · Врата Деревенского Покоя)))"]
-    C10_Gate --> C10_Final["normis_singularity<br/>(((10.2 · Деревенский Покой - ФИНАЛ)))"]
-  end
-```
-
-
-
-## 📋 Таблица сквозных рецептов по эрам
-
-| Эра | Название предмета / блока | Тип рецепта / Станок | Входные ингредиенты | Продукт / Результат |
-|---|---|---|---|---|
-| **1. Steam** | `honest_steel_ingot` | Alloy Smelter | `skufit_ingot` + `normie_dust_dust` | `honest_steel_ingot` x4 |
-| **2. LV** | `lv_smoldering_pukan` | Assembler (LV) | `honest_steel_plate` x8 + Cable | `lv_smoldering_pukan` |
-| **2. LV** | `jizhnyak` | Mixer (LV) | `sweat` + `normie_dust_dust` + `puff_smoke` | `jizhnyak` (Fluid 1000 mB) |
-| **2. LV** | `correct_matter_gem` | Autoclave (LV) | `jizhnyak` + Distillation | `correct_matter_gem` x2 |
-| **2. LV** | `dodik_circuit_1` | Chemical Reactor (LV) | `correct_matter_gem` + `cnc_cutter` | `dodik_circuit_1` |
-| **3. MV** | `dodik_circuit_2` | Chemical Reactor (MV) | `dodik_circuit_1` x2 + `pokhuit_plate` | `dodik_circuit_2` |
-| **3. MV** | `skufizator` | Multiblock Assembler | `myposhko_script` + `pravilnaya_vesh` | `skufizator` |
-| **3. MV** | `pokhuit_ingot` | Skufizator | `skufit_ingot` + `sweat` | `pokhuit_ingot` x4 |
-| **3. MV** | `pravilnaya_vesh` | Assembler (MV) | `correct_matter_gem` + `dodik_circuit_2` | `pravilnaya_vesh` |
-| **4. HV** | `dodik_circuit_3` | Chemical Reactor (HV) | `dodik_circuit_2` x2 + `crystallized_dodik_sweat` | `dodik_circuit_3` |
-| **4. HV** | `block_broken_monitor` | Furnace / Smelter | `burnt_capacitor` + Glass | `block_broken_monitor` |
-| **4. HV** | `razbor_geympleya` | Multiblock Assembler | `demo` + `myposhko_script` + `block_broken_monitor` | `razbor_geympleya` |
-| **4. HV** | `technical_tears_dust` | Razbor Geympleya | `normis_singularity` | `technical_tears_dust` |
-| **5. EV** | `egor_core` | Assembler (EV) | `correct_matter_gem` x2 + `honest_steel_plate` x4 | `egor_core` |
-| **5. EV** | `sauna_egora` | Multiblock Assembler | `egor_core` + `pravilnaya_vesh` x2 + `pokhuit_frame` | `sauna_egora` |
-| **5. EV** | `coolant_of_denial` | Chemical Plant | `technical_tears_dust` + `pokhuit_ingot` + Water | `coolant_of_denial` (Fluid 1000 mB) |
-| **6. IV** | `arturian_mainframe` | Assembler (IV) | `honest_steel_plate` x8 + `correct_matter_gem` x4 | `arturian_mainframe` |
-| **6. IV** | `normis_singularity` | Compressor (IV) | `normie_dust_dust` x16 + `slag_ignore_dust` x4 | `normis_singularity` |
-| **7. LuV** | `casing_pohuit_reinforced` | Assembler (LuV) | `pokhuit_plate` x6 + `dodik_circuit_3` | `casing_pohuit_reinforced` |
-| **7. LuV** | `memetic_neutron_dust` | Memetic Collider | Collision of `arturian_mainframe` + `stabilized_vibe` | `memetic_neutron_dust` |
-| **7. LuV** | `defective_meaning_dust` | Memetic Collider | Byproduct decay ➔ `normie_dust_dust` + `slag_ignore_dust` | `defective_meaning_dust` |
-| **8. ZPM** | `vibe_singularity` | Autoclave / Vtykatel | `stabilized_vibe` 16B + `sweat` 4B + `correct_matter` x2 | `vibe_singularity` |
-| **8. ZPM** | `factory_order_core` | Assembler (ZPM) | `vibe_singularity` + `correct_matter_gem` + `dodik_circuit_3` | `factory_order_core` |
-| **9. UV** | `casing_proval_concrete` | Mixer (UV) | `chelyabinsk_shale_dust` x4 + `honest_steel_dust` + Concrete | `casing_proval_concrete` |
-| **10. UHV** | `uhv_final` | Final Gate (UHV) | `arturian_mainframe` + `normis_singularity` | `derevenskiy_pokoy` (Victory) |
+[Карта заданий с рецептами по главам](craft-tree.md) строится из того же источника, что и книга в игре.
+Для обновления выполни `python scripts/generate_craft_tree.py` из корня проекта.
