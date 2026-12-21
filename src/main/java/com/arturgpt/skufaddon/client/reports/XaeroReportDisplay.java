@@ -18,7 +18,7 @@ final class XaeroReportDisplay {
         if (manager.get(ID) != null) return;
         var order = new ArrayList<>(manager.getOrderedStream().map(InfoDisplay::getId).toList());
         InfoDisplay.Builder.<Boolean>begin()
-                .setId(ID).setName(Component.translatable("key.skufaddon.reports"))
+                .setId(ID).setName(Component.translatable("skufaddon.reports.title"))
                 .setDefaultState(true).setCodec(InfoDisplayCommonStateCodecs.BOOLEAN)
                 .setWidgetFactory(InfoDisplayCommonWidgetFactories.OFF_ON)
                 .setCompiler((display, compiler, session, width, pos) -> {

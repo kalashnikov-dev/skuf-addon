@@ -1,6 +1,6 @@
 {
   "itemGroup.skufaddon": "Skuf Addon",
-  "key.skufaddon.reports": "Заводская комиссия",
+  "key.skufaddon.reports": "Подать рапорт",
   "key.skufaddon.dm_chat": "Личка с Богом А",
   "skufaddon.dm.title": "Бог А · Личка",
   "skufaddon.dm.look": "Глянь",
@@ -36,6 +36,7 @@
   "skufaddon.dm.overlay_editor_hint": "Перетащи окно, потяни за угол для размера",
   "skufaddon.dm.overlay_done": "Готово",
   "skufaddon.reports.hud": "Подано рапортов [%s]",
+  "skufaddon.reports.hud_unbound": "Подано рапортов",
   "skufaddon.reports.count": "%s · %s",
   "skufaddon.reports.title": "Заводская комиссия",
   "skufaddon.reports.pick": "На кого подаём рапорт?",

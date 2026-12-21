@@ -10,6 +10,7 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.client.settings.KeyConflictContext;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.ModList;
@@ -25,8 +26,8 @@ import java.util.UUID;
 @Mod.EventBusSubscriber(modid = SkufAddon.MOD_ID, value = Dist.CLIENT)
 public final class ReportClient {
 
-    static final KeyMapping OPEN = new KeyMapping("key.skufaddon.reports", InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_F8, "itemGroup.skufaddon");
+    private static final KeyMapping OPEN = new KeyMapping("key.skufaddon.reports", KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F8, "itemGroup.skufaddon");
     private static List<PlayerRow> players = List.of();
     private static final boolean HAS_MINIMAP = ModList.get().isLoaded("xaerominimap");
 
@@ -46,7 +47,8 @@ public final class ReportClient {
     static List<Component> hudLines() {
         List<Component> lines = new ArrayList<>();
         if (!players.isEmpty()) {
-            lines.add(Component.translatable("skufaddon.reports.hud", OPEN.getTranslatedKeyMessage()));
+            lines.add(OPEN.isUnbound() ? Component.translatable("skufaddon.reports.hud_unbound") :
+                    Component.translatable("skufaddon.reports.hud", OPEN.getTranslatedKeyMessage()));
             for (PlayerRow row : players) {
                 lines.add(Component.translatable("skufaddon.reports.count", row.name(), row.sent()));
             }

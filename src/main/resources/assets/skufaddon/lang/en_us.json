@@ -1,6 +1,6 @@
 {
   "itemGroup.skufaddon": "Skuf Addon",
-  "key.skufaddon.reports": "Factory Commission",
+  "key.skufaddon.reports": "File a report",
   "key.skufaddon.dm_chat": "Bog A Private Chat",
   "skufaddon.dm.title": "Bog A · Private Chat",
   "skufaddon.dm.look": "Look",
@@ -36,6 +36,7 @@
   "skufaddon.dm.overlay_editor_hint": "Drag to move, pull bottom-right corner to resize",
   "skufaddon.dm.overlay_done": "Done",
   "skufaddon.reports.hud": "Reports filed [%s]",
+  "skufaddon.reports.hud_unbound": "Reports filed",
   "skufaddon.reports.count": "%s · %s",
   "skufaddon.reports.title": "Factory Commission",
   "skufaddon.reports.pick": "Who are you reporting?",
