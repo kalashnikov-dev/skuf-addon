@@ -16,6 +16,15 @@ public final class SkufTiltUtils {
 
     private SkufTiltUtils() {}
 
+    public static double powerMultiplier(double tilt, boolean boosted) {
+        return boosted ? Math.min(4.0, tilt * 2.0) : tilt;
+    }
+
+    /** In half-points, including the saved carry. Decay never passes through this path. */
+    public static long hiddenIncrease(int amount, boolean boosted, boolean carry) {
+        return amount * (boosted ? 3L : 2L) + (carry ? 1L : 0L);
+    }
+
     public static int getMaxTiltLevel() {
         return SkufBalanceConfig.MAX_TILT_LEVEL != null ? SkufBalanceConfig.MAX_TILT_LEVEL.get() : 100;
     }
@@ -64,9 +73,9 @@ public final class SkufTiltUtils {
     }
 
     /**
-     * Scales EU/t by raising amperage (hull input limit) and fine-tuning voltage so
-     * {@code voltage * amperage} tracks the target EU/t smoothly instead of jumping in
-     * fixed voltage steps.
+     * Charge the post-OC energy, rounded only once to whole EU. GT stacks can only encode
+     * integer volts and amps. When the total is indivisible, store it as a scalar EU cost.
+     * The hull separately requests packets at its real input voltage (see SkufTiltMachine).
      */
     @Nullable
     public static GTRecipe applyTiltToRecipe(@Nullable GTRecipe recipe, double multiplier) {
@@ -79,30 +88,11 @@ public final class SkufTiltUtils {
             return recipe;
         }
 
-        long baseVoltage = preEUt.voltage();
-        long baseAmperage = preEUt.amperage();
         long targetTotal = Math.max(1L, Math.round(preEUt.getTotalEU() * multiplier));
-
-        long minAmperage = Math.max(1L, (long) Math.floor(baseAmperage * multiplier));
-        long maxAmperage = Math.max(minAmperage, (long) Math.ceil(baseAmperage * multiplier));
-
-        long bestVoltage = baseVoltage;
-        long bestAmperage = minAmperage;
-        long bestError = Long.MAX_VALUE;
-
-        for (long amperage = minAmperage; amperage <= maxAmperage + 1L; amperage++) {
-            long voltage = Math.max(1L, (targetTotal + amperage - 1L) / amperage);
-            long actualTotal = voltage * amperage;
-            long error = Math.abs(actualTotal - targetTotal);
-            if (error < bestError) {
-                bestError = error;
-                bestVoltage = voltage;
-                bestAmperage = amperage;
-            }
-        }
-
+        long amps = 1 + (targetTotal - 1) / preEUt.voltage();
         GTRecipe copied = recipe.copy();
-        EnergyStack scaled = new EnergyStack(bestVoltage, bestAmperage);
+        EnergyStack scaled = targetTotal % amps == 0 ? new EnergyStack(targetTotal / amps, amps) :
+                new EnergyStack(targetTotal);
         EURecipeCapability.putEUContent(
                 preEUt.isInput() ? copied.tickInputs : copied.tickOutputs,
                 scaled);

@@ -1,0 +1,50 @@
+{
+  "parent": "minecraft:block/block",
+  "loader": "gtceu:machine",
+  "machine": "skufaddon:vp_relay",
+  "texture_overrides": {
+    "all": "skufaddon:block/casing_pohuit_reinforced"
+  },
+  "variants": {
+    "recipe_logic_status=idle": {
+      "model": {
+        "parent": "gtceu:block/machine/template/cube_all/sided",
+        "textures": {
+          "all": "skufaddon:block/casing_pohuit_reinforced",
+          "overlay_front": "skufaddon:block/machine/vp_relay/overlay_front",
+          "overlay_front_emissive": "skufaddon:block/machine/vp_relay/overlay_front_emissive"
+        }
+      }
+    },
+    "recipe_logic_status=suspend": {
+      "model": {
+        "parent": "gtceu:block/machine/template/cube_all/sided",
+        "textures": {
+          "all": "skufaddon:block/casing_pohuit_reinforced",
+          "overlay_front": "skufaddon:block/machine/vp_relay/overlay_front",
+          "overlay_front_emissive": "skufaddon:block/machine/vp_relay/overlay_front_emissive"
+        }
+      }
+    },
+    "recipe_logic_status=waiting": {
+      "model": {
+        "parent": "gtceu:block/machine/template/cube_all/sided",
+        "textures": {
+          "all": "skufaddon:block/casing_pohuit_reinforced",
+          "overlay_front": "skufaddon:block/machine/vp_relay/overlay_front",
+          "overlay_front_emissive": "skufaddon:block/machine/vp_relay/overlay_front_emissive"
+        }
+      }
+    },
+    "recipe_logic_status=working": {
+      "model": {
+        "parent": "gtceu:block/machine/template/cube_all/sided",
+        "textures": {
+          "all": "skufaddon:block/casing_pohuit_reinforced",
+          "overlay_front": "skufaddon:block/machine/vp_relay/overlay_front_active",
+          "overlay_front_emissive": "skufaddon:block/machine/vp_relay/overlay_front_active_emissive"
+        }
+      }
+    }
+  }
+}

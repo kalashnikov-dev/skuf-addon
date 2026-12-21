@@ -1,6 +1,7 @@
 package com.arturgpt.skufaddon.common.data;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpSynchronizer;
 
 import net.minecraft.world.item.Item;
 
@@ -40,8 +41,10 @@ public class SkufItems {
     public static ItemEntry<Item> FACTORY_ORDER_CORE;
 
     public static ItemEntry<Item> DEMO;
+    public static ItemEntry<VpSynchronizer> VP_SYNCHRONIZER;
 
     public static void init() {
+        VP_SYNCHRONIZER = SkufAddon.REGISTRATE.item("vp_synchronizer", VpSynchronizer::new).register();
         DODIK_CIRCUIT_BASIC = SkufAddon.REGISTRATE
                 .item("dodik_circuit_1", Item::new)
                 .register();

@@ -4,6 +4,7 @@ import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.api.machine.ISaunaProvider;
 import com.arturgpt.skufaddon.api.machine.ISaunaReceiver;
 import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpNetwork;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
 
 import com.gregtechceu.gtceu.api.GTValues;
@@ -34,6 +35,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class SkufTiltRecipeLogic extends RecipeLogic {
 
@@ -51,6 +53,9 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
     @Persisted
     @DescSynced
     private int hiddenTilt = 0;
+
+    @Persisted
+    private boolean hiddenHalf;
 
     @Persisted
     private int hiddenStallTicks = 0;
@@ -86,6 +91,7 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
     private GTRecipe cachedSourceRecipe;
 
     private int cachedTiltLevel = -1;
+    private boolean cachedBoost;
 
     public SkufTiltRecipeLogic(IRecipeLogicMachine machine) {
         super(machine);
@@ -213,6 +219,33 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
     public void setWaiting(@Nullable Component reason) {
         super.setWaiting(reason);
         lastWaitingReason = reason;
+    }
+
+    @Override
+    public void handleRecipeWorking() {
+        // GT checks conditions, pays one real tick and invokes onWorking just once.
+        // Keep the original duration so that switching mid-recipe never rescales past work.
+        refreshBoost();
+        int before = progress;
+        super.handleRecipeWorking();
+        if (boosted() && isWorking() && progress > before) {
+            progress = Math.min(duration, progress + 2);
+        }
+    }
+
+    private boolean boosted() {
+        return getMachine() instanceof SkufTiltMachine tilt && tilt.vpActive();
+    }
+
+    private void refreshBoost() {
+        if (getMachine() instanceof SkufTiltMachine tilt && !tilt.isRemote()) {
+            tilt.setVpActive(VpNetwork.boosted(tilt));
+        }
+    }
+
+    void onBoostChanged() {
+        invalidateTiltRecipeCache();
+        if (isWaiting()) clearEnergyWaitBackoff();
     }
 
     @Override
@@ -405,7 +438,10 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
             return;
         }
         int max = SkufBalanceConfig.HIDDEN_TILT_MAX != null ? SkufBalanceConfig.HIDDEN_TILT_MAX.get() : 100;
-        hiddenTilt = Math.min(max, hiddenTilt + amount);
+        refreshBoost();
+        long halves = SkufTiltUtils.hiddenIncrease(amount, boosted(), hiddenHalf);
+        hiddenHalf = (halves & 1) != 0;
+        hiddenTilt = (int) Math.min(max, hiddenTilt + halves / 2);
     }
 
     private boolean isInActiveSauna() {
@@ -458,19 +494,21 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
     }
 
     private double getTiltMultiplier() {
-        return SkufTiltUtils.getTiltMultiplier(tiltLevel);
+        return SkufTiltUtils.powerMultiplier(SkufTiltUtils.getTiltMultiplier(tiltLevel), boosted());
     }
 
     @Nullable
     private GTRecipe getTiltScaledRecipe(@Nullable GTRecipe recipe) {
-        if (recipe == null || tiltLevel <= 0) {
+        if (recipe == null || (tiltLevel <= 0 && !boosted())) {
             return recipe;
         }
-        if (recipe == cachedSourceRecipe && tiltLevel == cachedTiltLevel && cachedScaledRecipe != null) {
+        if (recipe == cachedSourceRecipe && tiltLevel == cachedTiltLevel && cachedBoost == boosted() &&
+                cachedScaledRecipe != null) {
             return cachedScaledRecipe;
         }
         cachedSourceRecipe = recipe;
         cachedTiltLevel = tiltLevel;
+        cachedBoost = boosted();
         cachedScaledRecipe = SkufTiltUtils.applyTiltToRecipe(recipe, getTiltMultiplier());
         return cachedScaledRecipe;
     }
@@ -519,6 +557,11 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         }
 
         tooltip.add(SkufTiltUtils.getModeComponent(tiltLevel, ticksAtMaxTilt));
+        if (boosted()) {
+            tooltip.add(Component
+                    .translatable("skufaddon.vp.boost", String.format(Locale.ROOT, "%.2f", getTiltMultiplier()))
+                    .withStyle(ChatFormatting.AQUA));
+        }
 
         if (isWaiting()) {
             Component reason = lastWaitingReason != null ? lastWaitingReason : getWaitingReason();

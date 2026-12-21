@@ -1,0 +1,20 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "skufaddon:block/machine/vp_relay",
+      "y": 0
+    },
+    "facing=east": {
+      "model": "skufaddon:block/machine/vp_relay",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "skufaddon:block/machine/vp_relay",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "skufaddon:block/machine/vp_relay",
+      "y": 270
+    }
+  }
+}

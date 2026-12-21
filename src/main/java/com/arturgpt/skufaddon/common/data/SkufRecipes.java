@@ -4,8 +4,11 @@ import com.arturgpt.skufaddon.common.machine.multiblock.sauna.SaunaEgoraMachine;
 
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.data.chemical.ChemicalHelper;
+import com.gregtechceu.gtceu.common.data.GTItems;
+import com.gregtechceu.gtceu.common.data.GTMachines;
 import com.gregtechceu.gtceu.common.data.GTMaterials;
 import com.gregtechceu.gtceu.common.data.GTRecipeTypes;
+import com.gregtechceu.gtceu.data.recipe.CustomTags;
 import com.gregtechceu.gtceu.data.recipe.VanillaRecipeHelper;
 
 import net.minecraft.data.recipes.FinishedRecipe;
@@ -23,6 +26,7 @@ public class SkufRecipes {
         vanillaCrafting(provider);
         bootstrapFix(provider);
         machineCrafting(provider);
+        vpChain(provider);
         productionChain(provider);
         stabilizerChain(provider);
         recyclingChain(provider);
@@ -33,6 +37,67 @@ public class SkufRecipes {
         endgameChain(provider);
         mvpOrphanFixes(provider);
         exampleRecipes(provider);
+    }
+
+    private static void vpChain(Consumer<FinishedRecipe> provider) {
+        var assembler = GTRecipeTypes.ASSEMBLER_RECIPES;
+        int iv = GTValues.VA[GTValues.IV];
+        // Keep both casing recipe IDs. The hand and its components take 285 casings in total.
+        assembler.recipeBuilder("craft_casing_pohuit_reinforced")
+                .inputItems(plate, SkufMaterials.pokhuit, 6)
+                .inputItems(frameGt, SkufMaterials.pokhuit)
+                .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
+                .circuitMeta(15)
+                .outputItems(SkufBlocks.CASING_POHUIT_REINFORCED, 2)
+                .duration(40).EUt(iv).save(provider);
+
+        assembler.recipeBuilder("vp_casing_batch")
+                .inputItems(plate, SkufMaterials.pokhuit, 20)
+                .inputItems(frameGt, SkufMaterials.pokhuit, 4)
+                .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED, 2)
+                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(1000))
+                .circuitMeta(16)
+                .outputItems(SkufBlocks.CASING_POHUIT_REINFORCED, 8)
+                .duration(80).EUt(iv).save(provider);
+
+        assembler.recipeBuilder("vp_transmitter")
+                .inputItems(SkufBlocks.CASING_POHUIT_REINFORCED, 4)
+                .inputItems(GTItems.EMITTER_IV)
+                .inputItems(CustomTags.EV_CIRCUITS)
+                .inputItems(Items.GLOWSTONE_DUST, 4)
+                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(1000))
+                .outputItems(SkufBlocks.VP_TRANSMITTER, 4)
+                .duration(200).EUt(iv).save(provider);
+
+        assembler.recipeBuilder("vashche_pohuy")
+                .inputItems(GTMachines.HULL[GTValues.IV].asStack())
+                .inputItems(SkufItems.ARTURIAN_MAINFRAME)
+                .inputItems(SkufItems.ABSOLUTE_POHUIT)
+                .inputItems(GTItems.EMITTER_IV, 2)
+                .inputItems(GTItems.SENSOR_IV, 2)
+                .inputItems(SkufBlocks.CASING_POHUIT_REINFORCED, 4)
+                .inputFluids(SkufMaterials.coolantOfDenial.getFluid(1000))
+                .outputItems(SkufMultiblockMachines.VP.asStack())
+                .duration(600).EUt(iv).save(provider);
+
+        // A pair shares one IV circuit and one sensor. No extra mainframes for expanding the network.
+        assembler.recipeBuilder("vp_relay")
+                .inputItems(frameGt, SkufMaterials.pokhuit, 2)
+                .inputItems(GTItems.EMITTER_EV, 2)
+                .inputItems(GTItems.SENSOR_EV)
+                .inputItems(CustomTags.IV_CIRCUITS)
+                .inputItems(cableGtSingle, GTMaterials.Platinum, 4)
+                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(500))
+                .outputItems(SkufMultiblockMachines.VP_RELAY.asStack(2))
+                .duration(160).EUt(iv).save(provider);
+
+        assembler.recipeBuilder("vp_synchronizer")
+                .inputItems(plate, SkufMaterials.pokhuit, 2)
+                .inputItems(GTItems.SENSOR_EV)
+                .inputItems(GTItems.EMITTER_EV)
+                .inputItems(CustomTags.IV_CIRCUITS)
+                .outputItems(SkufItems.VP_SYNCHRONIZER)
+                .duration(100).EUt(iv).save(provider);
     }
 
     private static void baseRecipes(Consumer<FinishedRecipe> provider) {
@@ -310,16 +375,6 @@ public class SkufRecipes {
                 .outputItems(SkufSingleblockMachines.VIBE_STABILIZER[GTValues.HV].asStack())
                 .duration(600)
                 .EUt(480)
-                .save(provider);
-
-        // SKU-68: craft_casing_pohuit_reinforced
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_casing_pohuit_reinforced")
-                .inputItems(plate, SkufMaterials.pokhuit, 6)
-                .inputItems(frameGt, SkufMaterials.pokhuit, 1)
-                .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED, 1)
-                .outputItems(SkufBlocks.CASING_POHUIT_REINFORCED, 2)
-                .duration(100)
-                .EUt(GTValues.V[GTValues.HV])
                 .save(provider);
 
         // SKU-75: craft_proval_concrete

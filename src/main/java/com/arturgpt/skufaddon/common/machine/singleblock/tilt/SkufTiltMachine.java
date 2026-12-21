@@ -3,19 +3,26 @@ package com.arturgpt.skufaddon.common.machine.singleblock.tilt;
 import com.arturgpt.skufaddon.api.machine.ISaunaProvider;
 import com.arturgpt.skufaddon.api.machine.ISaunaReceiver;
 import com.arturgpt.skufaddon.client.render.SkufOverheatRenderer;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpNetwork;
 
+import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.gui.GuiTextures;
 import com.gregtechceu.gtceu.api.machine.IMachineBlockEntity;
 import com.gregtechceu.gtceu.api.machine.SimpleTieredMachine;
+import com.gregtechceu.gtceu.api.machine.trait.NotifiableEnergyContainer;
+import com.gregtechceu.gtceu.api.machine.trait.RecipeAmperageEnergyContainer;
 import com.gregtechceu.gtceu.api.machine.trait.RecipeLogic;
 import com.gregtechceu.gtceu.common.data.machines.GTMachineUtils;
 
 import com.lowdragmc.lowdraglib.gui.texture.IGuiTexture;
+import com.lowdragmc.lowdraglib.syncdata.annotation.DescSynced;
+import com.lowdragmc.lowdraglib.syncdata.field.ManagedFieldHolder;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
@@ -26,6 +33,33 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiver {
+
+    private static final ManagedFieldHolder FIELDS = new ManagedFieldHolder(SkufTiltMachine.class,
+            SimpleTieredMachine.MANAGED_FIELD_HOLDER);
+    @DescSynced
+    private boolean vpActive;
+
+    @Override
+    public ManagedFieldHolder getFieldHolder() {
+        return FIELDS;
+    }
+
+    public boolean vpActive() {
+        return vpActive;
+    }
+
+    public void setVpActive(boolean active) {
+        if (vpActive != active) {
+            vpActive = active;
+            ((SkufTiltRecipeLogic) getRecipeLogic()).onBoostChanged();
+        }
+    }
+
+    @Override
+    public void onMachineRemoved() {
+        if (getLevel() instanceof ServerLevel level) VpNetwork.get(level).removeTarget(getPos());
+        super.onMachineRemoved();
+    }
 
     /** How quickly the glow follows a rising target (1 = instant, target itself ramps slowly). */
     private static final float GLOW_FADE_IN = 1.0f;
@@ -58,6 +92,25 @@ public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiv
     @Override
     protected RecipeLogic createRecipeLogic(Object... args) {
         return new SkufTiltRecipeLogic(this);
+    }
+
+    @Override
+    protected NotifiableEnergyContainer createEnergyContainer(Object... args) {
+        long voltage = GTValues.V[getTier()];
+        return new RecipeAmperageEnergyContainer(this, voltage * 64L, voltage, getMaxInputOutputAmperage(), 0, 0) {
+
+            @Override
+            public long getInputAmperage() {
+                long normal = super.getInputAmperage();
+                var recipe = machine.getRecipeLogic().getLastRecipe();
+                if (recipe == null) return normal;
+                var cost = recipe.getInputEUt();
+                // Preserve GT's buffer refill amp. 105 EU/t on LV needs four 32 V packets,
+                // even though the exact tick cost is represented by a scalar EnergyStack.
+                long packets = 1 + (cost.getTotalEU() - 1) / getInputVoltage();
+                return normal + Math.max(0, packets - cost.amperage());
+            }
+        };
     }
 
     @Override

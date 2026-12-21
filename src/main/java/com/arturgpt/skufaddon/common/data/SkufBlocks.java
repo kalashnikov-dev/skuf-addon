@@ -2,6 +2,8 @@ package com.arturgpt.skufaddon.common.data;
 
 import com.arturgpt.skufaddon.SkufAddon;
 
+import com.gregtechceu.gtceu.api.block.ActiveBlock;
+import com.gregtechceu.gtceu.api.block.property.GTBlockStateProperties;
 import com.gregtechceu.gtceu.api.data.tag.TagPrefix;
 import com.gregtechceu.gtceu.common.data.GTMaterialBlocks;
 
@@ -19,10 +21,17 @@ public final class SkufBlocks {
     public static BlockEntry<Block> BROKEN_MONITOR_BLOCK;
     public static BlockEntry<Block> CASING_POHUIT_REINFORCED;
     public static BlockEntry<Block> CASING_PROVAL_CONCRETE;
+    public static BlockEntry<ActiveBlock> VP_TRANSMITTER;
 
     private SkufBlocks() {}
 
     public static void init() {
+        VP_TRANSMITTER = SkufAddon.REGISTRATE.block("vp_transmitter", ActiveBlock::new)
+                .properties(props -> props.mapColor(MapColor.COLOR_CYAN).sound(SoundType.METAL)
+                        .strength(5.0f, 6.0f).requiresCorrectToolForDrops()
+                        .lightLevel(state -> state.getValue(GTBlockStateProperties.ACTIVE) ? 14 : 0))
+                .simpleItem().register();
+
         BROKEN_MONITOR_BLOCK = SkufAddon.REGISTRATE
                 .block("block_broken_monitor", Block::new)
                 .properties(props -> props

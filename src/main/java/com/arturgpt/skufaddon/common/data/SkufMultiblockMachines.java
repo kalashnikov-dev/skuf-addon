@@ -7,14 +7,19 @@ import com.arturgpt.skufaddon.common.machine.multiblock.proval.ChelyabinskProval
 import com.arturgpt.skufaddon.common.machine.multiblock.sauna.SaunaEgoraMachine;
 import com.arturgpt.skufaddon.common.machine.multiblock.sauna.SaunaEgoraPatterns;
 import com.arturgpt.skufaddon.common.machine.multiblock.skufizator.SkufizatorPatterns;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpController;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpHand;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpRelay;
 
 import com.gregtechceu.gtceu.GTCEu;
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.data.RotationState;
+import com.gregtechceu.gtceu.api.machine.MachineDefinition;
 import com.gregtechceu.gtceu.api.machine.MultiblockMachineDefinition;
 import com.gregtechceu.gtceu.api.machine.multiblock.WorkableElectricMultiblockMachine;
 import com.gregtechceu.gtceu.api.pattern.MultiblockShapeInfo;
 import com.gregtechceu.gtceu.common.data.GTBlocks;
+import com.gregtechceu.gtceu.common.data.GTRecipeTypes;
 
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -46,12 +51,36 @@ public class SkufMultiblockMachines {
     public static MultiblockMachineDefinition SAUNA_EGORA;
     public static MultiblockMachineDefinition RAZBOR_GEYMPLAYA;
     public static MultiblockMachineDefinition CHELYABINSK_PROVAL;
+    public static MultiblockMachineDefinition VP;
+    public static MachineDefinition VP_RELAY;
 
     public static void init() {
         initSkufizator();
         initSaunaEgora();
         initRazborGeympleya();
         initChelyabinskProval();
+        VP_RELAY = SkufAddon.REGISTRATE.machine("vp_relay", VpRelay::new)
+                .rotationState(RotationState.NON_Y_AXIS)
+                .workableCasingModel(SkufAddon.id("block/casing_pohuit_reinforced"),
+                        SkufAddon.id("block/machine/vp_relay"))
+                .tooltips(Component.translatable("skufaddon.vp.relay_hint"))
+                .register();
+        VP = SkufAddon.REGISTRATE.multiblock("vashche_pohuy", VpController::new)
+                .rotationState(RotationState.NON_Y_AXIS)
+                .allowExtendedFacing(false)
+                .recipeType(GTRecipeTypes.DUMMY_RECIPES)
+                .appearanceBlock(GTBlocks.CASING_TUNGSTENSTEEL_ROBUST)
+                .pattern(VpHand::pattern)
+                .shapeInfos(VpHand::preview)
+                .workableCasingModel(GTCEu.id("block/casings/solid/machine_casing_robust_tungstensteel"),
+                        SkufAddon.id("block/multiblock/vashche_pohuy"))
+                .tooltips(Component.translatable("skufaddon.vp.lore"),
+                        Component.translatable("skufaddon.vp.lore_end"),
+                        Component.translatable("skufaddon.vp.tier_hint"),
+                        Component.translatable("skufaddon.vp.channels"),
+                        Component.translatable("skufaddon.vp.cost"),
+                        Component.translatable("skufaddon.vp.scaling"))
+                .register();
     }
 
     private static void initSkufizator() {

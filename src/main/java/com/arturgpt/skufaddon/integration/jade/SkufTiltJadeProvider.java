@@ -1,6 +1,8 @@
 package com.arturgpt.skufaddon.integration.jade;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpController;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpRelay;
 import com.arturgpt.skufaddon.common.machine.singleblock.tilt.SkufTiltRecipeLogic;
 
 import com.gregtechceu.gtceu.api.blockentity.MetaMachineBlockEntity;
@@ -17,6 +19,8 @@ import snownee.jade.api.IBlockComponentProvider;
 import snownee.jade.api.IServerDataProvider;
 import snownee.jade.api.ITooltip;
 import snownee.jade.api.config.IPluginConfig;
+
+import java.util.ArrayList;
 
 /**
  * Sole Jade source for tilt status (voltage / mode). Kept off RecipeLogic fancy
@@ -42,14 +46,17 @@ public class SkufTiltJadeProvider implements IBlockComponentProvider, IServerDat
             return;
         }
         MetaMachine machine = mmbe.getMetaMachine();
-        if (!(machine instanceof WorkableTieredMachine workable)) {
-            return;
-        }
-        if (!(workable.getRecipeLogic() instanceof SkufTiltRecipeLogic tiltLogic)) {
-            return;
-        }
-
-        var lines = tiltLogic.getTiltStatusTooltip();
+        var lines = new ArrayList<Component>();
+        if (machine instanceof VpController vp) {
+            vp.describe(lines);
+        } else if (machine instanceof VpRelay relay) {
+            relay.describe(lines);
+        } else if (machine instanceof WorkableTieredMachine workable &&
+                workable.getRecipeLogic() instanceof SkufTiltRecipeLogic tiltLogic) {
+                    lines.addAll(tiltLogic.getTiltStatusTooltip());
+                } else {
+                    return;
+                }
         data.putBoolean(KEY_HAS_TILT, true);
         data.putInt(KEY_LINE_COUNT, lines.size());
         for (int i = 0; i < lines.size(); i++) {

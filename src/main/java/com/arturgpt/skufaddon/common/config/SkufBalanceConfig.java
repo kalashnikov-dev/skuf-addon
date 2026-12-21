@@ -9,6 +9,7 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class SkufBalanceConfig {
 
     public static final ForgeConfigSpec SPEC;
+    public static final ForgeConfigSpec.IntValue VP_IV_RELAY_EUT;
 
     // --- TILT MECHANICS ---
     public static final ForgeConfigSpec.IntValue MAX_TILT_LEVEL;
@@ -197,6 +198,13 @@ public final class SkufBalanceConfig {
                 .comment(
                         "Blocks of radiation beyond each extreme face of the formed multiblock (N/S/E/W/up/down). Default: 7")
                 .defineInRange("hazardLocalRadius", 7, 0, 64);
+        builder.pop();
+
+        builder.push("vp");
+        VP_IV_RELAY_EUT = builder
+                .comment("EU/t per enabled, connected relay on IV. Tower base = 4 times this value.",
+                        "Both double each tier. Channel limits IV through UHV: 4, 8, 12, 20, 32.")
+                .defineInRange("ivRelayEUt", 64, 1, 1024);
         builder.pop();
 
         SPEC = builder.build();

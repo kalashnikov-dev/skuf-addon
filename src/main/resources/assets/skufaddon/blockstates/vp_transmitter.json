@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "active=false": {
+      "model": "skufaddon:block/vp_transmitter"
+    },
+    "active=true": {
+      "model": "skufaddon:block/vp_transmitter_active"
+    }
+  }
+}
