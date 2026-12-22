@@ -27,6 +27,8 @@ def chapter_graph(keys):
         for dep in Q[key].get("deps", []):
             source = BY_ID[dep]
             arrow = "-->" if source in keys else "-.->"
+            if Q[key].get("any_dependency"):
+                arrow += "|или|"
             graph.append(f"  {source} {arrow} {key}")
     return "\n".join(graph + ["```"])
 
