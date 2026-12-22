@@ -5,15 +5,22 @@ import com.arturgpt.skufaddon.SkufAddon;
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.capability.recipe.FluidRecipeCapability;
 import com.gregtechceu.gtceu.api.capability.recipe.ItemRecipeCapability;
+import com.gregtechceu.gtceu.api.data.chemical.ChemicalHelper;
+import com.gregtechceu.gtceu.api.data.tag.TagPrefix;
 import com.gregtechceu.gtceu.api.recipe.GTRecipe;
 import com.gregtechceu.gtceu.api.recipe.ingredient.FluidIngredient;
+import com.gregtechceu.gtceu.api.recipe.ingredient.SizedIngredient;
+import com.gregtechceu.gtceu.common.data.GTItems;
+import com.gregtechceu.gtceu.common.data.GTMaterials;
 
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraftforge.fluids.FluidStack;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -43,8 +50,6 @@ public final class SkufRecipesGameTest {
                 "gtceu:assembler/vp_transmitter",
                 "gtceu:assembler/vp_casing_batch",
                 "gtceu:assembler/vp_synchronizer",
-                "gtceu:chemical_reactor/circuit_2_craft_lyudskaya_board",
-                "gtceu:chemical_reactor/circuit_3_craft_zapizdosh_mainframe",
                 "gtceu:macerator/repair_burnt_cable_debris",
                 "gtceu:centrifuge/centrifuge_burnt_cable_debris",
                 "gtceu:autoclave/compress_vibe_singularity");
@@ -118,6 +123,84 @@ public final class SkufRecipesGameTest {
                 .<Object>map(c -> ((FluidIngredient) c.getContent()).getStacks()[0]).toList();
         return gt.recipeType.db().find(Map.of(ItemRecipeCapability.CAP, items, FluidRecipeCapability.CAP, fluids),
                 candidate -> candidate.getId().equals(gt.getId())) != null;
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 40)
+    public static void boardProgression(GameTestHelper helper) {
+        var manager = helper.getLevel().getServer().getRecipeManager();
+        // Both early fluids must be available before the MV distillery and the vibe stabilizer.
+        requireRecipe(helper, manager, GTValues.LV, "centrifuge/condense_sweat");
+        requireRecipe(helper, manager, GTValues.LV, "mixer/jizhnyak_from_normie");
+        for (String old : List.of("circuit_1_craft_dodik_board", "circuit_2_craft_lyudskaya_board",
+                "circuit_3_craft_zapizdosh_mainframe")) {
+            if (manager.byKey(new ResourceLocation("gtceu", "chemical_reactor/" + old)).isPresent())
+                helper.fail("Obsolete chemical shortcut: " + old);
+        }
+        checkBoard(helper, manager, GTValues.LV, "assembler/circuit_1_craft_dodik_board",
+                SkufItems.DODIK_CIRCUIT_BASIC.asStack(), SkufMaterials.sweat.getFluid(200),
+                ChemicalHelper.get(TagPrefix.plate, SkufMaterials.honestSteel),
+                ChemicalHelper.get(TagPrefix.wireGtSingle, GTMaterials.Copper, 2), GTItems.RESISTOR.asStack(2));
+        checkBoard(helper, manager, GTValues.LV, "circuit_assembler/dodik_board_batch",
+                SkufItems.DODIK_CIRCUIT_BASIC.asStack(4), SkufMaterials.condensedSweat.getFluid(250),
+                ChemicalHelper.get(TagPrefix.plate, SkufMaterials.honestSteel, 2),
+                ChemicalHelper.get(TagPrefix.wireFine, GTMaterials.Copper, 4), GTItems.RESISTOR.asStack(4));
+        checkBoard(helper, manager, GTValues.MV, "assembler/circuit_2_craft_lyudskaya_board",
+                SkufItems.DODIK_CIRCUIT_ADVANCED.asStack(), SkufMaterials.jizhnyak.getFluid(250),
+                SkufItems.DODIK_CIRCUIT_BASIC.asStack(2), ChemicalHelper.get(TagPrefix.plate, SkufMaterials.pokhuit),
+                GTItems.DIODE.asStack(2));
+        checkBoard(helper, manager, GTValues.MV, "circuit_assembler/lyudskaya_board_batch",
+                SkufItems.DODIK_CIRCUIT_ADVANCED.asStack(2), SkufMaterials.stabilizedVibe.getFluid(250),
+                SkufItems.DODIK_CIRCUIT_BASIC.asStack(2), ChemicalHelper.get(TagPrefix.plate, SkufMaterials.pokhuit, 2),
+                GTItems.DIODE.asStack(2));
+        var hv = new ItemStack[] { SkufItems.DODIK_CIRCUIT_ADVANCED.asStack(2),
+                ChemicalHelper.get(TagPrefix.plate, SkufMaterials.crystallizedDodikSweat, 2),
+                GTItems.TRANSISTOR.asStack(4) };
+        checkBoard(helper, manager, GTValues.HV, "assembler/circuit_3_craft_zapizdosh_mainframe",
+                SkufItems.DODIK_CIRCUIT_EXTREME.asStack(), SkufMaterials.condensedSweat.getFluid(500), hv);
+        checkBoard(helper, manager, GTValues.HV, "circuit_assembler/zapizdosh_mainframe_batch",
+                SkufItems.DODIK_CIRCUIT_EXTREME.asStack(2), SkufMaterials.hiddenSweat.getFluid(500), hv);
+        var ev = new ItemStack[] { SkufItems.DODIK_CIRCUIT_EXTREME.asStack(),
+                SkufItems.CHARRED_DEVELOPER_CIRCUIT.asStack(),
+                ChemicalHelper.get(TagPrefix.gem, SkufMaterials.correctMatter),
+                GTItems.RANDOM_ACCESS_MEMORY.asStack(2) };
+        checkBoard(helper, manager, GTValues.EV, "assembler/craft_correct_developer_schematic",
+                SkufItems.CORRECT_DEVELOPER_SCHEMATIC.asStack(), SkufMaterials.stabilizedVibe.getFluid(500), ev);
+        checkBoard(helper, manager, GTValues.EV, "circuit_assembler/correct_developer_schematic_batch",
+                SkufItems.CORRECT_DEVELOPER_SCHEMATIC.asStack(2), SkufMaterials.warmVibeSteam.getFluid(1000), ev);
+        var iv = new ItemStack[] { SkufItems.CORRECT_DEVELOPER_SCHEMATIC.asStack(2),
+                SkufItems.MYPOSHKO_SCRIPT.asStack(),
+                ChemicalHelper.get(TagPrefix.plate, SkufMaterials.honestSteel, 8),
+                ChemicalHelper.get(TagPrefix.gem, SkufMaterials.correctMatter, 4),
+                GTItems.RANDOM_ACCESS_MEMORY.asStack(8) };
+        checkBoard(helper, manager, GTValues.IV, "assembler/craft_arturian_mainframe",
+                SkufItems.ARTURIAN_MAINFRAME.asStack(), SkufMaterials.stabilizedVibe.getFluid(2000), iv);
+        checkBoard(helper, manager, GTValues.IV, "circuit_assembler/arturian_mainframe_batch",
+                SkufItems.ARTURIAN_MAINFRAME.asStack(2), SkufMaterials.coolantOfDenial.getFluid(1000), iv);
+        helper.succeed();
+    }
+
+    private static void checkBoard(GameTestHelper helper, RecipeManager manager, int tier, String key,
+                                   ItemStack output, FluidStack fluid, ItemStack... parts) {
+        var gt = requireRecipe(helper, manager, tier, key);
+        var inputs = gt.getInputContents(ItemRecipeCapability.CAP);
+        var fluids = gt.getInputContents(FluidRecipeCapability.CAP);
+        var outputs = gt.getOutputContents(ItemRecipeCapability.CAP);
+        if (inputs.size() != parts.length || fluids.size() != 1 || outputs.size() != 1 ||
+                gt.getInputEUt().getTotalEU() != GTValues.VA[tier])
+            helper.fail("Wrong slots or EU/t: " + key);
+        for (var part : parts) {
+            if (inputs.stream().noneMatch(c -> matches((Ingredient) c.getContent(), part)))
+                helper.fail("Missing " + part + " in " + key);
+        }
+        var liquid = (FluidIngredient) fluids.get(0).getContent();
+        if (!liquid.test(fluid) || liquid.getAmount() != fluid.getAmount() ||
+                !matches((Ingredient) outputs.get(0).getContent(), output))
+            helper.fail("Wrong fluid or yield: " + key);
+    }
+
+    private static boolean matches(Ingredient ingredient, ItemStack stack) {
+        int count = ingredient instanceof SizedIngredient sized ? sized.getAmount() : 1;
+        return stack.getCount() == count && ingredient.test(stack);
     }
 
     @GameTest(template = "empty_5x5", timeoutTicks = 40)

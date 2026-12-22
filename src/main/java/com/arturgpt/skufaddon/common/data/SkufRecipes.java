@@ -222,37 +222,85 @@ public class SkufRecipes {
                 .save(provider);
     }
 
-    // SKU-47: 3 tiered circuit boards — Dodik → Lyudskaya → Zapizdosh
+    // SKU-47: tiered boards and mainframes
     private static void circuitsChain(Consumer<FinishedRecipe> provider) {
-        // LV: 2 honest steel plates + 200 mB sweat, circuit 1.
-        GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("circuit_1_craft_dodik_board")
-                .inputItems(plate, SkufMaterials.honestSteel, 2)
+        // The first board predates all Skuf machines. Sweat doubles as the solder.
+        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("circuit_1_craft_dodik_board")
+                .inputItems(plate, SkufMaterials.honestSteel)
+                .inputItems(wireGtSingle, GTMaterials.Copper, 2)
+                .inputItems(CustomTags.RESISTORS, 2)
                 .inputFluids(SkufMaterials.sweat.getFluid(200))
-                .circuitMeta(1)
                 .outputItems(SkufItems.DODIK_CIRCUIT_BASIC)
-                .duration(200)
+                .duration(160)
                 .EUt(GTValues.VA[GTValues.LV])
                 .save(provider);
 
-        // MV: dodik_circuit_advanced from 2x dodik_circuit_basic + 2x pokhuitPlate
-        // (CHEMICAL_RECIPES supports max 2 item inputs — no circuit needed, unique inputs)
-        GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("circuit_2_craft_lyudskaya_board")
+        GTRecipeTypes.CIRCUIT_ASSEMBLER_RECIPES.recipeBuilder("dodik_board_batch")
+                .inputItems(plate, SkufMaterials.honestSteel, 2)
+                .inputItems(wireFine, GTMaterials.Copper, 4)
+                .inputItems(CustomTags.RESISTORS, 4)
+                .inputFluids(SkufMaterials.condensedSweat.getFluid(250))
+                .outputItems(SkufItems.DODIK_CIRCUIT_BASIC, 4)
+                .duration(320)
+                .EUt(GTValues.VA[GTValues.LV])
+                .save(provider);
+
+        // The first MV boards build the distillery and stabilizer. Only the batch can require vibe.
+        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("circuit_2_craft_lyudskaya_board")
+                .inputItems(SkufItems.DODIK_CIRCUIT_BASIC, 2)
+                .inputItems(plate, SkufMaterials.pokhuit)
+                .inputItems(CustomTags.DIODES, 2)
+                .inputFluids(SkufMaterials.jizhnyak.getFluid(250))
+                .outputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
+                .duration(200)
+                .EUt(GTValues.VA[GTValues.MV])
+                .save(provider);
+
+        GTRecipeTypes.CIRCUIT_ASSEMBLER_RECIPES.recipeBuilder("lyudskaya_board_batch")
                 .inputItems(SkufItems.DODIK_CIRCUIT_BASIC, 2)
                 .inputItems(plate, SkufMaterials.pokhuit, 2)
-                .outputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
+                .inputItems(CustomTags.DIODES, 2)
+                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(250))
+                .outputItems(SkufItems.DODIK_CIRCUIT_ADVANCED, 2)
                 .duration(240)
                 .EUt(GTValues.VA[GTValues.MV])
                 .save(provider);
 
-        // HV: dodik_circuit_extreme from 2x dodik_circuit_advanced + 2x crystallizedDodikSweatPlate
-        // (CHEMICAL_RECIPES supports max 2 item inputs — no circuit needed, unique inputs)
-        GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("circuit_3_craft_zapizdosh_mainframe")
-                .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED, 2)
-                .inputItems(plate, SkufMaterials.crystallizedDodikSweat, 2)
-                .outputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
-                .duration(300)
-                .EUt(GTValues.VA[GTValues.HV])
-                .save(provider);
+        // From HV onward the same parts yield a second board with a dedicated process fluid.
+        // Hidden sweat and sauna steam are optional: neither gates the machines that produce them.
+        for (boolean batch : new boolean[] { false, true }) {
+            var machine = batch ? GTRecipeTypes.CIRCUIT_ASSEMBLER_RECIPES : GTRecipeTypes.ASSEMBLER_RECIPES;
+            int count = batch ? 2 : 1;
+
+            machine.recipeBuilder(batch ? "zapizdosh_mainframe_batch" : "circuit_3_craft_zapizdosh_mainframe")
+                    .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED, 2)
+                    .inputItems(plate, SkufMaterials.crystallizedDodikSweat, 2)
+                    .inputItems(CustomTags.TRANSISTORS, 4)
+                    .inputFluids((batch ? SkufMaterials.hiddenSweat : SkufMaterials.condensedSweat).getFluid(500))
+                    .outputItems(SkufItems.DODIK_CIRCUIT_EXTREME, count)
+                    .duration(batch ? 400 : 300).EUt(GTValues.VA[GTValues.HV]).save(provider);
+
+            machine.recipeBuilder(batch ? "correct_developer_schematic_batch" : "craft_correct_developer_schematic")
+                    .inputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
+                    .inputItems(SkufItems.CHARRED_DEVELOPER_CIRCUIT)
+                    .inputItems(gem, SkufMaterials.correctMatter)
+                    .inputItems(GTItems.RANDOM_ACCESS_MEMORY, 2)
+                    .inputFluids(batch ? SkufMaterials.warmVibeSteam.getFluid(1000) :
+                            SkufMaterials.stabilizedVibe.getFluid(500))
+                    .outputItems(SkufItems.CORRECT_DEVELOPER_SCHEMATIC, count)
+                    .duration(batch ? 480 : 360).EUt(GTValues.VA[GTValues.EV]).save(provider);
+
+            machine.recipeBuilder(batch ? "arturian_mainframe_batch" : "craft_arturian_mainframe")
+                    .inputItems(SkufItems.CORRECT_DEVELOPER_SCHEMATIC, 2)
+                    .inputItems(SkufItems.MYPOSHKO_SCRIPT)
+                    .inputItems(plate, SkufMaterials.honestSteel, 8)
+                    .inputItems(gem, SkufMaterials.correctMatter, 4)
+                    .inputItems(GTItems.RANDOM_ACCESS_MEMORY, 8)
+                    .inputFluids(batch ? SkufMaterials.coolantOfDenial.getFluid(1000) :
+                            SkufMaterials.stabilizedVibe.getFluid(2000))
+                    .outputItems(SkufItems.ARTURIAN_MAINFRAME, count)
+                    .duration(batch ? 800 : 600).EUt(GTValues.VA[GTValues.IV]).save(provider);
+        }
     }
 
     private static void machineCrafting(Consumer<FinishedRecipe> provider) {
@@ -840,16 +888,6 @@ public class SkufRecipes {
                 .EUt(GTValues.VA[GTValues.EV])
                 .save(provider);
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_correct_developer_schematic")
-                .inputItems(SkufItems.CHARRED_DEVELOPER_CIRCUIT)
-                .inputItems(gem, SkufMaterials.correctMatter, 1)
-                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(500))
-                .circuitMeta(11)
-                .outputItems(SkufItems.CORRECT_DEVELOPER_SCHEMATIC)
-                .duration(300)
-                .EUt(GTValues.VA[GTValues.EV])
-                .save(provider);
-
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_absolute_pohuit")
                 .inputItems(SkufItems.PRAVILNAYA_VESH)
                 .inputItems(dust, SkufMaterials.uralIsotope, 2)
@@ -869,17 +907,6 @@ public class SkufRecipes {
                 .outputItems(SkufItems.CORRECT_MATTER_MICROCAPSULE)
                 .duration(200)
                 .EUt(1920)
-                .save(provider);
-
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_arturian_mainframe")
-                .inputItems(plate, SkufMaterials.honestSteel, 8)
-                .inputItems(gem, SkufMaterials.correctMatter, 4)
-                .inputItems(SkufItems.MYPOSHKO_SCRIPT)
-                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(2000))
-                .circuitMeta(14)
-                .outputItems(SkufItems.ARTURIAN_MAINFRAME)
-                .duration(800)
-                .EUt(GTValues.VA[GTValues.IV])
                 .save(provider);
 
         // SKU-74: compress_vibe_singularity (AUTOCLAVE_RECIPES accepts 1 fluid input — matches quest 8.1)
