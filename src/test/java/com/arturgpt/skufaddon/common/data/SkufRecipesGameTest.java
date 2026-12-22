@@ -12,6 +12,7 @@ import com.gregtechceu.gtceu.api.recipe.ingredient.FluidIngredient;
 import com.gregtechceu.gtceu.api.recipe.ingredient.SizedIngredient;
 import com.gregtechceu.gtceu.common.data.GTItems;
 import com.gregtechceu.gtceu.common.data.GTMaterials;
+import com.gregtechceu.gtceu.data.recipe.CustomTags;
 
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -203,6 +204,26 @@ public final class SkufRecipesGameTest {
         return stack.getCount() == count && ingredient.test(stack);
     }
 
+    private static void checkTiltBoard(GameTestHelper helper, Recipe<?> recipe, int tier) {
+        var boards = List.of(SkufItems.DODIK_CIRCUIT_BASIC, SkufItems.DODIK_CIRCUIT_ADVANCED,
+                SkufItems.DODIK_CIRCUIT_EXTREME, SkufItems.CORRECT_DEVELOPER_SCHEMATIC, SkufItems.ARTURIAN_MAINFRAME);
+        var expected = boards.get(tier - GTValues.LV).asStack();
+        List<Ingredient> inputs = recipe instanceof GTRecipe gt ?
+                gt.getInputContents(ItemRecipeCapability.CAP).stream().map(c -> (Ingredient) c.getContent()).toList() :
+                recipe.getIngredients();
+        int found = 0;
+        for (Ingredient input : inputs) {
+            if (matches(input, expected)) found++;
+            for (ItemStack choice : input.getItems()) {
+                if (choice.is(expected.getItem())) continue;
+                if (choice.is(CustomTags.CIRCUITS) || boards.stream().anyMatch(b -> choice.is(b.get()))) {
+                    helper.fail("Unexpected circuit in " + recipe.getId() + ": " + choice);
+                }
+            }
+        }
+        if (found != 1) helper.fail("Expected one " + expected + " in " + recipe.getId());
+    }
+
     @GameTest(template = "empty_5x5", timeoutTicks = 40)
     public static void productionLinesThroughIV(GameTestHelper helper) {
         var manager = helper.getLevel().getServer().getRecipeManager();
@@ -218,6 +239,34 @@ public final class SkufRecipesGameTest {
                 if (!SkufAddon.id(name + "_" + model).equals(ForgeRegistries.ITEMS.getKey(product.getItem()))) {
                     helper.fail("Wrong model from " + gt.getId());
                 }
+                if (!model.equals("smoldering_pukan")) {
+                    checkTiltBoard(helper, gt, tier);
+                    int slots = tier >= GTValues.EV ? 5 : 6;
+                    if (gt.getInputContents(ItemRecipeCapability.CAP).size() != slots ||
+                            gt.getInputContents(FluidRecipeCapability.CAP).size() != (tier == GTValues.LV ? 0 : 1)) {
+                        helper.fail("Incomplete machine inputs: " + gt.getId());
+                    }
+                }
+            }
+        }
+        for (String model : List.of("normis_filtration", "cnc", "pot_distillery", "vibe_stabilizer")) {
+            var id = new ResourceLocation("gtceu", "shaped/machine_" + model + "_lv");
+            var bench = manager.byKey(id).orElseThrow();
+            checkTiltBoard(helper, bench, GTValues.LV);
+            var result = bench.getResultItem(helper.getLevel().registryAccess());
+            String family = ForgeRegistries.ITEMS.getKey(result.getItem()).getPath().substring("lv_".length());
+            var assembler = requireRecipe(helper, manager, GTValues.LV, "assembler/craft_" + family);
+            var parts = new java.util.ArrayList<>(bench.getIngredients().stream().filter(i -> !i.isEmpty()).toList());
+            for (var input : assembler.getInputContents(ItemRecipeCapability.CAP)) {
+                var part = (Ingredient) input.getContent();
+                int count = part instanceof SizedIngredient sized ? sized.getAmount() : 1;
+                for (int i = 0; i < count; i++) {
+                    parts.remove(parts.stream().filter(p -> p.test(part.getItems()[0])).findFirst().orElseThrow());
+                }
+            }
+            if (parts.size() != 1 ||
+                    !parts.get(0).test(ChemicalHelper.get(TagPrefix.cableGtSingle, SkufMaterials.honestSteel))) {
+                helper.fail("LV bench should cost one additional cable: " + id);
             }
         }
 

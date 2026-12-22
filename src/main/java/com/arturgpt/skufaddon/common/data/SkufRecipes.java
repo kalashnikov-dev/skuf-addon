@@ -14,6 +14,7 @@ import com.gregtechceu.gtceu.data.recipe.VanillaRecipeHelper;
 import com.gregtechceu.gtceu.data.recipe.builder.GTRecipeBuilder;
 
 import net.minecraft.data.recipes.FinishedRecipe;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import java.util.function.Consumer;
@@ -73,8 +74,7 @@ public class SkufRecipes {
         var fluid = iv ? SkufMaterials.coolantOfDenial : SkufMaterials.stabilizedVibe;
         return GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_" + family + (iv ? "_iv" : "_ev"))
                 .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[tier].asStack())
-                .inputItems(iv ? CustomTags.IV_CIRCUITS : CustomTags.EV_CIRCUITS)
-                .inputItems(iv ? SkufItems.CORRECT_DEVELOPER_SCHEMATIC : SkufItems.DODIK_CIRCUIT_EXTREME)
+                .inputItems(iv ? SkufItems.ARTURIAN_MAINFRAME : SkufItems.CORRECT_DEVELOPER_SCHEMATIC)
                 .inputItems(cableGtSingle, iv ? GTMaterials.Tungsten : GTMaterials.Aluminium, 2)
                 .inputFluids(fluid.getFluid(500))
                 .duration(300).EUt(GTValues.VA[tier]);
@@ -386,130 +386,87 @@ public class SkufRecipes {
                 .EUt(GTValues.VA[GTValues.UHV])
                 .save(provider);
 
-        // ── LV Machines: dodik_circuit_basic + honestSteel cable ──────────────
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_normis_filtration_machine")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack())
-                .inputItems(dust, SkufMaterials.normieDust, 2)
-                .inputItems(SkufItems.DODIK_CIRCUIT_BASIC)
-                .inputItems(cableGtSingle, SkufMaterials.honestSteel)
-                .outputItems(SkufSingleblockMachines.NORMIS_FILTRATION_MACHINE[GTValues.LV].asStack())
-                .duration(200)
-                .EUt(30)
-                .save(provider);
+        // LV uses the same working parts at the bench and in the assembler.
+        starterMachine(provider, "normis_filtration_machine", "normis_filtration", "PCP", " DS",
+                SkufSingleblockMachines.NORMIS_FILTRATION_MACHINE[GTValues.LV].asStack(),
+                GTItems.ELECTRIC_PUMP_LV.asStack(), ChemicalHelper.get(dust, SkufMaterials.normieDust),
+                new ItemStack(Items.PAPER));
+        starterMachine(provider, "cnc_machine", "cnc", " DC", "PSP",
+                SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].asStack(),
+                GTItems.ELECTRIC_MOTOR_LV.asStack(), SkufItems.CNC_BIT.asStack(),
+                ChemicalHelper.get(rod, SkufMaterials.honestSteel));
+        starterMachine(provider, "pot_distillery", "pot_distillery", " CD", "PSP",
+                SkufSingleblockMachines.POT_DISTILLERY[GTValues.LV].asStack(),
+                new ItemStack(Items.GLASS), ChemicalHelper.get(frameGt, SkufMaterials.skufit),
+                ChemicalHelper.get(plate, GTMaterials.Copper));
+        starterMachine(provider, "vibe_stabilizer", "vibe_stabilizer", "PDP", " CS",
+                SkufSingleblockMachines.VIBE_STABILIZER[GTValues.LV].asStack(),
+                new ItemStack(Items.NOTE_BLOCK), ChemicalHelper.get(frameGt, SkufMaterials.skufit),
+                new ItemStack(Items.REDSTONE));
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_cnc_machine")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack())
-                .inputItems(SkufItems.CNC_BIT, 2)
-                .inputItems(SkufItems.DODIK_CIRCUIT_BASIC)
-                .inputItems(cableGtSingle, SkufMaterials.honestSteel)
-                .outputItems(SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].asStack())
-                .duration(200)
-                .EUt(30)
-                .save(provider);
-
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_pot_distillery")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack())
-                .inputItems(frameGt, SkufMaterials.skufit)
-                .inputItems(SkufItems.DODIK_CIRCUIT_BASIC)
-                .inputItems(cableGtSingle, SkufMaterials.honestSteel)
-                .outputItems(SkufSingleblockMachines.POT_DISTILLERY[GTValues.LV].asStack())
-                .duration(200)
-                .EUt(30)
-                .save(provider);
-
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_vibe_stabilizer")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack())
-                .inputItems(frameGt, SkufMaterials.pokhuit)
-                .inputItems(SkufItems.DODIK_CIRCUIT_BASIC)
-                .inputItems(cableGtSingle, SkufMaterials.honestSteel)
-                .outputItems(SkufSingleblockMachines.VIBE_STABILIZER[GTValues.LV].asStack())
-                .duration(200)
-                .EUt(30)
-                .save(provider);
-
-        // ── MV: dodik_circuit_advanced + pokhuit cable ────────────────────────
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_normis_filtration_machine_mv")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.MV].asStack())
-                .inputItems(dust, SkufMaterials.normieDust, 2)
-                .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
-                .inputItems(cableGtSingle, SkufMaterials.pokhuit)
+        workshopMachine("normis_filtration_machine", GTValues.MV)
+                .inputItems(GTItems.ELECTRIC_PUMP_MV)
+                .inputItems(dust, SkufMaterials.normieDust, 4)
+                .inputItems(Items.PAPER, 2)
+                .inputFluids(SkufMaterials.sweat.getFluid(250))
                 .outputItems(SkufSingleblockMachines.NORMIS_FILTRATION_MACHINE[GTValues.MV].asStack())
-                .duration(200)
-                .EUt(120)
-                .save(provider);
+                .duration(200).save(provider);
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_cnc_machine_mv")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.MV].asStack())
-                .inputItems(SkufItems.CNC_BIT, 2)
-                .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
-                .inputItems(cableGtSingle, SkufMaterials.pokhuit)
+        workshopMachine("cnc_machine", GTValues.MV)
+                .inputItems(GTItems.ELECTRIC_MOTOR_MV)
+                .inputItems(SkufItems.CNC_CUTTER)
+                .inputItems(rod, SkufMaterials.pokhuit, 2)
+                .inputFluids(SkufMaterials.sweat.getFluid(250))
                 .outputItems(SkufSingleblockMachines.CNC_MACHINE[GTValues.MV].asStack())
-                .duration(200)
-                .EUt(120)
-                .save(provider);
+                .duration(200).save(provider);
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_pot_distillery_mv")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.MV].asStack())
+        workshopMachine("pot_distillery", GTValues.MV)
+                .inputItems(GTItems.ELECTRIC_PUMP_MV)
                 .inputItems(frameGt, SkufMaterials.skufit)
-                .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
-                .inputItems(cableGtSingle, SkufMaterials.pokhuit)
+                .inputItems(plate, GTMaterials.Copper, 4)
+                .inputFluids(SkufMaterials.jizhnyak.getFluid(500))
                 .outputItems(SkufSingleblockMachines.POT_DISTILLERY[GTValues.MV].asStack())
-                .duration(200)
-                .EUt(120)
-                .save(provider);
+                .duration(200).save(provider);
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_vibe_stabilizer_mv")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.MV].asStack())
+        workshopMachine("vibe_stabilizer", GTValues.MV)
+                .inputItems(Items.NOTE_BLOCK)
+                .inputItems(SkufItems.CAPACITOR)
                 .inputItems(plate, SkufMaterials.correctMatter)
-                .inputItems(frameGt, SkufMaterials.pokhuit)
-                .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
-                .inputItems(cableGtSingle, SkufMaterials.pokhuit)
+                .inputFluids(SkufMaterials.sweat.getFluid(500))
                 .outputItems(SkufSingleblockMachines.VIBE_STABILIZER[GTValues.MV].asStack())
-                .duration(600)
-                .EUt(120)
-                .save(provider);
+                .duration(600).save(provider);
 
-        // ── HV: dodik_circuit_extreme + crystallizedDodikSweat cable ──────────
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_normis_filtration_machine_hv")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.HV].asStack())
-                .inputItems(dust, SkufMaterials.normieDust, 2)
-                .inputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
-                .inputItems(cableGtSingle, SkufMaterials.crystallizedDodikSweat)
+        workshopMachine("normis_filtration_machine", GTValues.HV)
+                .inputItems(GTItems.ELECTRIC_PUMP_HV)
+                .inputItems(dust, SkufMaterials.normieDust, 4)
+                .inputItems(dust, SkufMaterials.slagIgnore)
+                .inputFluids(SkufMaterials.condensedSweat.getFluid(250))
                 .outputItems(SkufSingleblockMachines.NORMIS_FILTRATION_MACHINE[GTValues.HV].asStack())
-                .duration(200)
-                .EUt(480)
-                .save(provider);
+                .duration(200).save(provider);
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_cnc_machine_hv")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.HV].asStack())
-                .inputItems(SkufItems.CNC_BIT, 2)
-                .inputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
-                .inputItems(cableGtSingle, SkufMaterials.crystallizedDodikSweat)
+        workshopMachine("cnc_machine", GTValues.HV)
+                .inputItems(GTItems.ELECTRIC_MOTOR_HV)
+                .inputItems(SkufItems.CNC_CUTTER)
+                .inputItems(SkufItems.MYPOSHKO_SCRIPT)
+                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(250))
                 .outputItems(SkufSingleblockMachines.CNC_MACHINE[GTValues.HV].asStack())
-                .duration(200)
-                .EUt(480)
-                .save(provider);
+                .duration(200).save(provider);
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_pot_distillery_hv")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.HV].asStack())
-                .inputItems(frameGt, SkufMaterials.skufit)
-                .inputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
-                .inputItems(cableGtSingle, SkufMaterials.crystallizedDodikSweat)
+        workshopMachine("pot_distillery", GTValues.HV)
+                .inputItems(GTItems.ELECTRIC_PUMP_HV)
+                .inputItems(frameGt, SkufMaterials.skufit, 2)
+                .inputItems(Items.GLASS, 2)
+                .inputFluids(SkufMaterials.denseJizhnyak.getFluid(500))
                 .outputItems(SkufSingleblockMachines.POT_DISTILLERY[GTValues.HV].asStack())
-                .duration(200)
-                .EUt(480)
-                .save(provider);
+                .duration(200).save(provider);
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_vibe_stabilizer_hv")
-                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.HV].asStack())
+        workshopMachine("vibe_stabilizer", GTValues.HV)
+                .inputItems(GTItems.SENSOR_HV)
+                .inputItems(SkufItems.BURNT_CAPACITOR)
                 .inputItems(plate, SkufMaterials.correctMatter)
-                .inputItems(frameGt, SkufMaterials.pokhuit)
-                .inputItems(SkufItems.DODIK_CIRCUIT_EXTREME)
-                .inputItems(cableGtSingle, SkufMaterials.crystallizedDodikSweat)
+                .inputFluids(SkufMaterials.stabilizedVibe.getFluid(500))
                 .outputItems(SkufSingleblockMachines.VIBE_STABILIZER[GTValues.HV].asStack())
-                .duration(600)
-                .EUt(480)
-                .save(provider);
+                .duration(600).save(provider);
 
         // Four panels per casing keep the shell affordable.
         GTRecipeTypes.MIXER_RECIPES.recipeBuilder("craft_proval_concrete")
@@ -1010,43 +967,32 @@ public class SkufRecipes {
                 SkufItems.CNC_BIT.asStack(),
                 "fR",
                 'R', ChemicalHelper.get(rod, SkufMaterials.honestSteel));
+    }
 
-        // ── LV Machines (Bootstrap only) ──────────────────────────────────────
-        // LV CNC Machine
-        VanillaRecipeHelper.addShapedRecipe(provider, true, "machine_cnc_lv",
-                SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].asStack(),
-                " C ", "BHB", " S ",
-                'C', SkufItems.DODIK_CIRCUIT_BASIC.asStack(),
-                'B', ChemicalHelper.get(cableGtSingle, SkufMaterials.honestSteel),
-                'H', SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack(),
-                'S', SkufItems.CNC_BIT.asStack());
+    // All bench layouts share the wired chassis. The assembler saves one cable.
+    private static void starterMachine(Consumer<FinishedRecipe> provider, String model, String benchId,
+                                       String top, String bottom,
+                                       ItemStack output, ItemStack drive, ItemStack core, ItemStack pair) {
+        var hull = SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack();
+        var board = SkufItems.DODIK_CIRCUIT_BASIC.asStack();
+        var cable = ChemicalHelper.get(cableGtSingle, SkufMaterials.honestSteel);
+        VanillaRecipeHelper.addShapedRecipe(provider, true, "machine_" + benchId + "_lv", output.copy(),
+                top, "BHB", bottom,
+                'P', pair.copy(), 'C', board.copy(), 'B', cable.copy(), 'H', hull.copy(),
+                'D', drive.copy(), 'S', core.copy());
+        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_" + model)
+                .inputItems(hull).inputItems(board).inputItems(cable)
+                .inputItems(drive).inputItems(core).inputItems(pair.copyWithCount(2))
+                .outputItems(output).duration(200).EUt(GTValues.VA[GTValues.LV]).save(provider);
+    }
 
-        // LV Normis Filtration
-        VanillaRecipeHelper.addShapedRecipe(provider, true, "machine_normis_filtration_lv",
-                SkufSingleblockMachines.NORMIS_FILTRATION_MACHINE[GTValues.LV].asStack(),
-                " C ", "BHB", " S ",
-                'C', SkufItems.DODIK_CIRCUIT_BASIC.asStack(),
-                'B', ChemicalHelper.get(cableGtSingle, SkufMaterials.honestSteel),
-                'H', SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack(),
-                'S', ChemicalHelper.get(dust, SkufMaterials.normieDust));
-
-        // LV Pot Distillery
-        VanillaRecipeHelper.addShapedRecipe(provider, true, "machine_pot_distillery_lv",
-                SkufSingleblockMachines.POT_DISTILLERY[GTValues.LV].asStack(),
-                " C ", "BHB", " S ",
-                'C', SkufItems.DODIK_CIRCUIT_BASIC.asStack(),
-                'B', ChemicalHelper.get(cableGtSingle, SkufMaterials.honestSteel),
-                'H', SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack(),
-                'S', ChemicalHelper.get(frameGt, SkufMaterials.skufit));
-
-        // LV Vibe Stabilizer
-        VanillaRecipeHelper.addShapedRecipe(provider, true, "machine_vibe_stabilizer_lv",
-                SkufSingleblockMachines.VIBE_STABILIZER[GTValues.LV].asStack(),
-                " C ", "BHB", " S ",
-                'C', SkufItems.DODIK_CIRCUIT_BASIC.asStack(),
-                'B', ChemicalHelper.get(cableGtSingle, SkufMaterials.honestSteel),
-                'H', SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack(),
-                'S', ChemicalHelper.get(frameGt, SkufMaterials.pokhuit));
+    private static GTRecipeBuilder workshopMachine(String model, int tier) {
+        boolean hv = tier == GTValues.HV;
+        return GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_" + model + (hv ? "_hv" : "_mv"))
+                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[tier].asStack())
+                .inputItems(hv ? SkufItems.DODIK_CIRCUIT_EXTREME : SkufItems.DODIK_CIRCUIT_ADVANCED)
+                .inputItems(cableGtSingle, hv ? SkufMaterials.crystallizedDodikSweat : SkufMaterials.pokhuit)
+                .EUt(GTValues.VA[tier]);
     }
 
     private static void skufizatorChain(Consumer<FinishedRecipe> provider) {
