@@ -20,6 +20,7 @@ OUT = os.path.join(os.path.dirname(__file__), "..", "quests")
 QDIR = os.path.join(OUT, "config", "ftbquests", "quests")
 CDIR = os.path.join(QDIR, "chapters")
 MID = "skufaddon"
+NODE_SPACING = 0.9  # Scale the layout around (0, 0) without shrinking the icons.
 
 def _full(iid):
     return iid if ":" in iid else f"{MID}:{iid}"
@@ -92,7 +93,9 @@ def emit_quest(q, quest_key):
         o.append('\t\ticon: "%s"' % _full(q["icon"]))
     shape = q.get("shape", "circle")
     size = q.get("size", 1.0)
-    o += [f'\t\tx: {q["x"]:.1f}d', f'\t\ty: {q["y"]:.1f}d', f'\t\tshape: "{shape}"', f'\t\tsize: {size:.1f}d']
+    x = round(q["x"] * NODE_SPACING, 2)
+    y = round(q["y"] * NODE_SPACING, 2)
+    o += [f'\t\tx: {x}d', f'\t\ty: {y}d', f'\t\tshape: "{shape}"', f'\t\tsize: {size:.1f}d']
     if q.get("desc"):
         o.append(f'\t\tdescription: {s_desc(q["desc"])}')
     if q.get("deps"):
