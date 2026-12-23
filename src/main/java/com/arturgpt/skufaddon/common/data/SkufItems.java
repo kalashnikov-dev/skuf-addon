@@ -11,6 +11,7 @@ import com.tterrag.registrate.util.entry.ItemEntry;
  * Standalone items that are not tied to the GregTech material system.
  * For material-based items (ingots, gears, bolts, etc.) use {@link SkufMaterials} instead.
  * Tiered hull-style blocks live in {@link SkufComponentMachines}.
+ * When adding or renaming an item, place its registry path in the matching group in SkufIndexOrder.buildRanks().
  */
 public class SkufItems {
 
@@ -42,6 +43,31 @@ public class SkufItems {
 
     public static ItemEntry<Item> DEMO;
     public static ItemEntry<VpSynchronizer> VP_SYNCHRONIZER;
+
+    public static ItemEntry<Item> MALYAVA_BOARD;
+    public static ItemEntry<Item> POSTIRONY_LENS;
+    public static ItemEntry<Item> UGAR_FOCUSER;
+    public static ItemEntry<Item> MEANING_STABILIZER;
+    public static ItemEntry<Item> OBSHCHAK_BOARD;
+    public static ItemEntry<Item> SHUKHER_DUST;
+    public static ItemEntry<Item> PRIME_RING;
+    public static ItemEntry<Item> SILENCE_EMITTER;
+    public static ItemEntry<Item> ZONING_CASSETTE;
+    public static ItemEntry<Item> SILENCE_IMPRINT;
+    public static ItemEntry<Item> BLAT_CIRCUIT;
+    public static ItemEntry<Item> LATRINE_SEDIMENT;
+    public static ItemEntry<Item> PRISON_BAR;
+    public static ItemEntry<Item> FACTORY_FRAME;
+    public static ItemEntry<Item> URAL_HEART;
+    public static ItemEntry<Item> SHIV_BLANK;
+    public static ItemEntry<Item> THIEVES_SEAL;
+    public static ItemEntry<Item> LAST_SHIFT_BOARD;
+    public static ItemEntry<Item> LAST_SHIFT_DUST;
+    public static ItemEntry<Item> PEACE_INGOT;
+    public static ItemEntry<Item> SETTLEMENT_CROWBAR;
+    public static ItemEntry<Item> BARBED_SPAN;
+    public static ItemEntry<Item> END_STABILIZER;
+    public static ItemEntry<Item> DEREVENSKIY_POKOY_SINGULARITY;
 
     public static void init() {
         VP_SYNCHRONIZER = SkufAddon.REGISTRATE.item("vp_synchronizer", VpSynchronizer::new).register();
@@ -127,6 +153,32 @@ public class SkufItems {
 
         DEMO = SkufAddon.REGISTRATE
                 .item("demo", Item::new)
+                .register();
+
+        MALYAVA_BOARD = SkufAddon.REGISTRATE.item("malyava_board", Item::new).register();
+        POSTIRONY_LENS = SkufAddon.REGISTRATE.item("postirony_lens", Item::new).register();
+        UGAR_FOCUSER = SkufAddon.REGISTRATE.item("ugar_focuser", Item::new).register();
+        MEANING_STABILIZER = SkufAddon.REGISTRATE.item("meaning_stabilizer", Item::new).register();
+        OBSHCHAK_BOARD = SkufAddon.REGISTRATE.item("obshchak_board", Item::new).register();
+        SHUKHER_DUST = SkufAddon.REGISTRATE.item("shukher_dust", Item::new).register();
+        PRIME_RING = SkufAddon.REGISTRATE.item("prime_ring", Item::new).register();
+        SILENCE_EMITTER = SkufAddon.REGISTRATE.item("silence_emitter", Item::new).register();
+        ZONING_CASSETTE = SkufAddon.REGISTRATE.item("zoning_cassette", Item::new).register();
+        SILENCE_IMPRINT = SkufAddon.REGISTRATE.item("silence_imprint", Item::new).register();
+        BLAT_CIRCUIT = SkufAddon.REGISTRATE.item("blat_circuit", Item::new).register();
+        LATRINE_SEDIMENT = SkufAddon.REGISTRATE.item("latrine_sediment", Item::new).register();
+        PRISON_BAR = SkufAddon.REGISTRATE.item("prison_bar", Item::new).register();
+        FACTORY_FRAME = SkufAddon.REGISTRATE.item("factory_frame", Item::new).register();
+        URAL_HEART = SkufAddon.REGISTRATE.item("ural_heart", Item::new).register();
+        SHIV_BLANK = SkufAddon.REGISTRATE.item("shiv_blank", Item::new).register();
+        THIEVES_SEAL = SkufAddon.REGISTRATE.item("thieves_seal", Item::new).register();
+        LAST_SHIFT_BOARD = SkufAddon.REGISTRATE.item("last_shift_board", Item::new).register();
+        LAST_SHIFT_DUST = SkufAddon.REGISTRATE.item("last_shift_dust", Item::new).register();
+        PEACE_INGOT = SkufAddon.REGISTRATE.item("peace_ingot", Item::new).register();
+        SETTLEMENT_CROWBAR = SkufAddon.REGISTRATE.item("settlement_crowbar", Item::new).register();
+        BARBED_SPAN = SkufAddon.REGISTRATE.item("barbed_span", Item::new).register();
+        END_STABILIZER = SkufAddon.REGISTRATE.item("end_stabilizer", Item::new).register();
+        DEREVENSKIY_POKOY_SINGULARITY = SkufAddon.REGISTRATE.item("derevenskiy_pokoy_singularity", Item::new)
                 .register();
     }
 }

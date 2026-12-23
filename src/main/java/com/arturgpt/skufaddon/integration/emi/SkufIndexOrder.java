@@ -19,7 +19,7 @@ final class SkufIndexOrder {
         for (T stack : index) {
             if (path.apply(stack) != null) ours.add(stack);
         }
-        ours.sort(Comparator.comparingInt(stack -> RANK.getOrDefault(path.apply(stack), Integer.MAX_VALUE)));
+        ours.sort(Comparator.comparingInt(stack -> rank(path.apply(stack))));
         var ordered = ours.iterator();
         var slots = index.listIterator();
         while (slots.hasNext() && ordered.hasNext()) {
@@ -27,6 +27,13 @@ final class SkufIndexOrder {
         }
     }
 
+    static int rank(String path) {
+        return RANK.getOrDefault(path, Integer.MAX_VALUE);
+    }
+
+    // Keep new registry paths in progression order within their group. Unranked paths fall to the end.
+    // Keep each machine family together, then hulls, multiblocks and boards. Extend the loops for GT forms,
+    // fluids and conductors so buckets stay separate from fluids and cables stay separate from wires.
     private static Map<String, Integer> buildRanks() {
         List<String> ids = new ArrayList<>();
         List<String> tiers = List.of("lv", "mv", "hv", "ev", "iv", "luv", "zpm", "uv", "uhv");
@@ -37,20 +44,28 @@ final class SkufIndexOrder {
         for (String tier : tiers) ids.add(tier + "_smoldering_pukan");
         ids.addAll(List.of("skufizator", "chelyabinsk_proval", "razbor_geympleya", "sauna_egora", "vashche_pohuy"));
         ids.addAll(List.of("dodik_circuit_1", "dodik_circuit_2", "dodik_circuit_3",
-                "correct_developer_schematic", "arturian_mainframe"));
+                "correct_developer_schematic", "arturian_mainframe",
+                "malyava_board", "obshchak_board", "blat_circuit", "last_shift_board"));
 
         ids.addAll(List.of("casing_proval_concrete", "block_broken_monitor", "egor_core", "casing_pohuit_reinforced",
                 "vp_transmitter", "vp_relay", "vp_synchronizer"));
         ids.addAll(List.of("cnc_bit", "cnc_cutter", "capacitor", "burnt_capacitor", "burnt_cable_debris",
                 "myposhko_script", "pravilnaya_vesh", "charred_developer_circuit", "demo", "normis_singularity",
-                "correct_matter_microcapsule", "antizoomer_core", "absolute_pohuit", "vibe_singularity",
-                "factory_order_core"));
+                "correct_matter_microcapsule", "antizoomer_core", "absolute_pohuit",
+                "postirony_lens", "ugar_focuser", "meaning_stabilizer", "vibe_singularity", "factory_order_core",
+                "shukher_dust", "prime_ring", "silence_emitter", "zoning_cassette", "silence_imprint",
+                "latrine_sediment", "prison_bar", "factory_frame", "ural_heart", "shiv_blank", "thieves_seal",
+                "last_shift_dust", "peace_ingot", "settlement_crowbar", "barbed_span", "end_stabilizer",
+                "derevenskiy_pokoy_singularity"));
 
         List<String> fluids = List.of("skufit", "honest_steel",
                 "sweat", "puff_smoke", "jizhnyak", "ugar_gas", "condensed_sweat",
                 "pokhuit", "dense_jizhnyak", "zhizhnyak_loss", "stabilized_vibe",
                 "technical_tears", "coolant_of_denial", "hidden_sweat",
-                "warm_vibe_steam", "diluted_sweat", "padik_noble_gas");
+                "warm_vibe_steam", "diluted_sweat", "padik_noble_gas",
+                "memetic_resin", "washed_meaning", "chifir", "cell_brew", "balanda", "liquid_prime",
+                "cell_sludge", "ural_concentrate", "strict_vibe", "workshop_breath", "makhorka_smoke",
+                "village_silence");
         ids.addAll(fluids);
         for (String fluid : fluids) ids.add(fluid + "_bucket");
 

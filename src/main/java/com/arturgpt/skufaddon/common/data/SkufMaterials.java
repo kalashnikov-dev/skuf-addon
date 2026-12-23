@@ -43,6 +43,19 @@ public class SkufMaterials {
     public static Material memeticNeutron;
     public static Material defectiveMeaning;
 
+    public static Material memeticResin;
+    public static Material washedMeaning;
+    public static Material chifir;
+    public static Material cellBrew;
+    public static Material balanda;
+    public static Material liquidPrime;
+    public static Material cellSludge;
+    public static Material uralConcentrate;
+    public static Material strictVibe;
+    public static Material workshopBreath;
+    public static Material makhorkaSmoke;
+    public static Material villageSilence;
+
     public static void init() {
         skufit = new Material.Builder(SkufAddon.id("skufit"))
                 .ingot()
@@ -230,5 +243,53 @@ public class SkufMaterials {
                 .iconSet(MaterialIconSet.DULL)
                 .flags(DISABLE_DECOMPOSITION)
                 .buildAndRegister();
+
+        memeticResin = new Material.Builder(SkufAddon.id("memetic_resin"))
+                .liquid(new FluidBuilder().temperature(335))
+                .color(0xAB52DE).buildAndRegister();
+
+        washedMeaning = new Material.Builder(SkufAddon.id("washed_meaning"))
+                .liquid(new FluidBuilder().temperature(297))
+                .color(0x70D1D8).buildAndRegister();
+
+        chifir = new Material.Builder(SkufAddon.id("chifir"))
+                .liquid(new FluidBuilder().temperature(364))
+                .color(0x963F13).buildAndRegister();
+
+        cellBrew = new Material.Builder(SkufAddon.id("cell_brew"))
+                .liquid(new FluidBuilder().temperature(303))
+                .color(0xCB924B).buildAndRegister();
+
+        balanda = new Material.Builder(SkufAddon.id("balanda"))
+                .liquid(new FluidBuilder().temperature(323))
+                .color(0x8D9A54).buildAndRegister();
+
+        liquidPrime = new Material.Builder(SkufAddon.id("liquid_prime"))
+                .liquid(new FluidBuilder().temperature(111))
+                .color(0x0AF7CE).buildAndRegister();
+
+        cellSludge = new Material.Builder(SkufAddon.id("cell_sludge"))
+                .liquid(new FluidBuilder().temperature(332))
+                .color(0x72675D).buildAndRegister();
+
+        uralConcentrate = new Material.Builder(SkufAddon.id("ural_concentrate"))
+                .liquid(new FluidBuilder().temperature(420))
+                .color(0xDDFF42).buildAndRegister();
+
+        strictVibe = new Material.Builder(SkufAddon.id("strict_vibe"))
+                .liquid(new FluidBuilder().temperature(270))
+                .color(0xF03977).buildAndRegister();
+
+        workshopBreath = new Material.Builder(SkufAddon.id("workshop_breath"))
+                .gas(new FluidBuilder().temperature(430))
+                .color(0xABC1C9).buildAndRegister();
+
+        makhorkaSmoke = new Material.Builder(SkufAddon.id("makhorka_smoke"))
+                .gas(new FluidBuilder().temperature(381))
+                .color(0xA69177).buildAndRegister();
+
+        villageSilence = new Material.Builder(SkufAddon.id("village_silence"))
+                .liquid(new FluidBuilder().temperature(287))
+                .color(0xFFE89E).buildAndRegister();
     }
 }
