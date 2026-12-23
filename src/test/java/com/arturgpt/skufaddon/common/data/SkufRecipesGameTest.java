@@ -206,7 +206,8 @@ public final class SkufRecipesGameTest {
 
     private static void checkTiltBoard(GameTestHelper helper, Recipe<?> recipe, int tier) {
         var boards = List.of(SkufItems.DODIK_CIRCUIT_BASIC, SkufItems.DODIK_CIRCUIT_ADVANCED,
-                SkufItems.DODIK_CIRCUIT_EXTREME, SkufItems.CORRECT_DEVELOPER_SCHEMATIC, SkufItems.ARTURIAN_MAINFRAME);
+                SkufItems.DODIK_CIRCUIT_EXTREME, SkufItems.CORRECT_DEVELOPER_SCHEMATIC, SkufItems.ARTURIAN_MAINFRAME,
+                SkufItems.MALYAVA_BOARD, SkufItems.OBSHCHAK_BOARD, SkufItems.BLAT_CIRCUIT, SkufItems.LAST_SHIFT_BOARD);
         var expected = boards.get(tier - GTValues.LV).asStack();
         List<Ingredient> inputs = recipe instanceof GTRecipe gt ?
                 gt.getInputContents(ItemRecipeCapability.CAP).stream().map(c -> (Ingredient) c.getContent()).toList() :
@@ -227,13 +228,15 @@ public final class SkufRecipesGameTest {
     @GameTest(template = "empty_5x5", timeoutTicks = 40)
     public static void productionLinesThroughIV(GameTestHelper helper) {
         var manager = helper.getLevel().getServer().getRecipeManager();
-        for (int tier = GTValues.LV; tier <= GTValues.IV; tier++) {
+        for (int tier = GTValues.LV; tier <= GTValues.UHV; tier++) {
             String name = GTValues.VN[tier].toLowerCase(Locale.ROOT);
             for (String model : List.of("smoldering_pukan", "normis_filtration_machine", "cnc_machine",
                     "pot_distillery", "vibe_stabilizer")) {
                 String recipe = model.equals("smoldering_pukan") ? model + "_hull_" + name :
                         model + (tier == GTValues.LV ? "" : "_" + name);
-                var gt = requireRecipe(helper, manager, tier, "assembler/craft_" + recipe);
+                var gt = requireRecipe(helper, manager,
+                        model.equals("smoldering_pukan") ? tier : Math.min(tier, GTValues.UV),
+                        "assembler/craft_" + recipe);
                 var outputs = gt.getOutputContents(ItemRecipeCapability.CAP);
                 var product = ((Ingredient) outputs.get(0).getContent()).getItems()[0];
                 if (!SkufAddon.id(name + "_" + model).equals(ForgeRegistries.ITEMS.getKey(product.getItem()))) {
@@ -287,6 +290,75 @@ public final class SkufRecipesGameTest {
             requireRecipe(helper, manager, GTValues.EV, key);
         }
         helper.succeed();
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 40)
+    public static void lateGameProgression(GameTestHelper helper) {
+        var manager = helper.getLevel().getServer().getRecipeManager();
+        checkLine(helper, manager, GTValues.LuV,
+                "pot_distillery/late_memetic_resin",
+                "cnc_machine/late_postirony_lens",
+                "assembler/late_ugar_focuser",
+                "chemical_reactor/late_memetic_neutron",
+                "normis_filtration/late_washed_meaning",
+                "vibe_stabilizer/late_chifir",
+                "assembler/late_meaning_stabilizer",
+                "assembler/late_luv_board",
+                "circuit_assembler/late_luv_board_batch");
+        checkLine(helper, manager, GTValues.ZPM,
+                "pot_distillery/late_cell_brew",
+                "normis_filtration/late_balanda",
+                "vibe_stabilizer/late_liquid_prime",
+                "cnc_machine/late_prime_ring",
+                "assembler/late_silence_emitter",
+                "assembler/late_zoning_cassette",
+                "vibe_stabilizer/late_silence_imprint",
+                "assembler/late_zpm_board",
+                "circuit_assembler/late_zpm_board_batch");
+        checkLine(helper, manager, GTValues.UV,
+                "normis_filtration/late_cell_sludge",
+                "pot_distillery/late_ural_concentrate",
+                "vibe_stabilizer/late_strict_vibe",
+                "cnc_machine/late_prison_bar",
+                "assembler/late_factory_frame",
+                "assembler/late_ural_heart",
+                "assembler/late_shiv_blank",
+                "assembler/late_matter_recovery",
+                "assembler/late_thieves_seal",
+                "assembler/late_uhv_hulls",
+                "assembler/late_uv_board",
+                "circuit_assembler/late_uv_board_batch",
+                "assembler/late_uhv_board",
+                "circuit_assembler/late_uhv_board_batch",
+                "assembler/late_barbed_span",
+                "assembler/late_end_stabilizer");
+        checkLine(helper, manager, GTValues.UHV,
+                "normis_filtration/late_workshop_breath",
+                "pot_distillery/late_peace_ingot",
+                "vibe_stabilizer/late_village_silence",
+                "cnc_machine/late_settlement_crowbar",
+                "vibe_stabilizer/late_derevenskiy_pokoy");
+        helper.succeed();
+    }
+
+    private static void checkLine(GameTestHelper helper, RecipeManager manager, int tier, String... recipes) {
+        for (String id : recipes) {
+            var gt = requireRecipe(helper, manager, tier, id);
+            if (gt.getInputEUt().getTotalEU() != GTValues.VA[tier] ||
+                    gt.getInputContents(ItemRecipeCapability.CAP).size() >
+                            gt.recipeType.getMaxInputs(ItemRecipeCapability.CAP) ||
+                    gt.getOutputContents(ItemRecipeCapability.CAP).size() >
+                            gt.recipeType.getMaxOutputs(ItemRecipeCapability.CAP) ||
+                    gt.getInputContents(FluidRecipeCapability.CAP).size() >
+                            gt.recipeType.getMaxInputs(FluidRecipeCapability.CAP) ||
+                    gt.getOutputContents(FluidRecipeCapability.CAP).size() >
+                            gt.recipeType.getMaxOutputs(FluidRecipeCapability.CAP)) {
+                helper.fail("Wrong voltage or slot count in " + id);
+            }
+            for (var output : gt.getOutputContents(ItemRecipeCapability.CAP)) {
+                if (((Ingredient) output.getContent()).getItems().length == 0) helper.fail("Empty output in " + id);
+            }
+        }
     }
 
     private static GTRecipe requireRecipe(GameTestHelper helper, RecipeManager manager, int tier, String key) {

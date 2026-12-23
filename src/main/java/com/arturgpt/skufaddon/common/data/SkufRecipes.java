@@ -41,6 +41,7 @@ public class SkufRecipes {
         gameplayBreakdownChain(provider);
         chelyabinskProvalChain(provider);
         endgameChain(provider);
+        LateGameRecipes.init(provider);
         sweatProcessing(provider);
         skufizatorChain(provider);
     }
@@ -866,7 +867,7 @@ public class SkufRecipes {
                 .EUt(1920)
                 .save(provider);
 
-        // SKU-74: compress_vibe_singularity (AUTOCLAVE_RECIPES accepts 1 fluid input — matches quest 8.1)
+        // SKU-74: compress_vibe_singularity (AUTOCLAVE_RECIPES accepts 1 fluid input)
         GTRecipeTypes.AUTOCLAVE_RECIPES.recipeBuilder("compress_vibe_singularity")
                 .inputItems(gem, SkufMaterials.correctMatter, 2)
                 .inputFluids(SkufMaterials.stabilizedVibe.getFluid(16000))
