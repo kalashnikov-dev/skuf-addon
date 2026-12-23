@@ -26,6 +26,12 @@ sourceSets {
     }
 }
 
+tasks.named('processTestResources') {
+    from('quests/config/ftbquests/quests/chapters') {
+        into 'skufaddon-book'
+    }
+}
+
 repositories {
     mavenLocal()
     mavenCentral()

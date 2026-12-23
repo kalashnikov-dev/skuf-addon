@@ -3,7 +3,7 @@
 	default_quest_shape: ""
 	filename: "luv"
 	group: "1861FBCB21E0F648"
-	icon: "skufaddon:casing_pohuit_reinforced"
+	icon: "skufaddon:meaning_stabilizer"
 	id: "29C330695C31AAB9"
 	images: [ ]
 	order_index: 6
@@ -11,35 +11,212 @@
 	quest_links: [ ]
 	quests: [
 	{
-		id: "569584363DD20C43"
-		title: "7.1 · Усиленный Похуитовый Корпус"
-		subtitle: "Запас корпусов для LuV"
-		icon: "skufaddon:casing_pohuit_reinforced"
-		x: 0.0d
+		id: "41FD5177A0569EB7"
+		title: "7.1 · Плата «Малява»"
+		subtitle: "Электроника LuV"
+		icon: "skufaddon:malyava_board"
+		x: -1.8d
 		y: 0.0d
 		shape: "hexagon"
-		size: 2.0d
-		description: ["&bИз прошлых глав — &76.2 · Абсолютный Похуит", "&bПолучи один Усиленный Похуитовый Корпус.", "&7В сборщике IV на программе 15 из 6 плит Похуита, рамы Похуита и Людской Платы получишь 2 корпуса. Для партии из 8 выбери программу 16.", "&6Дальше по ветке требуются две пыли, для которых в этой версии пока нет способа получения в выживании."]
-		dependencies: ["177500648274811D"]
+		size: 1.6d
+		description: ["&bИз прошлых глав — &76.1 · Артурийский Мейнфрейм &8/ &74.19 · Охладитель Отрицания", "&7Детали на цикл — Артурийский Мейнфрейм, схема GT LuV, 4 чипа RAM и 2 кристалла Правильной Материи.", "&7Сборщик LuV с 1 000 мБ Охладителя Отрицания выдаёт &a1 плату&7 за 30 с. Начни с этого рецепта.", "&7В сборщике микросхем LuV те же детали и 500 мБ Чифира дадут &a2 платы&7 за 40 с.", "&7На четыре станка нужно четыре платы. Первая партия местной жидкости появится уже после запуска линии."]
+		dependencies: ["2EB8136D7BD9CDB3", "7CC16F39DD4A3854"]
 		tasks: [
 		{
-			id: "7D28FF60F83E5775"
-			item: "skufaddon:casing_pohuit_reinforced"
+			id: "2BC35554C0AAF259"
+			item: "skufaddon:malyava_board"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "64C50B61DB48A65D"
+			type: "item"
+			item: "skufaddon:correct_matter_gem"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "34E4C97B87C8F699"
+		title: "7.2 · Тлеющий Пукан LuV"
+		subtitle: "Корпус станка"
+		icon: "skufaddon:luv_smoldering_pukan"
+		x: 1.8d
+		y: 0.0d
+		shape: "square"
+		size: 1.5d
+		description: ["&bИз прошлых глав — &76.1 · Артурийский Мейнфрейм", "&7Сборщик LuV за 5 с соберёт корпус из 8 плит палладия с родиевым покрытием и одного одинарного кабеля из ниобий-титана.", "&7На каждый станок нужен отдельный корпус. Старую линию оставь работать."]
+		dependencies: ["2EB8136D7BD9CDB3"]
+		tasks: [
+		{
+			id: "49C2BE3D6ADD9660"
+			item: "skufaddon:luv_smoldering_pukan"
 			type: "item"
 		}
 		]
 	},
 	{
-		id: "1827EB64F97DAA79"
-		title: "7.2 · Меметический Нейтрон"
-		subtitle: "В разработке"
-		icon: "skufaddon:memetic_neutron_dust"
-		x: -2.25d
+		id: "3B3D2ED6E45E12B9"
+		title: "7.3 · Потогонный Аппарат LuV"
+		subtitle: "Сборка на LuV"
+		icon: "skufaddon:luv_pot_distillery"
+		x: -4.05d
 		y: 2.25d
 		shape: "gear"
-		size: 1.5d
-		description: ["&bДля зачёта нужна 1 порция пыли Меметического Нейтрона.", "&6Материал зарегистрирован, но рецепта его получения из доступных ресурсов пока нет. Меметический Коллайдер ещё не добавлен.", "&o«Артур, в какой ветке у тебя коллайдер?»"]
-		dependencies: ["569584363DD20C43"]
+		size: 1.2d
+		description: ["&7Сборщик LuV, 15 с. Тлеющий Пукан LuV, Плата «Малява», 2 одинарных кабеля из ниобий-титана и 500 мБ Охладителя Отрицания.", "&bРабочие детали — насос LuV и 2 каркаса Скуфита."]
+		dependencies: ["41FD5177A0569EB7", "34E4C97B87C8F699"]
+		tasks: [
+		{
+			id: "3BBF77942048389E"
+			item: "skufaddon:luv_pot_distillery"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "5FF8B9FF842146C8"
+		title: "7.4 · ЧПУ-станок LuV"
+		subtitle: "Сборка на LuV"
+		icon: "skufaddon:luv_cnc_machine"
+		x: -1.35d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &72.8 · Резак ЧПУ", "&7Сборщик LuV, 15 с. Тлеющий Пукан LuV, Плата «Малява», 2 одинарных кабеля из ниобий-титана и 500 мБ Охладителя Отрицания.", "&bРабочие детали — электромотор LuV и Резак ЧПУ."]
+		dependencies: ["41FD5177A0569EB7", "34E4C97B87C8F699", "2902B7DEDFFF4531"]
+		tasks: [
+		{
+			id: "0588ED8A16F220F1"
+			item: "skufaddon:luv_cnc_machine"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "328245FEBFE07BF6"
+		title: "7.5 · Нормис Фильтратор LuV"
+		subtitle: "Сборка на LuV"
+		icon: "skufaddon:luv_normis_filtration_machine"
+		x: 1.35d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&7Сборщик LuV, 15 с. Тлеющий Пукан LuV, Плата «Малява», 2 одинарных кабеля из ниобий-титана и 500 мБ Охладителя Отрицания.", "&bРабочие детали — насос LuV и 8 порций Праха Нормиса."]
+		dependencies: ["41FD5177A0569EB7", "34E4C97B87C8F699"]
+		tasks: [
+		{
+			id: "7DE6584476FB1A24"
+			item: "skufaddon:luv_normis_filtration_machine"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "064A18421BE1F2A9"
+		title: "7.6 · Стабилизатор Вайба LuV"
+		subtitle: "Сборка на LuV"
+		icon: "skufaddon:luv_vibe_stabilizer"
+		x: 4.05d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &75.7 · Микродоза Правильной Материи", "&7Сборщик LuV, 15 с. Тлеющий Пукан LuV, Плата «Малява», 2 одинарных кабеля из ниобий-титана и 500 мБ Охладителя Отрицания.", "&bРабочие детали — датчик LuV и Микродоза Правильной Материи."]
+		dependencies: ["41FD5177A0569EB7", "34E4C97B87C8F699", "3E9A997E1EC5ACAB"]
+		tasks: [
+		{
+			id: "7BF448BD297668C1"
+			item: "skufaddon:luv_vibe_stabilizer"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "550F536AAF324A40"
+		title: "7.7 · Меметическая Смола"
+		subtitle: "Демка на медленном огне"
+		icon: "skufaddon:memetic_resin_bucket"
+		x: -4.05d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &74.16 · Демка &8/ &72.11 · Газ Угара", "&7Потогонный Аппарат LuV за 12 с превращает Демку и 1 000 мБ Газа Угара в 1 000 мБ Меметической Смолы.", "&7Сделай две партии. Из первой выточишь линзы, вторую целиком заберёт реактор.", "&o«Артур, ты зачем опять сохранил демку на рабочий стол?»"]
+		dependencies: ["3B3D2ED6E45E12B9", "4867E76C4925BEF9", "32ED2E0048D21E4D"]
+		tasks: [
+		{
+			id: "016D5E943D45AC05"
+			amount: 1000L
+			fluid: "skufaddon:memetic_resin"
+			type: "fluid"
+		}
+		]
+		rewards: [
+		{
+			id: "430F4434C26157F6"
+			type: "item"
+			item: "skufaddon:demo"
+		}
+		]
+	},
+	{
+		id: "05CFAEBD22888D45"
+		title: "7.8 · Линза Постиронии"
+		subtitle: "Программа 5"
+		icon: "skufaddon:postirony_lens"
+		x: -1.35d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7В ЧПУ LuV положи 2 кристалла Правильной Материи и подай 250 мБ Смолы. Программа 5 за 8 с даст 2 линзы.", "&7Сделай ещё пару. Одна линза нужна для Стабилизатора Смысла."]
+		dependencies: ["550F536AAF324A40", "5FF8B9FF842146C8"]
+		tasks: [
+		{
+			id: "09DD3946FB0FB59C"
+			count: 2L
+			item: { Count: 1, id: "skufaddon:postirony_lens" }
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "5C1FB87F229EC131"
+		title: "7.9 · Фокусатор Угара"
+		subtitle: "Свет в конце барака"
+		icon: "skufaddon:ugar_focuser"
+		x: -1.35d
+		y: 6.75d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &76.3 · Усиленный Похуитовый Корпус", "&7Сборщик LuV за 15 с соединит 2 Линзы Постиронии, 2 Усиленных Похуитовых Корпуса и излучатель LuV в 2 Фокусатора.", "&7На один запуск реактора уйдёт один Фокусатор."]
+		dependencies: ["05CFAEBD22888D45", "2B03481F601A1409"]
+		tasks: [
+		{
+			id: "3F4148ECBFFF17F4"
+			item: "skufaddon:ugar_focuser"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "71FF06BAFC3689B9"
+			type: "item"
+			item: "skufaddon:casing_pohuit_reinforced"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "1827EB64F97DAA79"
+		title: "7.10 · Меметический Нейтрон"
+		subtitle: "Два выхода реактора"
+		icon: "skufaddon:memetic_neutron_dust"
+		x: -2.7d
+		y: 9.0d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7В химический реактор LuV загрузи Фокусатор Угара, Артурийский Мейнфрейм, 1 000 мБ Смолы и 4 000 мБ Стабилизированного Вайба.", "&7За 20 с получишь 2 порции пыли Меметического Нейтрона и одну порцию Дефектного Смысла. Забери обе пыли."]
+		dependencies: ["5C1FB87F229EC131"]
 		tasks: [
 		{
 			id: "2A140E3D0CBA841E"
@@ -47,18 +224,26 @@
 			type: "item"
 		}
 		]
+		rewards: [
+		{
+			id: "0C15CB21A5C598B4"
+			type: "item"
+			item: "skufaddon:postirony_lens"
+			count: 2
+		}
+		]
 	},
 	{
 		id: "726D9EE6D44512C7"
-		title: "7.3 · Дефектный Смысл"
-		subtitle: "В разработке"
+		title: "7.11 · Дефектный Смысл"
+		subtitle: "Побочка обязательна"
 		icon: "skufaddon:defective_meaning_dust"
-		x: 2.25d
-		y: 2.25d
-		shape: "gear"
-		size: 1.5d
-		description: ["&bДля зачёта нужна 1 порция пыли Дефектного Смысла.", "&6Источника этой пыли в выживании пока нет. В центрифуге HV доступна только переработка.", "&7Из 2 порций пыли Дефектного Смысла получаются одна порция Праха Нормиса и одна порция пыли Шлака Игнора."]
-		dependencies: ["569584363DD20C43"]
+		x: 0.0d
+		y: 9.0d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Второй выход той же реакции LuV даёт одну порцию Дефектного Смысла за цикл. Первую отправь на отмывку.", "&7В центрифуге HV из двух порций можно вернуть Прах Нормиса и Шлак Игнора. Оставь запас для UV."]
+		dependencies: ["5C1FB87F229EC131"]
 		tasks: [
 		{
 			id: "69B5EA08DC366777"
@@ -68,21 +253,76 @@
 		]
 	},
 	{
-		id: "736185B14439C664"
-		title: "7.4 · Запас Абсолютного Похуита"
-		subtitle: "Временная цель LuV"
-		icon: "skufaddon:absolute_pohuit"
-		x: 0.0d
-		y: 4.95d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&bПосле двух предыдущих заданий покажи 1 Абсолютный Похуит из главы IV.", "&7Сборщик IV на программе 12 принимает Правильную Вещь, 2 пыли Уральского Изотопа, Антизумерное Ядро, Правильную Разрабскую Схему и 1 000 мБ Стабилизированного Вайба.", "&6Стабилизатор Смысла ещё в разработке. Книга проверяет только наличие Похуита."]
-		dependencies: ["1827EB64F97DAA79", "726D9EE6D44512C7"]
+		id: "5B9C26179056DA76"
+		title: "7.12 · Отмытый Смысл"
+		subtitle: "Слёзы в дело"
+		icon: "skufaddon:washed_meaning_bucket"
+		x: 1.35d
+		y: 11.25d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &74.18 · Технические Слёзы", "&7Нормис Фильтратор LuV, 6 с. Одна порция Дефектного Смысла и 500 мБ Технических Слёз дадут пыль Шлака Игнора и 500 мБ Отмытого Смысла.", "&7Для полного ведра повтори цикл."]
+		dependencies: ["726D9EE6D44512C7", "328245FEBFE07BF6", "4EF3DC1D61E7E914"]
 		tasks: [
 		{
-			id: "6BFDF3185B06CCC7"
-			item: "skufaddon:absolute_pohuit"
+			id: "27F0EC7F2A4B172C"
+			amount: 500L
+			fluid: "skufaddon:washed_meaning"
+			type: "fluid"
+		}
+		]
+		rewards: [
+		{
+			id: "5908259C5ECDDD48"
 			type: "item"
+			item: "skufaddon:myposhko_script"
+		}
+		]
+	},
+	{
+		id: "21F02F8D1B762BAF"
+		title: "7.13 · Чифир"
+		subtitle: "Кружка по кругу"
+		icon: "skufaddon:chifir_bucket"
+		x: 4.05d
+		y: 11.25d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7В Стабилизаторе Вайба LuV завари Скрипт Мыпошко в 500 мБ Отмытого Смысла. За 10 с выйдет 500 мБ Чифира.", "&7Полведра оставь на Стабилизатор Смысла. На четыре одиночные платы и четыре станка ZPM уйдёт ещё шесть вёдер."]
+		dependencies: ["5B9C26179056DA76", "064A18421BE1F2A9"]
+		tasks: [
+		{
+			id: "773CEC193CEFF31A"
+			amount: 500L
+			fluid: "skufaddon:chifir"
+			type: "fluid"
+		}
+		]
+	},
+	{
+		id: "6D5FB1C3D287B0F2"
+		title: "7.14 · Стабилизатор Смысла"
+		subtitle: "Малява дошла"
+		icon: "skufaddon:meaning_stabilizer"
+		x: 0.0d
+		y: 13.5d
+		shape: "hexagon"
+		size: 1.8d
+		description: ["&bИз прошлых глав — &76.2 · Абсолютный Похуит &8/ &75.2 · Нормисная Сингулярность", "&7Сборщик LuV, 30 с. Соедини 2 порции пыли Нейтрона, Абсолютный Похуит, 2 Нормисные Сингулярности, Линзу Постиронии и 500 мБ Чифира.", "&7Для каждой партии Плат Общака нужен один Стабилизатор. Ещё один понадобится в последнюю смену.", "&o«За смысл ответил. За базар ещё предстоит.»"]
+		dependencies: ["21F02F8D1B762BAF", "1827EB64F97DAA79", "177500648274811D", "241688A1B1CF8C46"]
+		tasks: [
+		{
+			id: "23316BFA60496845"
+			item: "skufaddon:meaning_stabilizer"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "1D5D8B2303BBFF44"
+			type: "item"
+			item: "skufaddon:normis_singularity"
+			count: 2
 		}
 		]
 	}

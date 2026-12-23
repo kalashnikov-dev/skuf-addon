@@ -3,7 +3,7 @@
 	default_quest_shape: ""
 	filename: "uv"
 	group: "1861FBCB21E0F648"
-	icon: "skufaddon:casing_proval_concrete"
+	icon: "skufaddon:ural_heart"
 	id: "64DA654C7EC432FB"
 	images: [ ]
 	order_index: 8
@@ -11,40 +11,342 @@
 	quest_links: [ ]
 	quests: [
 	{
-		id: "582F7D2A860C101F"
-		title: "9.1 · Провальный Бетон"
-		subtitle: "Стройматериалы для UV"
-		icon: "skufaddon:casing_proval_concrete"
-		x: 0.0d
+		id: "0A746BE0CA6F35AF"
+		title: "9.1 · Блатная Схема"
+		subtitle: "Электроника UV"
+		icon: "skufaddon:blat_circuit"
+		x: -1.8d
 		y: 0.0d
 		shape: "hexagon"
-		size: 2.0d
-		description: ["&bИз прошлых глав — &78.3 · Ядро Заводского Порядка", "&bПолучи 1 блок Провального Бетона. Подойдёт запас из главы HV.", "&7В миксере HV смешай 4 пыли Челябинского Сланца, 1 пыль Честной Стали и 1 цельный стальной корпус. За цикл при 480 EU/t получишь 4 блока."]
-		dependencies: ["170EA64FF478B040"]
+		size: 1.6d
+		description: ["&bИз прошлых глав — &78.15 · Слепок Тишины &8/ &78.13 · Ядро Заводского Порядка", "&7Детали на цикл — Плата Общака, схема GT UV, 2 Кольца Прайма и Обугленная Плата Разработчика.", "&7Сборщик UV с 1 000 мБ Жидкого Прайма выдаёт &a1 плату&7 за 30 с. Начни с этого рецепта.", "&7В сборщике микросхем UV те же детали и 500 мБ Вайба Строгого Режима дадут &a2 платы&7 за 40 с.", "&7На четыре станка нужно четыре платы. Первая партия местной жидкости появится уже после запуска линии."]
+		dependencies: ["792394CF1927AFC5", "170EA64FF478B040"]
 		tasks: [
 		{
-			id: "799D41EEC3330729"
-			item: "skufaddon:casing_proval_concrete"
+			id: "11EE08EDBDB4A2BF"
+			item: "skufaddon:blat_circuit"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "37B08CF5500FBE17"
+			type: "item"
+			item: "skufaddon:correct_matter_gem"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "2BA23DC6E0EAF4EA"
+		title: "9.2 · Тлеющий Пукан UV"
+		subtitle: "Корпус станка"
+		icon: "skufaddon:uv_smoldering_pukan"
+		x: 1.8d
+		y: 0.0d
+		shape: "square"
+		size: 1.5d
+		description: ["&bИз прошлых глав — &78.15 · Слепок Тишины", "&7Сборщик UV за 5 с соберёт корпус из 8 плит сплава наквада и одного одинарного кабеля из иттрий-барий-купрата.", "&7На каждый станок нужен отдельный корпус. Старую линию оставь работать."]
+		dependencies: ["792394CF1927AFC5"]
+		tasks: [
+		{
+			id: "46689463FB8869DB"
+			item: "skufaddon:uv_smoldering_pukan"
 			type: "item"
 		}
 		]
 	},
 	{
-		id: "714F9BF067AAC3B9"
-		title: "9.2 · Материал для каркаса"
-		subtitle: "Временная цель UV"
-		icon: "skufaddon:casing_proval_concrete"
-		x: 0.0d
-		y: 4.05d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&bДля зачёта оставь в инвентаре 1 блок Провального Бетона из задания 9.1.", "&7Финальная Фабрика ещё в разработке. Книга проверяет наличие блока. Строить каркас и тратить Правильную Вещь для этого задания не нужно.", "&o«Артур уже сдал объект. На участке пока один блок.»"]
-		dependencies: ["582F7D2A860C101F"]
+		id: "696EF2F5774AEDBE"
+		title: "9.3 · Нормис Фильтратор UV"
+		subtitle: "Сборка на UV"
+		icon: "skufaddon:uv_normis_filtration_machine"
+		x: -4.05d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&7Сборщик UV, 15 с. Тлеющий Пукан UV, Блатная Схема, 2 одинарных кабеля из иттрий-барий-купрата и 500 мБ Жидкого Прайма.", "&bРабочие детали — насос UV и 8 порций Праха Нормиса."]
+		dependencies: ["0A746BE0CA6F35AF", "2BA23DC6E0EAF4EA"]
 		tasks: [
 		{
-			id: "5F2A4C43D6B2F3A8"
-			item: "skufaddon:casing_proval_concrete"
+			id: "5269A498FB028639"
+			item: "skufaddon:uv_normis_filtration_machine"
 			type: "item"
+		}
+		]
+	},
+	{
+		id: "68E3727393A1D06A"
+		title: "9.4 · Потогонный Аппарат UV"
+		subtitle: "Сборка на UV"
+		icon: "skufaddon:uv_pot_distillery"
+		x: -1.35d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&7Сборщик UV, 15 с. Тлеющий Пукан UV, Блатная Схема, 2 одинарных кабеля из иттрий-барий-купрата и 500 мБ Жидкого Прайма.", "&bРабочие детали — насос UV и 2 каркаса Скуфита."]
+		dependencies: ["0A746BE0CA6F35AF", "2BA23DC6E0EAF4EA"]
+		tasks: [
+		{
+			id: "4E11E323672479B9"
+			item: "skufaddon:uv_pot_distillery"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "21DB5170CA89D205"
+		title: "9.5 · Стабилизатор Вайба UV"
+		subtitle: "Сборка на UV"
+		icon: "skufaddon:uv_vibe_stabilizer"
+		x: 1.35d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &75.7 · Микродоза Правильной Материи", "&7Сборщик UV, 15 с. Тлеющий Пукан UV, Блатная Схема, 2 одинарных кабеля из иттрий-барий-купрата и 500 мБ Жидкого Прайма.", "&bРабочие детали — датчик UV и Микродоза Правильной Материи."]
+		dependencies: ["0A746BE0CA6F35AF", "2BA23DC6E0EAF4EA", "3E9A997E1EC5ACAB"]
+		tasks: [
+		{
+			id: "32EEBF21B39B644C"
+			item: "skufaddon:uv_vibe_stabilizer"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "42FE8C502ADD8C90"
+		title: "9.6 · ЧПУ-станок UV"
+		subtitle: "Сборка на UV"
+		icon: "skufaddon:uv_cnc_machine"
+		x: 4.05d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &72.8 · Резак ЧПУ", "&7Сборщик UV, 15 с. Тлеющий Пукан UV, Блатная Схема, 2 одинарных кабеля из иттрий-барий-купрата и 500 мБ Жидкого Прайма.", "&bРабочие детали — электромотор UV и Резак ЧПУ."]
+		dependencies: ["0A746BE0CA6F35AF", "2BA23DC6E0EAF4EA", "2902B7DEDFFF4531"]
+		tasks: [
+		{
+			id: "4FEC19A27F44C875"
+			item: "skufaddon:uv_cnc_machine"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "747FCA2984AC7308"
+		title: "9.7 · Осадок с Параши"
+		subtitle: "Мутняк с Хаты"
+		icon: "skufaddon:latrine_sediment"
+		x: -4.05d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &73.14 · Жижняк Потерь", "&7Нормис Фильтратор UV, 8 с. Подай 4 пыли Шлака Игнора и 2 000 мБ Жижняка Потерь. Забери 4 порции Осадка с Параши и 1 000 мБ Мутняка с Хаты.", "&7Осадок отложи. Жидкость перелей в Потогонный Аппарат."]
+		dependencies: ["696EF2F5774AEDBE", "11DFFF5661665670"]
+		tasks: [
+		{
+			id: "79D61DCDF530BD8F"
+			count: 4L
+			item: { Count: 1, id: "skufaddon:latrine_sediment" }
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "0273532E043A7BA2"
+			type: "item"
+			item: "skufaddon:slag_ignore_dust"
+			count: 4
+		}
+		]
+	},
+	{
+		id: "3F2DFD753339DB76"
+		title: "9.8 · Концентрат Урала"
+		subtitle: "Гонка по этапу"
+		icon: "skufaddon:ural_concentrate_bucket"
+		x: -1.35d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &77.11 · Дефектный Смысл", "&7В Потогонный Аппарат UV отправь 1 000 мБ Мутняка с Хаты и 2 порции Дефектного Смысла.", "&7За 10 с выйдут 2 порции Праха Нормиса и 500 мБ Концентрата Урала. Для полного ведра повтори цикл."]
+		dependencies: ["747FCA2984AC7308", "68E3727393A1D06A", "726D9EE6D44512C7"]
+		tasks: [
+		{
+			id: "0CBF2FC6260C597E"
+			amount: 500L
+			fluid: "skufaddon:ural_concentrate"
+			type: "fluid"
+		}
+		]
+	},
+	{
+		id: "51FFB869F6795BD3"
+		title: "9.9 · Вайб Строгого Режима"
+		subtitle: "Без права переписки"
+		icon: "skufaddon:strict_vibe_bucket"
+		x: 1.35d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7В Стабилизатор Вайба UV положи 2 порции Осадка с Параши и залей 500 мБ Концентрата Урала. Через 12 с получишь 1 000 мБ Вайба Строгого Режима.", "&7Для Сердца, первой партии заготовок и четырёх прутьев нужно 2 250 мБ."]
+		dependencies: ["3F2DFD753339DB76", "21DB5170CA89D205"]
+		tasks: [
+		{
+			id: "0A8F6FD6D226C681"
+			amount: 1000L
+			fluid: "skufaddon:strict_vibe"
+			type: "fluid"
+		}
+		]
+		rewards: [
+		{
+			id: "1EAABD59BF7CA84C"
+			type: "item"
+			item: "skufaddon:defective_meaning_dust"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "61F21C99E467CA95"
+		title: "9.10 · Прут с Решётки"
+		subtitle: "Программа 7"
+		icon: "skufaddon:prison_bar"
+		x: 4.05d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7ЧПУ UV, программа 7. За 10 с из 4 плит сплава наквада, 2 каркасов Похуита и 250 мБ Вайба Строгого Режима выйдут 4 прута.", "&o«Артур, ты их с какой стороны пилил?»"]
+		dependencies: ["42FE8C502ADD8C90", "51FFB869F6795BD3"]
+		tasks: [
+		{
+			id: "7338FBC335F1FBB1"
+			count: 4L
+			item: { Count: 1, id: "skufaddon:prison_bar" }
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "71982E3184B1DB00"
+		title: "9.11 · Каркас Фабрики"
+		subtitle: "Восемь за раз"
+		icon: "skufaddon:factory_frame"
+		x: 4.05d
+		y: 6.75d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &74.11 · Провальный Бетон", "&7Сборщик UV за 15 с соберёт 8 Каркасов Фабрики из 4 Прутьев с Решётки, 8 блоков Провального Бетона и 2 Усиленных Похуитовых Корпусов.", "&7Первая восьмёрка целиком уйдёт на Печать."]
+		dependencies: ["61F21C99E467CA95", "2A1C1B08287D62BF"]
+		tasks: [
+		{
+			id: "2933C3D9613F1221"
+			count: 8L
+			item: { Count: 1, id: "skufaddon:factory_frame" }
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "37DF7B465EB6D18B"
+			type: "item"
+			item: "skufaddon:casing_proval_concrete"
+			count: 4
+		}
+		]
+	},
+	{
+		id: "01161234189972F4"
+		title: "9.12 · Уральское Сердце"
+		subtitle: "Стук из соседней камеры"
+		icon: "skufaddon:ural_heart"
+		x: 1.35d
+		y: 6.75d
+		shape: "gear"
+		size: 1.5d
+		description: ["&bИз прошлых глав — &78.13 · Ядро Заводского Порядка &8/ &78.15 · Слепок Тишины", "&7Сборщик UV, 60 с. Соедини Слепок Тишины, Ядро Заводского Порядка, 16 порций пыли Уральского Изотопа, 8 кристаллов Правильной Материи и 1 000 мБ Вайба Строгого Режима.", "&7Сердце расходуется при изготовлении Печати."]
+		dependencies: ["51FFB869F6795BD3", "170EA64FF478B040", "792394CF1927AFC5"]
+		tasks: [
+		{
+			id: "651C42E727818C0A"
+			item: "skufaddon:ural_heart"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "7672DB39A11D6374"
+			type: "item"
+			item: "skufaddon:factory_frame"
+			count: 8
+		}
+		]
+	},
+	{
+		id: "6BA1EAF9004E1B75"
+		title: "9.13 · Заготовка Заточки"
+		subtitle: "Программа 1"
+		icon: "skufaddon:shiv_blank"
+		x: -1.35d
+		y: 6.75d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Сборщик UV, программа 1. Загрузи 32 порции Праха Нормиса, 8 пылей Шлака Игнора, 4 порции Дефектного Смысла и 1 000 мБ Вайба Строгого Режима.", "&7За 20 с получишь 8 заготовок. Для перехода на UHV понадобится ещё одна партия на платы."]
+		dependencies: ["51FFB869F6795BD3"]
+		tasks: [
+		{
+			id: "3E3370EF622C7601"
+			count: 8L
+			item: { Count: 1, id: "skufaddon:shiv_blank" }
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "65F3F4EDD3F8DE2A"
+		title: "9.14 · Вторая жизнь заточки"
+		subtitle: "Побочная ветка · программа 2"
+		icon: "skufaddon:correct_matter_dust"
+		x: -4.05d
+		y: 6.75d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Сборщик UV, программа 2. Из 2 Заготовок Заточки и 500 мБ Стабилизированного Вайба за 10 с получишь 8 пылей Правильной Материи.", "&7Задание засчитывает пыль из любого источника. На доступ к Печати не влияет."]
+		dependencies: ["6BA1EAF9004E1B75"]
+		tasks: [
+		{
+			id: "0C4EF2409D51732D"
+			count: 8L
+			item: { Count: 1, id: "skufaddon:correct_matter_dust" }
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "7800807745FE3413"
+		title: "9.15 · Воровская Печать"
+		subtitle: "Программа 3"
+		icon: "skufaddon:thieves_seal"
+		x: 1.35d
+		y: 9.45d
+		shape: "hexagon"
+		size: 1.8d
+		description: ["&bИз прошлых глав — &73.12 · Правильная Вещь", "&7Сборщик UV, программа 3. За 40 с соедини 8 Заготовок Заточки, Правильную Вещь, Ядро Заводского Порядка, Уральское Сердце и 8 Каркасов Фабрики.", "&7Одна Печать открывает партию корпусов UHV. Вторая понадобится перед финалом.", "&o«Печать поставили. Кто расписался за Артура?»"]
+		dependencies: ["6BA1EAF9004E1B75", "01161234189972F4", "71982E3184B1DB00", "6879F9BC196E4CFB"]
+		tasks: [
+		{
+			id: "71E92B9A5624BF68"
+			item: "skufaddon:thieves_seal"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "1CDBAF433F7424AB"
+			type: "item"
+			item: "skufaddon:shiv_blank"
+			count: 4
 		}
 		]
 	}

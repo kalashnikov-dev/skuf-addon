@@ -3,7 +3,7 @@
 	default_quest_shape: ""
 	filename: "zpm"
 	group: "1861FBCB21E0F648"
-	icon: "skufaddon:vibe_singularity"
+	icon: "skufaddon:silence_imprint"
 	id: "679B9D6F24079B47"
 	images: [ ]
 	order_index: 7
@@ -11,16 +11,252 @@
 	quest_links: [ ]
 	quests: [
 	{
-		id: "0B4BA88EEB9D346C"
-		title: "8.1 · Сингулярность Вайба"
-		subtitle: "Шестнадцать вёдер Вайба"
-		icon: "skufaddon:vibe_singularity"
-		x: 0.0d
+		id: "7196CCD226972E3B"
+		title: "8.1 · Плата Общака"
+		subtitle: "Электроника ZPM"
+		icon: "skufaddon:obshchak_board"
+		x: -1.8d
 		y: 0.0d
 		shape: "hexagon"
-		size: 2.0d
-		description: ["&bИз прошлых глав — &77.4 · Запас Абсолютного Похуита", "&bПолучи 1 Сингулярность Вайба.", "&7Положи в автоклав ZPM 2 кристалла Правильной Материи и подай 16 000 мБ Стабилизированного Вайба. Через 40 секунд забери сингулярность.", "&o«Артур, куда делся весь вайб с базы?»"]
-		dependencies: ["736185B14439C664"]
+		size: 1.6d
+		description: ["&bИз прошлых глав — &77.14 · Стабилизатор Смысла", "&7Детали на цикл — Стабилизатор Смысла, схема GT ZPM, 2 Линзы Постиронии и 4 чипа RAM.", "&7Сборщик ZPM с 1 000 мБ Чифира выдаёт &a1 плату&7 за 30 с. Начни с этого рецепта.", "&7В сборщике микросхем ZPM те же детали и 500 мБ Жидкого Прайма дадут &a2 платы&7 за 40 с.", "&7На четыре станка нужно четыре платы. Первая партия местной жидкости появится уже после запуска линии."]
+		dependencies: ["6D5FB1C3D287B0F2"]
+		tasks: [
+		{
+			id: "01F2DE74908343A1"
+			item: "skufaddon:obshchak_board"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "5666D9FD6C5C6532"
+			type: "item"
+			item: "skufaddon:correct_matter_gem"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "49C5AAB35F57D85A"
+		title: "8.2 · Тлеющий Пукан ZPM"
+		subtitle: "Корпус станка"
+		icon: "skufaddon:zpm_smoldering_pukan"
+		x: 1.8d
+		y: 0.0d
+		shape: "square"
+		size: 1.5d
+		description: ["&bИз прошлых глав — &77.14 · Стабилизатор Смысла", "&7Сборщик ZPM за 5 с соберёт корпус из 8 плит наквада и одного одинарного кабеля из ванадий-галлия.", "&7На каждый станок нужен отдельный корпус. Старую линию оставь работать."]
+		dependencies: ["6D5FB1C3D287B0F2"]
+		tasks: [
+		{
+			id: "428CF3F887FA7C6B"
+			item: "skufaddon:zpm_smoldering_pukan"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "57F68F3357D682E0"
+		title: "8.3 · Потогонный Аппарат ZPM"
+		subtitle: "Сборка на ZPM"
+		icon: "skufaddon:zpm_pot_distillery"
+		x: -4.05d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&7Сборщик ZPM, 15 с. Тлеющий Пукан ZPM, Плата Общака, 2 одинарных кабеля из ванадий-галлия и 500 мБ Чифира.", "&bРабочие детали — насос ZPM и 2 каркаса Скуфита."]
+		dependencies: ["7196CCD226972E3B", "49C5AAB35F57D85A"]
+		tasks: [
+		{
+			id: "7DEFFD931896A48F"
+			item: "skufaddon:zpm_pot_distillery"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "08214C0891D718DA"
+		title: "8.4 · Нормис Фильтратор ZPM"
+		subtitle: "Сборка на ZPM"
+		icon: "skufaddon:zpm_normis_filtration_machine"
+		x: -1.35d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&7Сборщик ZPM, 15 с. Тлеющий Пукан ZPM, Плата Общака, 2 одинарных кабеля из ванадий-галлия и 500 мБ Чифира.", "&bРабочие детали — насос ZPM и 8 порций Праха Нормиса."]
+		dependencies: ["7196CCD226972E3B", "49C5AAB35F57D85A"]
+		tasks: [
+		{
+			id: "0E56ED66E27F8777"
+			item: "skufaddon:zpm_normis_filtration_machine"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "0642A1272A86E920"
+		title: "8.5 · Стабилизатор Вайба ZPM"
+		subtitle: "Сборка на ZPM"
+		icon: "skufaddon:zpm_vibe_stabilizer"
+		x: 1.35d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &75.7 · Микродоза Правильной Материи", "&7Сборщик ZPM, 15 с. Тлеющий Пукан ZPM, Плата Общака, 2 одинарных кабеля из ванадий-галлия и 500 мБ Чифира.", "&bРабочие детали — датчик ZPM и Микродоза Правильной Материи."]
+		dependencies: ["7196CCD226972E3B", "49C5AAB35F57D85A", "3E9A997E1EC5ACAB"]
+		tasks: [
+		{
+			id: "6C3EBFCD82749C73"
+			item: "skufaddon:zpm_vibe_stabilizer"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "188B83FC6FD57789"
+		title: "8.6 · ЧПУ-станок ZPM"
+		subtitle: "Сборка на ZPM"
+		icon: "skufaddon:zpm_cnc_machine"
+		x: 4.05d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &72.8 · Резак ЧПУ", "&7Сборщик ZPM, 15 с. Тлеющий Пукан ZPM, Плата Общака, 2 одинарных кабеля из ванадий-галлия и 500 мБ Чифира.", "&bРабочие детали — электромотор ZPM и Резак ЧПУ."]
+		dependencies: ["7196CCD226972E3B", "49C5AAB35F57D85A", "2902B7DEDFFF4531"]
+		tasks: [
+		{
+			id: "6154AC0500357951"
+			item: "skufaddon:zpm_cnc_machine"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "206586009B043C1F"
+		title: "8.7 · Камерная Бражка"
+		subtitle: "Пар под крышкой"
+		icon: "skufaddon:cell_brew_bucket"
+		x: -4.05d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &75.7 · Микродоза Правильной Материи", "&7Потогонный Аппарат ZPM, 12 с. Подай 2 000 мБ Тёплого Вайбового Пара и Микродозу Правильной Материи. Получишь 1 000 мБ Бражки.", "&7На первый Слепок поставь сразу две партии."]
+		dependencies: ["57F68F3357D682E0", "3E9A997E1EC5ACAB"]
+		tasks: [
+		{
+			id: "1DF3DBC856DD30A0"
+			amount: 1000L
+			fluid: "skufaddon:cell_brew"
+			type: "fluid"
+		}
+		]
+		rewards: [
+		{
+			id: "0FA49C1B55B1B183"
+			type: "item"
+			item: "skufaddon:correct_matter_microcapsule"
+		}
+		]
+	},
+	{
+		id: "1E8F11C99663B2C4"
+		title: "8.8 · Пыль Шухера и Баланда"
+		subtitle: "Раздели пайку"
+		icon: "skufaddon:shukher_dust"
+		x: -1.35d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Нормис Фильтратор ZPM за 6 с отделит из 1 000 мБ Бражки и пыли Шлака Игнора одну Пыль Шухера и 750 мБ Баланды.", "&7Пыль пойдёт на Прайм. Баланду собирай в отдельный бак."]
+		dependencies: ["206586009B043C1F", "08214C0891D718DA"]
+		tasks: [
+		{
+			id: "1237DEDC4AAF782F"
+			item: "skufaddon:shukher_dust"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "472A387053C8C897"
+		title: "8.9 · Жидкий Прайм"
+		subtitle: "Без палева"
+		icon: "skufaddon:liquid_prime_bucket"
+		x: 1.35d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &75.6 · Благородный Газ Падика", "&7Стабилизатор Вайба ZPM, 10 с. Одна Пыль Шухера и 500 мБ Благородного Газа Падика дадут 500 мБ Жидкого Прайма.", "&7На пару колец и Кассету нужно 750 мБ Прайма."]
+		dependencies: ["1E8F11C99663B2C4", "0642A1272A86E920", "4A7984F65BA1B8D5"]
+		tasks: [
+		{
+			id: "42A8998E590E7941"
+			amount: 500L
+			fluid: "skufaddon:liquid_prime"
+			type: "fluid"
+		}
+		]
+		rewards: [
+		{
+			id: "1A3A362E9F324660"
+			type: "item"
+			item: "skufaddon:postirony_lens"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "530A9470210F31BA"
+		title: "8.10 · Кольцо Прайма"
+		subtitle: "Программа 6"
+		icon: "skufaddon:prime_ring"
+		x: 4.05d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7ЧПУ ZPM, программа 6. За 10 с из 4 плит наквада, Линзы Постиронии и 250 мБ Жидкого Прайма выйдут два кольца.", "&7Одно кольцо оставь для Кассеты, из второго сделай два Излучателя."]
+		dependencies: ["472A387053C8C897", "188B83FC6FD57789"]
+		tasks: [
+		{
+			id: "497B43982A794F68"
+			count: 2L
+			item: { Count: 1, id: "skufaddon:prime_ring" }
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "7FB0940FE19D9D3C"
+		title: "8.11 · Излучатель Тишины"
+		subtitle: "Артур выключил микрофон"
+		icon: "skufaddon:silence_emitter"
+		x: 4.05d
+		y: 6.75d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Сборщик ZPM за 12 с превратит Кольцо Прайма, 2 Усиленных Похуитовых Корпуса и излучатель ZPM в пару Излучателей Тишины."]
+		dependencies: ["530A9470210F31BA"]
+		tasks: [
+		{
+			id: "59DD240A22D10B2D"
+			count: 2L
+			item: { Count: 1, id: "skufaddon:silence_emitter" }
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "0B4BA88EEB9D346C"
+		title: "8.12 · Сингулярность Вайба"
+		subtitle: "Шестнадцать вёдер Вайба"
+		icon: "skufaddon:vibe_singularity"
+		x: -4.05d
+		y: 6.75d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Положи в автоклав ZPM 2 кристалла Правильной Материи и подай 16 000 мБ Стабилизированного Вайба. Через 40 с забери сингулярность.", "&7Одна уйдёт в Кассету. Для Сердца и Печати на UV понадобятся ещё две в составе Ядер."]
+		dependencies: ["7196CCD226972E3B"]
 		tasks: [
 		{
 			id: "66E3B57EFDB7E970"
@@ -28,37 +264,26 @@
 			type: "item"
 		}
 		]
-	},
-	{
-		id: "32CF3A022C9B9580"
-		title: "8.2 · Запас для Ядра Порядка"
-		subtitle: "Повторная проверка"
-		icon: "skufaddon:vibe_singularity"
-		x: -2.25d
-		y: 2.25d
-		shape: "gear"
-		size: 1.5d
-		description: ["&bОставь 1 Сингулярность Вайба в инвентаре для зачёта.", "&7Подойдёт та же сингулярность, что в задании 8.1. Она понадобится в сборщике для Ядра Заводского Порядка.", "&o«Артур, погоди. Дай ещё раз посмотреть.»"]
-		dependencies: ["0B4BA88EEB9D346C"]
-		tasks: [
+		rewards: [
 		{
-			id: "6F609C9F4D9D8846"
-			item: "skufaddon:vibe_singularity"
+			id: "022DC4949F2C2C1E"
 			type: "item"
+			item: "skufaddon:correct_matter_gem"
+			count: 4
 		}
 		]
 	},
 	{
 		id: "170EA64FF478B040"
-		title: "8.3 · Ядро Заводского Порядка"
-		subtitle: "Сборка ZPM"
+		title: "8.13 · Ядро Заводского Порядка"
+		subtitle: "Порядок в хате"
 		icon: "skufaddon:factory_order_core"
-		x: 0.0d
-		y: 4.95d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&bСобери Ядро Заводского Порядка.", "&7В сборщике ZPM соедини 1 Сингулярность Вайба, 4 кристалла Правильной Материи, 8 плит Честной Стали и 1 Запиздош-мейнфрейм из главы HV.", "&6Для этого рецепта нужна сингулярность из задания 8.1."]
-		dependencies: ["32CF3A022C9B9580"]
+		x: -4.05d
+		y: 9.0d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Сборщик ZPM, 30 с. Загрузи Сингулярность Вайба, 4 кристалла Правильной Материи, 8 плит Честной Стали и Запиздош-мейнфрейм.", "&7Подготовь два Ядра для следующей главы."]
+		dependencies: ["0B4BA88EEB9D346C"]
 		tasks: [
 		{
 			id: "021226F7B6E5226A"
@@ -70,7 +295,53 @@
 		{
 			id: "36A96375B64FF551"
 			type: "item"
-			item: "gtceu:naquadah_alloy_plate"
+			item: "skufaddon:honest_steel_plate"
+			count: 8
+		}
+		]
+	},
+	{
+		id: "6D188041431A5C86"
+		title: "8.14 · Кассета Втыкания"
+		subtitle: "Запись в обе стороны"
+		icon: "skufaddon:zoning_cassette"
+		x: 1.35d
+		y: 9.0d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Сборщик ZPM, 12 с. Соедини Кольцо Прайма, 2 Излучателя Тишины, Сингулярность Вайба и 500 мБ Жидкого Прайма.", "&o«На стороне А Артур молчит. На стороне Б тоже.»"]
+		dependencies: ["7FB0940FE19D9D3C", "0B4BA88EEB9D346C"]
+		tasks: [
+		{
+			id: "59AB03B465552175"
+			item: "skufaddon:zoning_cassette"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "792394CF1927AFC5"
+		title: "8.15 · Слепок Тишины"
+		subtitle: "Минута тишины"
+		icon: "skufaddon:silence_imprint"
+		x: 1.35d
+		y: 11.25d
+		shape: "hexagon"
+		size: 1.8d
+		description: ["&7Загрузи Кассету Втыкания и 1 000 мБ Баланды в Стабилизатор Вайба ZPM. За 60 с он выдаст один Слепок Тишины.", "&7Первый Слепок оставь для Уральского Сердца. В UHV они снова понадобятся."]
+		dependencies: ["6D188041431A5C86"]
+		tasks: [
+		{
+			id: "15BAAEC5028BF21E"
+			item: "skufaddon:silence_imprint"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "1AD5E373D018E432"
+			type: "item"
+			item: "skufaddon:prime_ring"
 			count: 2
 		}
 		]

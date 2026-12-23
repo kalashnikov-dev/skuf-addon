@@ -3,7 +3,7 @@
 	default_quest_shape: ""
 	filename: "uhv"
 	group: "1861FBCB21E0F648"
-	icon: "skufaddon:normis_singularity"
+	icon: "skufaddon:derevenskiy_pokoy_singularity"
 	id: "2FABAD7B6B63D349"
 	images: [ ]
 	order_index: 9
@@ -11,40 +11,290 @@
 	quest_links: [ ]
 	quests: [
 	{
-		id: "23B5E5CEF852C29C"
-		title: "10.1 · Мейнфрейм для Врат"
-		subtitle: "Временная цель UHV"
-		icon: "skufaddon:arturian_mainframe"
-		x: 0.0d
+		id: "3705D8A92D59D1CC"
+		title: "10.1 · Плата Последней Смены"
+		subtitle: "Электроника UHV"
+		icon: "skufaddon:last_shift_board"
+		x: -1.8d
 		y: 0.0d
 		shape: "hexagon"
-		size: 2.0d
-		description: ["&bИз прошлых глав — &79.2 · Материал для каркаса", "&bПокажи 1 Артурийский Мейнфрейм из задания 6.1.", "&7Если первый ушёл на ВП, повтори рецепт 6.1. В обычном сборщике IV используй Вайб, в сборщике микросхем IV — Охладитель Отрицания.", "&6Врата Деревенского Покоя ещё в разработке. Для зачёта достаточно мейнфрейма."]
-		dependencies: ["714F9BF067AAC3B9"]
+		size: 1.6d
+		description: ["&bИз прошлых глав — &79.15 · Воровская Печать", "&7Детали на цикл — Блатная Схема, Артурийский Мейнфрейм, 2 схемы GT UV и 2 Заготовки Заточки.", "&7Сборщик UV с 1 000 мБ Вайба Строгого Режима выдаёт &a1 плату&7 за 30 с. Начни с этого рецепта.", "&7В сборщике микросхем UV те же детали и 500 мБ Деревенской Тишины дадут &a2 платы&7 за 40 с.", "&7На четыре станка нужно четыре платы. Первая партия местной жидкости появится уже после запуска линии."]
+		dependencies: ["7800807745FE3413"]
 		tasks: [
 		{
-			id: "6CA43B882DE77FCD"
-			item: "skufaddon:arturian_mainframe"
+			id: "3FF87EF8638D9B9D"
+			item: "skufaddon:last_shift_board"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "58595E5FECC6E42D"
+			type: "item"
+			item: "skufaddon:correct_matter_gem"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "29FC11DC56D771FC"
+		title: "10.2 · Тлеющий Пукан UHV"
+		subtitle: "Корпус станка"
+		icon: "skufaddon:uhv_smoldering_pukan"
+		x: 1.8d
+		y: 0.0d
+		shape: "square"
+		size: 1.5d
+		description: ["&bИз прошлых глав — &79.15 · Воровская Печать", "&bСобери сразу четыре корпуса на оборудовании UV.", "&7Сборщик UV, программа 4. Воровская Печать, 32 плиты нейтрония и 4 одинарных кабеля из европия. Цикл длится 60 с.", "&7Отложи ещё одну Печать для Стабилизатора Конца."]
+		dependencies: ["7800807745FE3413"]
+		tasks: [
+		{
+			id: "719F0ABA85CDA832"
+			item: "skufaddon:uhv_smoldering_pukan"
 			type: "item"
 		}
 		]
 	},
 	{
-		id: "74C8F1FCABE9A189"
-		title: "10.2 · Деревенский Покой"
-		subtitle: "Временный финал книги"
-		icon: "skufaddon:normis_singularity"
-		x: 0.0d
-		y: 4.5d
-		shape: "hexagon"
-		size: 2.5d
-		description: ["&bПолучи 1 Нормисную Сингулярность по рецепту из задания 5.2.", "&7Для одной штуки в сборщике EV выставь программу 16 и загрузи 16 порций Праха Нормиса и 4 пыли Шлака Игнора.", "&7Это отметка о завершении книги. Награду за сингулярность можно забрать один раз в задании 5.2.", "&o«Артур, выключай завод. Ставь чайник.»"]
-		dependencies: ["23B5E5CEF852C29C"]
+		id: "2F6E0D369CF42BC2"
+		title: "10.3 · Нормис Фильтратор UHV"
+		subtitle: "Сборка на UV"
+		icon: "skufaddon:uhv_normis_filtration_machine"
+		x: -4.05d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&7Сборщик UV, 15 с. Тлеющий Пукан UHV, Плата Последней Смены, 2 одинарных кабеля из европия и 500 мБ Вайба Строгого Режима.", "&bРабочие детали — 2 насоса UV и 8 порций Праха Нормиса."]
+		dependencies: ["3705D8A92D59D1CC", "29FC11DC56D771FC"]
 		tasks: [
 		{
-			id: "676BD6F4E3845D52"
-			item: "skufaddon:normis_singularity"
+			id: "2D5F9264A13F05CC"
+			item: "skufaddon:uhv_normis_filtration_machine"
 			type: "item"
+		}
+		]
+	},
+	{
+		id: "2654203FB439F7DE"
+		title: "10.4 · Потогонный Аппарат UHV"
+		subtitle: "Сборка на UV"
+		icon: "skufaddon:uhv_pot_distillery"
+		x: -1.35d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&7Сборщик UV, 15 с. Тлеющий Пукан UHV, Плата Последней Смены, 2 одинарных кабеля из европия и 500 мБ Вайба Строгого Режима.", "&bРабочие детали — 2 насоса UV и 2 каркаса Скуфита."]
+		dependencies: ["3705D8A92D59D1CC", "29FC11DC56D771FC"]
+		tasks: [
+		{
+			id: "3D5CCABCAF15335E"
+			item: "skufaddon:uhv_pot_distillery"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "7B590B1F54285CB6"
+		title: "10.5 · Стабилизатор Вайба UHV"
+		subtitle: "Сборка на UV"
+		icon: "skufaddon:uhv_vibe_stabilizer"
+		x: 1.35d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &75.7 · Микродоза Правильной Материи", "&7Сборщик UV, 15 с. Тлеющий Пукан UHV, Плата Последней Смены, 2 одинарных кабеля из европия и 500 мБ Вайба Строгого Режима.", "&bРабочие детали — 2 датчика UV и Микродоза Правильной Материи."]
+		dependencies: ["3705D8A92D59D1CC", "29FC11DC56D771FC", "3E9A997E1EC5ACAB"]
+		tasks: [
+		{
+			id: "7D2CDEDF356086C5"
+			item: "skufaddon:uhv_vibe_stabilizer"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "6B7E2F01796AFD27"
+		title: "10.6 · ЧПУ-станок UHV"
+		subtitle: "Сборка на UV"
+		icon: "skufaddon:uhv_cnc_machine"
+		x: 4.05d
+		y: 2.25d
+		shape: "gear"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &72.8 · Резак ЧПУ", "&7Сборщик UV, 15 с. Тлеющий Пукан UHV, Плата Последней Смены, 2 одинарных кабеля из европия и 500 мБ Вайба Строгого Режима.", "&bРабочие детали — 2 электромотора UV и Резак ЧПУ."]
+		dependencies: ["3705D8A92D59D1CC", "29FC11DC56D771FC", "2902B7DEDFFF4531"]
+		tasks: [
+		{
+			id: "079CEF749E1CBCB2"
+			item: "skufaddon:uhv_cnc_machine"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "797C2AF58229C0FF"
+		title: "10.7 · Пыль Последней Смены"
+		subtitle: "Выдох Цеха"
+		icon: "skufaddon:last_shift_dust"
+		x: -4.05d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Нормис Фильтратор UHV, 12 с. Заготовка Заточки и 1 000 мБ Вайба Строгого Режима дадут Пыль Последней Смены и 1 000 мБ Выдоха Цеха.", "&7Сохрани оба выхода. На финал нужно 10 таких циклов."]
+		dependencies: ["2F6E0D369CF42BC2"]
+		tasks: [
+		{
+			id: "480AE9DF30ACC91F"
+			item: "skufaddon:last_shift_dust"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "72F56D695A9BC187"
+			type: "item"
+			item: "skufaddon:shiv_blank"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "3D614DBEEB19A8D9"
+		title: "10.8 · Слиток Покоя"
+		subtitle: "Дым Махорки"
+		icon: "skufaddon:peace_ingot"
+		x: -1.35d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Потогонный Аппарат UHV, 15 с. Перегони Пыль Последней Смены и 1 000 мБ Выдоха Цеха в Слиток Покоя и 500 мБ Дыма Махорки.", "&7Два слитка уйдут на Фомки, восемь на Колючку. Сохрани минимум 1 000 мБ Дыма."]
+		dependencies: ["797C2AF58229C0FF", "2654203FB439F7DE"]
+		tasks: [
+		{
+			id: "4CABB025CB9DFC6E"
+			item: "skufaddon:peace_ingot"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "44F7F63AEF293F3D"
+		title: "10.9 · Деревенская Тишина"
+		subtitle: "До отбоя две минуты"
+		icon: "skufaddon:village_silence_bucket"
+		x: 1.35d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &78.15 · Слепок Тишины", "&7Стабилизатор Вайба UHV за 20 с превратит Слепок Тишины и 500 мБ Дыма Махорки в 2 000 мБ Деревенской Тишины.", "&7Собери ведро для зачёта. На Фомки, Стабилизатор Конца и трофей вместе уйдёт 3 250 мБ. Хватит двух циклов."]
+		dependencies: ["3D614DBEEB19A8D9", "7B590B1F54285CB6", "792394CF1927AFC5"]
+		tasks: [
+		{
+			id: "082F25072E11DF3D"
+			amount: 1000L
+			fluid: "skufaddon:village_silence"
+			type: "fluid"
+		}
+		]
+		rewards: [
+		{
+			id: "7863D6C1536B4843"
+			type: "item"
+			item: "skufaddon:pravilnaya_vesh"
+		}
+		]
+	},
+	{
+		id: "28DDA21AB6085376"
+		title: "10.10 · Фомка от ПГТ"
+		subtitle: "Программа 8"
+		icon: "skufaddon:settlement_crowbar"
+		x: 4.05d
+		y: 4.5d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7В ЧПУ UHV выставь программу 8. Загрузи 2 Слитка Покоя, Правильную Вещь и 250 мБ Деревенской Тишины. Через 15 с забери 2 Фомки.", "&o«Одной открыть проходную. Второй закрыть за Артуром.»"]
+		dependencies: ["44F7F63AEF293F3D", "6B7E2F01796AFD27"]
+		tasks: [
+		{
+			id: "72D0D11374A57C9E"
+			count: 2L
+			item: { Count: 1, id: "skufaddon:settlement_crowbar" }
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "5DC0E39BAB688593"
+		title: "10.11 · Пролёт Колючки"
+		subtitle: "Четыре партии по шестнадцать вёдер"
+		icon: "skufaddon:barbed_span"
+		x: -1.35d
+		y: 6.75d
+		shape: "circle"
+		size: 1.2d
+		description: ["&bИз прошлых глав — &79.11 · Каркас Фабрики &8/ &78.13 · Ядро Заводского Порядка", "&7Сборщик UV, 20 с на пролёт. Загрузи 2 Слитка Покоя, 4 Каркаса Фабрики, 2 Усиленных Похуитовых Корпуса, Ядро Заводского Порядка, 2 Сингулярности Вайба и 16 000 мБ Стабилизированного Вайба.", "&7Для зачёта собери все 4 пролёта. Всего уйдут 4 Ядра, ещё 8 Сингулярностей и 64 ведра Вайба."]
+		dependencies: ["3D614DBEEB19A8D9", "71982E3184B1DB00", "170EA64FF478B040"]
+		tasks: [
+		{
+			id: "0CD9F9C2EB792B39"
+			count: 4L
+			item: { Count: 1, id: "skufaddon:barbed_span" }
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "67DFC00EA5F9CED7"
+			type: "item"
+			item: "skufaddon:memetic_neutron_dust"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "022E45AD3D1A1EC4"
+		title: "10.12 · Стабилизатор Конца"
+		subtitle: "Последняя сборка на UV"
+		icon: "skufaddon:end_stabilizer"
+		x: 1.35d
+		y: 9.0d
+		shape: "gear"
+		size: 1.5d
+		description: ["&bИз прошлых глав — &77.14 · Стабилизатор Смысла &8/ &79.15 · Воровская Печать", "&7Сборщик UV, 60 с. Подготовь Абсолютный Похуит, 4 порции пыли Меметического Нейтрона, Стабилизатор Смысла, 2 Фомки от ПГТ, 4 Пролёта Колючки и Воровскую Печать.", "&7Подай 1 000 мБ Деревенской Тишины. Оставь ещё 2 000 мБ для последнего цикла."]
+		dependencies: ["5DC0E39BAB688593", "28DDA21AB6085376", "6D5FB1C3D287B0F2", "7800807745FE3413"]
+		tasks: [
+		{
+			id: "6783AFD6011199E6"
+			item: "skufaddon:end_stabilizer"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "15CCAD661D54F851"
+		title: "10.13 · Сингулярность «Деревенский Покой»"
+		subtitle: "Смена сдана"
+		icon: "skufaddon:derevenskiy_pokoy_singularity"
+		x: 1.35d
+		y: 11.7d
+		shape: "hexagon"
+		size: 2.2d
+		description: ["&7Положи Стабилизатор Конца в Стабилизатор Вайба UHV и подай 2 000 мБ Деревенской Тишины. Через 60 с забери Сингулярность «Деревенский Покой».", "&bСмена окончена. Трофей остаётся у тебя.", "&o«Артур, выключай завод. Ставь чайник.»"]
+		dependencies: ["022E45AD3D1A1EC4"]
+		tasks: [
+		{
+			id: "79A45451E9ED93B4"
+			item: "skufaddon:derevenskiy_pokoy_singularity"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "4A89D8115F48E4E4"
+			type: "item"
+			item: "minecraft:music_disc_otherside"
 		}
 		]
 	}

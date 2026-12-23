@@ -1,0 +1,131 @@
+package com.arturgpt.skufaddon.common.data;
+
+import com.arturgpt.skufaddon.SkufAddon;
+
+import com.gregtechceu.gtceu.api.GTValues;
+import com.gregtechceu.gtceu.api.capability.recipe.FluidRecipeCapability;
+import com.gregtechceu.gtceu.api.capability.recipe.ItemRecipeCapability;
+import com.gregtechceu.gtceu.api.recipe.GTRecipe;
+import com.gregtechceu.gtceu.api.recipe.RecipeHelper;
+import com.gregtechceu.gtceu.utils.GTUtil;
+
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import net.minecraftforge.registries.ForgeRegistries;
+
+import dev.ftb.mods.ftblibrary.snbt.SNBT;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+@PrefixGameTestTemplate(false)
+@GameTestHolder(SkufAddon.MOD_ID)
+public final class LateGameBookGameTest {
+
+    private LateGameBookGameTest() {}
+
+    // Supply earlier Skuf resources and stock GT components. No quest rewards or UHV GT assembler.
+    @GameTest(template = "empty_5x5", timeoutTicks = 80)
+    public static void lateQuestsReachable(GameTestHelper helper) throws Exception {
+        var stock = new HashSet<>(List.of("arturian_mainframe", "normie_dust_dust", "cnc_cutter", "skufit_frame",
+                "correct_matter_microcapsule", "correct_matter_gem", "coolant_of_denial", "demo", "ugar_gas",
+                "casing_pohuit_reinforced", "stabilized_vibe", "technical_tears", "myposhko_script", "absolute_pohuit",
+                "normis_singularity", "slag_ignore_dust", "warm_vibe_steam", "padik_noble_gas", "dodik_circuit_3",
+                "honest_steel_plate", "charred_developer_circuit", "zhizhnyak_loss", "pokhuit_frame",
+                "casing_proval_concrete", "ural_isotope_dust", "pravilnaya_vesh"));
+        var recipes = helper.getLevel().getServer().getRecipeManager().getRecipes().stream()
+                .filter(GTRecipe.class::isInstance).map(GTRecipe.class::cast)
+                .filter(r -> isWorkshopRecipe(r.getId().getPath())).toList();
+        for (int tier = GTValues.LuV; tier <= GTValues.UHV; tier++) {
+            int before;
+            do {
+                before = stock.size();
+                for (var recipe : recipes) {
+                    if (!canRun(recipe, tier, stock)) continue;
+                    RecipeHelper.getOutputItems(recipe)
+                            .forEach(stack -> stock.add(ForgeRegistries.ITEMS.getKey(stack.getItem()).getPath()));
+                    RecipeHelper.getOutputFluids(recipe)
+                            .forEach(stack -> stock.add(ForgeRegistries.FLUIDS.getKey(stack.getFluid()).getPath()));
+                }
+            } while (stock.size() > before);
+            String chapter = GTValues.VN[tier].toLowerCase(Locale.ROOT);
+            checkChapter(helper, chapter, stock);
+        }
+        helper.succeed();
+    }
+
+    private static boolean isWorkshopRecipe(String path) {
+        return path.startsWith("assembler/craft_") && path.matches(
+                "assembler/craft_(smoldering_pukan_hull|normis_filtration_machine|cnc_machine|pot_distillery|vibe_stabilizer)_(luv|zpm|uv|uhv)") ||
+                path.contains("/late_") && !path.startsWith("large_chemical_reactor/") ||
+                path.equals("autoclave/compress_vibe_singularity") || path.equals("assembler/craft_factory_order_core");
+    }
+
+    private static boolean canRun(GTRecipe recipe, int tier, Set<String> stock) {
+        int voltage = GTUtil.getTierByVoltage(recipe.getInputEUt().getTotalEU());
+        if (voltage > tier) return false;
+        String type = recipe.getId().getPath().split("/")[0];
+        String machine = switch (type) {
+            case "normis_filtration" -> "normis_filtration_machine";
+            case "cnc_machine", "vibe_stabilizer", "pot_distillery" -> type;
+            default -> null;
+        };
+        if (machine == null && voltage > GTValues.UV) return false;
+        if (machine != null && !stock.contains(GTValues.VN[voltage].toLowerCase(Locale.ROOT) + "_" + machine)) {
+            return false;
+        }
+        for (var input : recipe.getInputContents(ItemRecipeCapability.CAP)) {
+            if (Arrays.stream(ItemRecipeCapability.CAP.of(input.getContent()).getItems())
+                    .noneMatch(stack -> available(ForgeRegistries.ITEMS.getKey(stack.getItem()), stock)))
+                return false;
+        }
+        for (var input : recipe.getInputContents(FluidRecipeCapability.CAP)) {
+            if (Arrays.stream(FluidRecipeCapability.CAP.of(input.getContent()).getStacks())
+                    .noneMatch(stack -> available(ForgeRegistries.FLUIDS.getKey(stack.getFluid()), stock)))
+                return false;
+        }
+        return true;
+    }
+
+    private static boolean available(ResourceLocation id, Set<String> stock) {
+        return !id.getNamespace().equals(SkufAddon.MOD_ID) || stock.contains(id.getPath());
+    }
+
+    private static void checkChapter(GameTestHelper helper, String chapter, Set<String> stock) throws Exception {
+        var stream = LateGameBookGameTest.class.getResourceAsStream("/skufaddon-book/" + chapter + ".snbt");
+        try (var reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            var quests = SNBT.readLines(reader.lines().toList()).getList("quests", Tag.TAG_COMPOUND);
+            if (quests.isEmpty()) helper.fail("Empty chapter " + chapter);
+            for (var entry : quests) {
+                var quest = (CompoundTag) entry;
+                for (var task : quest.getList("tasks", Tag.TAG_COMPOUND)) {
+                    var tag = (CompoundTag) task;
+                    String item = tag.contains("item", Tag.TAG_COMPOUND) ?
+                            tag.getCompound("item").getString("id") : tag.getString("item");
+                    var target = ResourceLocation.parse(item.isEmpty() ? tag.getString("fluid") : item);
+                    if (!target.getNamespace().equals(SkufAddon.MOD_ID) || !stock.contains(target.getPath()))
+                        helper.fail("Unavailable in " + chapter + ": " + target);
+                    if (!(item.isEmpty() ? ForgeRegistries.FLUIDS : ForgeRegistries.ITEMS).containsKey(target))
+                        helper.fail("Missing " + target);
+                }
+                for (var reward : quest.getList("rewards", Tag.TAG_COMPOUND)) {
+                    var id = ResourceLocation.parse(((CompoundTag) reward).getString("item"));
+                    if (!ForgeRegistries.ITEMS.containsKey(id)) helper.fail("Unknown reward " + id);
+                }
+                var icon = ResourceLocation.parse(quest.getString("icon"));
+                if (!ForgeRegistries.ITEMS.containsKey(icon)) helper.fail("Unknown icon " + icon);
+            }
+        }
+    }
+}
