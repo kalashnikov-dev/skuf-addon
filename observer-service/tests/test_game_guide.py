@@ -86,7 +86,7 @@ def test_game_guide_builds_grounded_context_from_snapshot_and_quests() -> None:
             "total_count": 51,
             "current_chapter": "Steam - Грязный двор",
             "frontier": [
-                {"id": "664BF6490CB41688", "chapter": "Steam - Грязный двор", "title": "1.2 · Нормис-пыль"},
+                {"id": "664BF6490CB41688", "chapter": "Steam - Грязный двор", "title": "1.2 · Прах Нормиса"},
                 {"id": "4B5F2702876AE320", "chapter": "Steam - Грязный двор", "title": "1.3 · Слитки Скуфита"},
             ],
         },
@@ -96,7 +96,7 @@ def test_game_guide_builds_grounded_context_from_snapshot_and_quests() -> None:
     assert "Сырой Скуфит" in ctx
     assert "Сундук" in ctx and "Гнилая плоть" in ctx
     assert "Скуфитовый слиток" in ctx
-    assert "1.2 · Нормис-пыль" in ctx
+    assert "1.2 · Прах Нормиса" in ctx
     assert "1.3 · Слитки Скуфита" in ctx
     assert "JEI" in ctx
 
@@ -264,7 +264,7 @@ def test_game_guide_progression_includes_chapters_beyond_steam() -> None:
     # Specific tier lookup works even without FTB snapshot
     ctx_mv = guide.build_guide_context("какие квесты в MV и HV?")
     assert "3.1 · Первый Похуит" in ctx_mv
-    assert "4.1 · Запиздош-мейнфрейм" in ctx_mv
+    assert "4.3 · Запиздош-мейнфрейм" in ctx_mv
 
     # Routine non-quest queries stay clean without injecting full chapter tree
     ctx_scene = guide.build_guide_context("какие животные рядом", {"nearby_entities": []})
@@ -302,17 +302,22 @@ def test_game_guide_chapter_steam_cyrillic_returns_all_chapter_quests() -> None:
     for q in ("че по квестам в главе стим", "назови квесты в главе стим"):
         ctx = guide.build_guide_context(q, steam_snap)
         assert "1.1 · Скуфит из земли" in ctx, q
-        assert "1.2 · Нормис-пыль" in ctx, q
+        assert "1.2 · Прах Нормиса" in ctx, q
         assert "1.3 · Слитки Скуфита" in ctx, q
         assert "1.4 · Честная Сталь" in ctx, q
         # Specific chapter listing must NOT push the "press ~ (yo)" dodge or unrelated MV/LV/ZPM quests
         assert "Как открыть книгу квестов" not in ctx, q
-        assert "2.8 · Жижняк" not in ctx and "7.4 · Запас Абсолютного Похуита" not in ctx, q
+        assert "2.6 · Жижняк" not in ctx and "7.14 · Стабилизатор Смысла" not in ctx, q
 
-    # Even larger chapters (LV=8) list all their quests when explicitly asked about that chapter
+    # Even larger chapters (LV=12) list all their quests when explicitly asked about that chapter
     ctx_lv = guide.build_guide_context("назови квесты в главе лв")
     assert "2.1 · Тлеющий Пукан" in ctx_lv
-    assert "2.8 · Жижняк" in ctx_lv
+    assert "2.6 · Жижняк" in ctx_lv
+
+    ctx_uhv = guide.build_guide_context("назови все квесты в главе UHV")
+    assert ctx_uhv.index("10.2 · Тлеющий Пукан") < ctx_uhv.index("10.10 · Фомка")
+    assert "Деревенская Тишина 1000 мБ" in ctx_uhv
+    assert "10.13 · Сингулярность «Деревенский Покой»" in ctx_uhv
 
     # Explicit question about opening the book STILL keeps the book basics entry
     ctx_open = guide.build_guide_context("как открыть книгу квестов?")
@@ -352,7 +357,8 @@ def test_game_guide_scene_only_and_anti_spoiler_prevents_random_mv_leaks() -> No
     # 2. Even if phrased with '?', anti-spoiler blocks MV quests while player is in Steam without asking about MV
     ctx_q = guide.build_guide_context("че ты за матерей спрашиваешь?", steam_scene_snap, include_guide_lookup=True)
     assert "Правильная Материя" not in ctx_q
-    assert "Стабилизатор Вайба" not in ctx_q
+    assert "Стабилизатор Вайба MV" not in ctx_q
+    assert "[MV - " not in ctx_q
 
     # 3. Flavor quote mention of 'Артур' does not match unrelated quests on 'привет артур?'
     ctx_hi = guide.build_guide_context("привет артур?", {"dimension": "minecraft:overworld", "pos": [0, 64, 0]})
@@ -360,7 +366,7 @@ def test_game_guide_scene_only_and_anti_spoiler_prevents_random_mv_leaks() -> No
 
     # 4. Explicit MV tier lookup STILL returns MV quests even when current chapter is Steam
     ctx_mv = guide.build_guide_context("какие квесты в MV?", steam_scene_snap, include_guide_lookup=True)
-    assert "3.4 · Правильная Материя" in ctx_mv
+    assert "3.5 · Правильная Материя" in ctx_mv
 
 
 def test_events_endpoint_banter_with_scene_telemetry_does_not_leak_mv_or_guide_note(monkeypatch) -> None:

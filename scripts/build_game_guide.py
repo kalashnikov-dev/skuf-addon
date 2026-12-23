@@ -273,6 +273,9 @@ def build_guide_data(quests_dir: Path, lang_path: Path | None = None) -> dict[st
                 if item_id:
                     task_entry["item"] = item_id
                     task_entry["name_ru"] = _item_display_name(item_id, lang)
+                if t.get("fluid"):
+                    fluid = str(t["fluid"])
+                    task_entry.update(fluid=fluid, amount=int(t["amount"]), name_ru=_item_display_name(fluid, lang))
                 if t.get("title"):
                     task_entry["title"] = _clean_text(t["title"])
                 tasks_out.append(task_entry)
@@ -326,7 +329,8 @@ def build_guide_data(quests_dir: Path, lang_path: Path | None = None) -> dict[st
         )
 
     chapters.sort(key=lambda c: c["order_index"])
-    quests.sort(key=lambda q: (q["chapter_order"], q["title"]))
+    # Preserve the numeric order of tasks within each SNBT chapter (7.2 before 7.10).
+    quests.sort(key=lambda q: q["chapter_order"])
     dangling = sorted({d for d, _ in dep_edges} - all_quest_ids - all_chapter_ids)
 
     return {

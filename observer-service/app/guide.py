@@ -362,7 +362,7 @@ class GameGuide:
         by_ch = getattr(self, "quests_by_chapter", {}) or {}
         milestone_lines: list[str] = []
         if tier_hits:
-            per_ch_limit = 12 if len(tier_hits) <= 2 else 4
+            per_ch_limit = None if len(tier_hits) == 1 else (12 if len(tier_hits) == 2 else 4)
             for ch in chapters:
                 title = str(ch.get("title") or "")
                 lead_tier = title.split("-", 1)[0].strip().lower()
@@ -378,7 +378,7 @@ class GameGuide:
             start_order = max(0, cur_order)
             for ch in chapters:
                 ord_idx = int(ch.get("order_index", 0) or 0)
-                if ord_idx < start_order or ord_idx > 5:
+                if ord_idx < start_order or ord_idx > start_order + 5:
                     continue
                 ch_quests = [q for q in by_ch.get(ord_idx, []) if str(q.get("id") or "") not in frontier_ids]
                 if ch_quests:
@@ -395,7 +395,8 @@ class GameGuide:
         if len(desc) > 220:
             desc = desc[:220].rstrip() + "…"
         tasks = ", ".join(
-            f"{t.get('name_ru') or t.get('item') or t.get('title')} x{t.get('count', 1)}"
+            f"{t['name_ru']} {t['amount']} мБ" if t.get("fluid") else
+            f"{t.get('name_ru') or t.get('item') or t.get('title') or 'Отметка'} x{t.get('count', 1)}"
             for t in (q.get("tasks") or [])
         )
         bits = [f"[{q.get('chapter_title', q.get('chapter', ''))}] {q.get('title', '')}"]
