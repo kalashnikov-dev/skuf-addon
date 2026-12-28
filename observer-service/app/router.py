@@ -559,9 +559,15 @@ class LLMRouter:
         max_tokens: int | None = None,
         reasoning_effort: str | None = None,
         response_format: dict[str, str] | None = None,
+        timeout_sec: float | None = None,
     ) -> RouteResult:
         """Execute a single route call with provider-specific parameter handling."""
         cfg, client = self._get_client(route.provider)
+        req_client = (
+            client.with_options(timeout=float(timeout_sec), max_retries=0)
+            if timeout_sec is not None and hasattr(client, "with_options")
+            else client
+        )
         kwargs = self._build_chat_kwargs(
             cfg,
             route,
@@ -574,18 +580,19 @@ class LLMRouter:
         )
 
         t0 = time.perf_counter()
+        deadline = (t0 + float(timeout_sec)) if timeout_sec is not None else None
         try:
-            resp = client.chat.completions.create(**kwargs)
+            resp = req_client.chat.completions.create(**kwargs)
         except Exception as exc:
             err_s = str(exc).lower()
             if "reasoning" in err_s and any(k in err_s for k in ("unsupported", "unknown", "unexpected")):
                 self._reasoning_unsupported.add(route.key)
                 kwargs.pop("reasoning_effort", None)
                 kwargs.pop("extra_body", None)
-                resp = client.chat.completions.create(**kwargs)
+                resp = req_client.chat.completions.create(**kwargs)
             elif response_format is not None and "response_format" in err_s:
                 kwargs.pop("response_format", None)
-                resp = client.chat.completions.create(**kwargs)
+                resp = req_client.chat.completions.create(**kwargs)
             else:
                 if is_content_403(exc):
                     raise ContentBlockedError(str(exc)) from exc
@@ -599,26 +606,35 @@ class LLMRouter:
 
         # Reasoning models (e.g. nemotron-3.5-super-vl) can either exhaust max_tokens inside hidden
         # thinking (finish_reason='length') or occasionally emit EOS right after thinking
-        # (finish_reason='stop', content=''). Retry once before failing over to next route.
+        # (finish_reason='stop', content=''). Retry once only if wall-clock budget allows.
         if not content and finish_reason in {"length", "stop", "", "malformed_response"}:
-            if finish_reason == "length":
-                retry_key = "max_completion_tokens" if "max_completion_tokens" in kwargs else "max_tokens"
-                if retry_key in kwargs:
-                    cur_budget = int(kwargs[retry_key] or 800)
-                    bumped = min(max(cur_budget * 2, 3200), 4096)
-                    if bumped > cur_budget:
-                        kwargs[retry_key] = bumped
-            logger.info(
-                "Route %s returned empty content (finish_reason=%s) -> retrying once",
-                route.key,
-                finish_reason or "?",
-            )
-            resp = client.chat.completions.create(**kwargs)
-            latency_ms = int((time.perf_counter() - t0) * 1000)
-            choices = getattr(resp, "choices", None)
-            first = choices[0] if choices else None
-            content = (getattr(getattr(first, "message", None), "content", None) or "").strip() if first else ""
-            finish_reason = str(getattr(first, "finish_reason", "") or "").lower() if first else ""
+            retry_client = req_client
+            can_retry = True
+            if deadline is not None:
+                remaining = deadline - (t0 + latency_ms / 1000.0)
+                if remaining < 3.0:
+                    can_retry = False
+                elif hasattr(client, "with_options"):
+                    retry_client = client.with_options(timeout=max(1.0, remaining), max_retries=0)
+            if can_retry:
+                if finish_reason == "length":
+                    retry_key = "max_completion_tokens" if "max_completion_tokens" in kwargs else "max_tokens"
+                    if retry_key in kwargs:
+                        cur_budget = int(kwargs[retry_key] or 800)
+                        bumped = min(max(cur_budget * 2, 3200), 4096)
+                        if bumped > cur_budget:
+                            kwargs[retry_key] = bumped
+                logger.info(
+                    "Route %s returned empty content (finish_reason=%s) -> retrying once",
+                    route.key,
+                    finish_reason or "?",
+                )
+                resp = retry_client.chat.completions.create(**kwargs)
+                latency_ms = int((time.perf_counter() - t0) * 1000)
+                choices = getattr(resp, "choices", None)
+                first = choices[0] if choices else None
+                content = (getattr(getattr(first, "message", None), "content", None) or "").strip() if first else ""
+                finish_reason = str(getattr(first, "finish_reason", "") or "").lower() if first else ""
 
         if not content:
             raise EmptyCompletionError(f"Empty completion from {route.key} (finish_reason={finish_reason or '?'})")
@@ -640,9 +656,15 @@ class LLMRouter:
         temperature: float = 1.0,
         max_tokens: int | None = None,
         reasoning_effort: str | None = None,
+        timeout_sec: float | None = None,
     ) -> Iterator[str]:
         """Stream text delta chunks from a route with reasoning/403 error handling."""
         cfg, client = self._get_client(route.provider)
+        req_client = (
+            client.with_options(timeout=float(timeout_sec), max_retries=0)
+            if timeout_sec is not None and hasattr(client, "with_options")
+            else client
+        )
         kwargs = self._build_chat_kwargs(
             cfg,
             route,
@@ -653,14 +675,14 @@ class LLMRouter:
             stream=True,
         )
         try:
-            stream = client.chat.completions.create(**kwargs)
+            stream = req_client.chat.completions.create(**kwargs)
         except Exception as exc:
             err_s = str(exc).lower()
             if "reasoning" in err_s and any(k in err_s for k in ("unsupported", "unknown", "unexpected")):
                 self._reasoning_unsupported.add(route.key)
                 kwargs.pop("reasoning_effort", None)
                 kwargs.pop("extra_body", None)
-                stream = client.chat.completions.create(**kwargs)
+                stream = req_client.chat.completions.create(**kwargs)
             else:
                 if is_content_403(exc):
                     raise ContentBlockedError(str(exc)) from exc

@@ -170,6 +170,116 @@ def test_reticl_exp_bypass_mmr_source_filter_and_ascending(tmp_path: Path) -> No
     assert rare_hits and rare_hits[0].pair_id == "p_rare_old"
 
 
+def test_reticl_v2_fail_closed_never_leaks_dm_min_cosine_and_dedup(tmp_path: Path) -> None:
+    import math
+    import struct
+
+    # 1. Legacy v1 DB: requesting top_k=3 with source_filter='group' MUST NOT leak DM rows
+    v1_db = tmp_path / "reticl_v1.sqlite"
+    _make_reticl_db(v1_db)
+    v1_ret = SqliteRetICLRetriever(v1_db, use_vectors=False)
+    v1_grp = v1_ret.search("завод", top_k=3, source_filter="group")
+    assert [h.pair_id for h in v1_grp] == ["p_fresh_grp"]
+
+    # 2. v2 DB with vec0 partition key, min_cosine, dedup_cosine, window_text
+    class _OrthoEmb:
+        def _v(self, text: str) -> list[float]:
+            low = text.lower()
+            if "почти" in low:
+                # cos_sim ~= 0.985 with [1, 0, 0, 0]
+                return [0.985, 0.172, 0.0, 0.0]
+            if "завод" in low or "кабель" in low:
+                return [1.0, 0.0, 0.0, 0.0]
+            return [0.0, 0.0, 1.0, 0.0]
+
+        def query_embed(self, texts: list[str]):
+            for t in texts:
+                v = self._v(t)
+                yield SimpleNamespace(tolist=lambda vv=v: vv)
+
+        def pass_vec(self, text: str) -> bytes:
+            v = self._v(text)
+            n = math.sqrt(sum(x * x for x in v)) or 1.0
+            v = [x / n for x in v]
+            return struct.pack(f"<{len(v)}f", *v)
+
+    import sqlite_vec
+
+    v2_db = tmp_path / "reticl_v2.sqlite"
+    now_ts = int(time.time())
+    conn = sqlite3.connect(str(v2_db))
+    conn.enable_load_extension(True)
+    sqlite_vec.load(conn)
+    conn.enable_load_extension(False)
+    conn.executescript(
+        """
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE reticl_docs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pair_id TEXT NOT NULL,
+            content_hash TEXT NOT NULL UNIQUE,
+            setup TEXT NOT NULL,
+            arthur TEXT NOT NULL,
+            window_text TEXT NOT NULL DEFAULT '',
+            date TEXT NOT NULL,
+            ts INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            scope TEXT NOT NULL DEFAULT 'unknown',
+            split TEXT NOT NULL DEFAULT 'train',
+            speakers TEXT NOT NULL DEFAULT ''
+        );
+        CREATE VIRTUAL TABLE reticl_fts USING fts5(
+            setup, arthur, content='reticl_docs', content_rowid='id', tokenize='unicode61'
+        );
+        CREATE VIRTUAL TABLE reticl_vec USING vec0(
+            scope TEXT partition key,
+            split TEXT,
+            embedding float[4] distance_metric=cosine
+        );
+        """
+    )
+    emb = _OrthoEmb()
+    rows = [
+        ("dm_1", "h1", "завод кабель", "личный ответ", "u: завод кабель\nартур: личный ответ", "2026-12-10", now_ts, "telegram", "dm_only", "train", "u,артур"),
+        ("unk_1", "h2", "завод кабель", "неизвестно", "u: завод кабель\nартур: неизвестно", "2026-12-10", now_ts, "other", "unknown", "train", "u,артур"),
+        ("grp_1", "h3", "завод кабель бабах", "классика", "p1: привет\np2: завод кабель бабах\nартур: классика", "2026-12-11", now_ts, "discord", "group_safe", "train", "p1,p2,артур"),
+        ("grp_dup", "h4", "почти завод", "опять", "p1: почти завод\nартур: опять", "2026-12-10", now_ts - 86400, "discord", "group_safe", "train", "p1,артур"),
+        ("grp_far", "h5", "погода дождь", "мокро", "p1: погода дождь\nартур: мокро", "2026-12-10", now_ts, "discord", "group_safe", "train", "p1,артур"),
+    ]
+    for r in rows:
+        cur = conn.execute(
+            "INSERT INTO reticl_docs (pair_id, content_hash, setup, arthur, window_text, date, ts, source, scope, split, speakers) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            r,
+        )
+        rid = cur.lastrowid
+        conn.execute("INSERT INTO reticl_fts (rowid, setup, arthur) VALUES (?,?,?)", (rid, r[2], r[3]))
+        conn.execute(
+            "INSERT INTO reticl_vec (rowid, scope, split, embedding) VALUES (?,?,?,?)",
+            (rid, r[8], r[9], emb.pass_vec(r[4])),
+        )
+    conn.executemany(
+        "INSERT INTO meta (key, value) VALUES (?,?)",
+        [("schema", "pam-reticl-v2"), ("vectors_enabled", "true"), ("max_ts", str(now_ts))],
+    )
+    conn.commit()
+    conn.close()
+
+    v2_ret = SqliteRetICLRetriever(
+        v2_db,
+        use_vectors=True,
+        min_cosine=0.80,
+        dedup_cosine=0.92,
+        embedder=emb,
+    )
+    hits = v2_ret.search("завод кабель", top_k=5, source_filter="group")
+    assert len(hits) == 1
+    assert hits[0].pair_id == "grp_1"
+    assert hits[0].scope == "group_safe"
+    assert "p1: привет" in hits[0].window_text
+    assert all(h.pair_id not in {"dm_1", "unk_1", "grp_far"} for h in hits)
+
+
 def test_boga_channel_split_and_scan_history(tmp_path: Path) -> None:
     (tmp_path / "SOUL.md").write_text("Ты Артур.", encoding="utf-8")
     (tmp_path / "author_note_dm.txt").write_text("DM_NOTE_TAG", encoding="utf-8")

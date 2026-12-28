@@ -378,6 +378,9 @@ class RetICLHit:
     arthur: str
     date: str
     score: float
+    window_text: str = ""
+    scope: str = ""
+    speakers: str = ""
 
 
 class RetICLProtocol(Protocol):
@@ -393,6 +396,38 @@ def _fts_query(text: str) -> str:
     if not tokens:
         return ""
     return " OR ".join(f'"{t}"' for t in tokens)
+
+
+def _normalize_scope_filter(raw: str | None) -> str | None:
+    val = (raw or "").strip().lower()
+    if val in {"group", "group_safe"}:
+        return "group_safe"
+    if val in {"dm", "dm_only"}:
+        return "dm_only"
+    if val == "unknown":
+        return "unknown"
+    return None
+
+
+def _unpack_float32(blob: bytes) -> list[float]:
+    if not blob or len(blob) % 4 != 0:
+        return []
+    return list(struct.unpack(f"<{len(blob) // 4}f", blob))
+
+
+def _cosine_sim(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b) or not a:
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na > 0.0 and nb > 0.0 else 0.0
+
+
+def _jaccard_sim(a: str, b: str) -> float:
+    sa = set(re.findall(r"[a-zа-яё0-9]{2,}", a.lower()))
+    sb = set(re.findall(r"[a-zа-яё0-9]{2,}", b.lower()))
+    return len(sa & sb) / len(sa | sb) if sa and sb else 0.0
 
 
 def _serialize_float32(vec: list[float]) -> bytes:
@@ -450,6 +485,9 @@ class SqliteRetICLRetriever:
         bm25_bypass_threshold: float = 2.0,
         mmr_lambda: float | None = None,
         ascending_order: bool = False,
+        min_cosine: float = 0.0,
+        dedup_cosine: float | None = None,
+        embedder: Any = None,
     ) -> None:
         self.db_path = Path(db_path)
         self.rrf_k = rrf_k
@@ -461,13 +499,24 @@ class SqliteRetICLRetriever:
         self.bm25_bypass_threshold = bm25_bypass_threshold
         self.mmr_lambda = mmr_lambda
         self.ascending_order = ascending_order
-        self._embedder: Any = None
+        self.min_cosine = float(min_cosine)
+        self.dedup_cosine = dedup_cosine
+        self._embedder: Any = embedder
         self._vec_module: Any = None
         self._ready = self.db_path.exists()
         self._vectors_enabled = False
 
         if self._ready and use_vectors:
-            self._init_vectors(embed_model)
+            if embedder is not None:
+                try:
+                    import sqlite_vec  # type: ignore[import-not-found]
+
+                    self._vec_module = sqlite_vec
+                    self._vectors_enabled = True
+                except Exception:
+                    self._vectors_enabled = False
+            else:
+                self._init_vectors(embed_model)
 
     def _init_vectors(self, embed_model: str) -> None:
         try:
@@ -524,14 +573,23 @@ class SqliteRetICLRetriever:
     def _embed_query(self, text: str) -> list[float]:
         if hasattr(self._embedder, "query_embed"):
             return next(iter(self._embedder.query_embed([text]))).tolist()
+        if hasattr(self._embedder, "embed_query"):
+            res = self._embedder.embed_query(text)
+            return res.tolist() if hasattr(res, "tolist") else list(res)
         return next(iter(self._embedder.embed([f"query: {text}"]))).tolist()
 
     def search(self, query: str, *, top_k: int = 3, source_filter: str | None = None) -> list[RetICLHit]:
         if not self._ready or top_k <= 0 or not (query or "").strip():
             return []
+        norm_scope = _normalize_scope_filter(source_filter)
         conn = self._open_conn()
         try:
             meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(reticl_docs)").fetchall()}
+            has_source = "source" in cols
+            has_scope = "scope" in cols
+            has_window = "window_text" in cols
+            has_speakers = "speakers" in cols
             vec_ready = self._vectors_enabled and meta.get("vectors_enabled") == "true"
             max_ts = int(meta.get("max_ts") or 0) or int(time.time())
             pool = max(top_k * 5, 24)
@@ -543,11 +601,19 @@ class SqliteRetICLRetriever:
 
             q_fts = _fts_query(query)
             if q_fts:
-                rows = conn.execute(
-                    "SELECT rowid, bm25(reticl_fts) AS rank FROM reticl_fts "
-                    "WHERE reticl_fts MATCH ? ORDER BY rank LIMIT ?",
-                    (q_fts, pool),
-                ).fetchall()
+                if norm_scope and has_scope:
+                    rows = conn.execute(
+                        "SELECT reticl_fts.rowid, bm25(reticl_fts) AS rank "
+                        "FROM reticl_fts JOIN reticl_docs d ON d.id = reticl_fts.rowid "
+                        "WHERE reticl_fts MATCH ? AND d.scope = ? ORDER BY rank LIMIT ?",
+                        (q_fts, norm_scope, pool),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT rowid, bm25(reticl_fts) AS rank FROM reticl_fts "
+                        "WHERE reticl_fts MATCH ? ORDER BY rank LIMIT ?",
+                        (q_fts, pool),
+                    ).fetchall()
                 for idx, row in enumerate(rows, start=1):
                     rid = int(row["rowid"])
                     bm25_raw[rid] = abs(float(row["rank"] or 0.0))
@@ -555,27 +621,45 @@ class SqliteRetICLRetriever:
 
             if vec_ready and self._embedder is not None:
                 q_vec = _serialize_float32(self._embed_query(query))
-                vrows = conn.execute(
-                    "SELECT rowid, distance FROM reticl_vec WHERE embedding MATCH ? AND k = ? ORDER BY distance",
-                    (q_vec, pool),
-                ).fetchall()
-                for idx, row in enumerate(vrows, start=1):
+                if norm_scope and has_scope:
+                    vrows = conn.execute(
+                        "SELECT rowid, distance FROM reticl_vec "
+                        "WHERE embedding MATCH ? AND k = ? AND scope = ? ORDER BY distance",
+                        (q_vec, pool, norm_scope),
+                    ).fetchall()
+                else:
+                    vrows = conn.execute(
+                        "SELECT rowid, distance FROM reticl_vec WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+                        (q_vec, pool),
+                    ).fetchall()
+                rank_idx = 0
+                for row in vrows:
+                    cos_sim = 1.0 - float(row["distance"])
+                    if self.min_cosine > 0.0 and cos_sim < self.min_cosine:
+                        continue
+                    rank_idx += 1
                     rid = int(row["rowid"])
-                    scores[rid] = scores.get(rid, 0.0) + w_vec / (self.rrf_k + idx)
+                    scores[rid] = scores.get(rid, 0.0) + w_vec / (self.rrf_k + rank_idx)
 
             if not scores:
                 return []
 
             ph = ",".join("?" for _ in scores)
-            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(reticl_docs)").fetchall()}
-            has_source = "source" in cols
-            sel = "id, pair_id, setup, arthur, date, ts, source" if has_source else "id, pair_id, setup, arthur, date, ts"
+            sel_cols = ["id", "pair_id", "setup", "arthur", "date", "ts"]
+            if has_source:
+                sel_cols.append("source")
+            if has_scope:
+                sel_cols.append("scope")
+            if has_window:
+                sel_cols.append("window_text")
+            if has_speakers:
+                sel_cols.append("speakers")
             docs = conn.execute(
-                f"SELECT {sel} FROM reticl_docs WHERE id IN ({ph})",
+                f"SELECT {', '.join(sel_cols)} FROM reticl_docs WHERE id IN ({ph})",
                 list(scores.keys()),
             ).fetchall()
 
-            def _score_doc(d: sqlite3.Row) -> RetICLHit:
+            def _score_doc(d: sqlite3.Row) -> tuple[int, RetICLHit]:
                 rid = int(d["id"])
                 base = scores[rid]
                 ts = int(d["ts"] or 0)
@@ -595,27 +679,62 @@ class SqliteRetICLRetriever:
                     score = base * (1.0 + self.recency_boost * decay)
                 else:
                     score = base
-                return RetICLHit(
-                    pair_id=str(d["pair_id"]),
-                    setup=str(d["setup"]),
-                    arthur=str(d["arthur"]),
-                    date=str(d["date"]),
-                    score=score,
+                return (
+                    rid,
+                    RetICLHit(
+                        pair_id=str(d["pair_id"]),
+                        setup=str(d["setup"]),
+                        arthur=str(d["arthur"]),
+                        date=str(d["date"]),
+                        score=score,
+                        window_text=str(d["window_text"]) if has_window else "",
+                        scope=str(d["scope"]) if has_scope else "",
+                        speakers=str(d["speakers"]) if has_speakers else "",
+                    ),
                 )
 
-            all_hits = [_score_doc(d) for d in docs]
-            if source_filter in {"dm", "group"} and has_source:
+            # Fail-closed filtering: never fall back to unfiltered DM rows when group hits are sparse.
+            if norm_scope and has_scope:
+                filtered_docs = [d for d in docs if str(d["scope"] or "") == norm_scope]
+            elif source_filter in {"dm", "group"} and has_source:
                 filtered_docs = [
                     d
                     for d in docs
                     if (str(d["source"] or "").startswith("discord_group") if source_filter == "group" else not str(d["source"] or "").startswith("discord_group"))
                 ]
-                filtered_hits = [_score_doc(d) for d in filtered_docs]
-                hits = filtered_hits if len(filtered_hits) >= top_k else all_hits
             else:
-                hits = all_hits
+                filtered_docs = list(docs)
 
-            hits.sort(key=lambda h: h.score, reverse=True)
+            ranked = [_score_doc(d) for d in filtered_docs]
+            ranked.sort(key=lambda item: item[1].score, reverse=True)
+
+            if self.dedup_cosine is not None and ranked:
+                vec_map: dict[int, list[float]] = {}
+                if vec_ready:
+                    cids = [rid for rid, _ in ranked]
+                    vph = ",".join("?" for _ in cids)
+                    for row in conn.execute(
+                        f"SELECT rowid, embedding FROM reticl_vec WHERE rowid IN ({vph})",
+                        cids,
+                    ).fetchall():
+                        vec_map[int(row["rowid"])] = _unpack_float32(row["embedding"])
+                deduped: list[RetICLHit] = []
+                sel_vecs: list[list[float]] = []
+                for rid, hit in ranked:
+                    cvec = vec_map.get(rid)
+                    if cvec:
+                        if any(_cosine_sim(cvec, pv) >= self.dedup_cosine for pv in sel_vecs):
+                            continue
+                        sel_vecs.append(cvec)
+                    else:
+                        ctxt = hit.window_text or f"{hit.setup} {hit.arthur}"
+                        if any(_jaccard_sim(ctxt, phit.window_text or f"{phit.setup} {phit.arthur}") >= self.dedup_cosine for phit in deduped):
+                            continue
+                    deduped.append(hit)
+                hits = deduped
+            else:
+                hits = [h for _, h in ranked]
+
             if self.mmr_lambda is not None and 0.0 <= self.mmr_lambda <= 1.0:
                 chosen = _mmr_select(hits, top_k=top_k, lam=self.mmr_lambda)
             else:
@@ -642,6 +761,7 @@ class CorpusBundle:
     lorebook: LorebookResolver
     reticl: RetICLProtocol | None
     reticl_k: int
+    chat_reticl_k: int = 0
     author_notes: dict[str, str] = field(default_factory=dict)
     fewshots_by_mode: dict[str, list[dict[str, str]]] = field(default_factory=dict)
 
@@ -668,6 +788,9 @@ def load_corpus(
     text_weight: float | None = None,
     mmr_lambda: float | None = None,
     ascending_order: bool | None = None,
+    min_cosine: float | None = None,
+    dedup_cosine: float | None = None,
+    chat_reticl_k: int | None = None,
 ) -> CorpusBundle:
     """Load SOUL.md, author_note, fewshots, Lorebook, and optional RetICL from CORPUS_DIR or bundled fallback."""
     env_dir = _strip_env("CORPUS_DIR")
@@ -793,8 +916,20 @@ def load_corpus(
         if ascending_order is not None
         else _strip_env("RETICL_ASCENDING", "false").lower() in {"1", "true", "yes", "on"}
     )
+    eff_min_cos = (
+        min_cosine
+        if min_cosine is not None
+        else float(_strip_env("RETICL_MIN_COSINE", "0.0") or "0.0")
+    )
+    raw_dedup = _strip_env("RETICL_DEDUP_COSINE", "")
+    eff_dedup_cos = dedup_cosine if dedup_cosine is not None else (float(raw_dedup) if raw_dedup else None)
+    eff_chat_k = (
+        chat_reticl_k
+        if chat_reticl_k is not None
+        else int(_strip_env("CHAT_RETICL_K", "0") or "0")
+    )
     reticl: RetICLProtocol | None = None
-    if effective_k > 0 and resolved_dir is not None:
+    if (effective_k > 0 or eff_chat_k > 0) and resolved_dir is not None:
         for rel in ("cleaned/reticl_index.sqlite", "reticl_index.sqlite"):
             db_p = resolved_dir / rel
             if db_p.exists():
@@ -808,14 +943,19 @@ def load_corpus(
                     decay_mode=eff_decay_mode,
                     mmr_lambda=eff_mmr,
                     ascending_order=eff_asc,
+                    min_cosine=eff_min_cos,
+                    dedup_cosine=eff_dedup_cos,
                 )
                 logger.info(
-                    "RetICL loaded: db=%s k=%s vectors=%s decay=%s(hl=%.0fd) mmr=%s asc=%s",
+                    "RetICL loaded: db=%s k=%s chat_k=%s vectors=%s decay=%s(hl=%.0fd) min_cos=%.2f dedup=%s mmr=%s asc=%s",
                     db_p.name,
                     effective_k,
+                    eff_chat_k,
                     reticl.vectors_enabled,
                     eff_decay_mode,
                     eff_half_life,
+                    eff_min_cos,
+                    eff_dedup_cos,
                     eff_mmr,
                     eff_asc,
                 )
@@ -840,6 +980,7 @@ def load_corpus(
         lorebook=lorebook,
         reticl=reticl,
         reticl_k=effective_k,
+        chat_reticl_k=eff_chat_k,
         author_notes=author_notes,
         fewshots_by_mode=fewshots_by_mode,
     )
