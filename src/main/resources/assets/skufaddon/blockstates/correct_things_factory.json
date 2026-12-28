@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "skufaddon:block/machine/correct_things_factory"
+    },
+    "facing=south": {
+      "model": "skufaddon:block/machine/correct_things_factory",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "skufaddon:block/machine/correct_things_factory",
+      "y": 270
+    },
+    "facing=east": {
+      "model": "skufaddon:block/machine/correct_things_factory",
+      "y": 90
+    }
+  }
+}

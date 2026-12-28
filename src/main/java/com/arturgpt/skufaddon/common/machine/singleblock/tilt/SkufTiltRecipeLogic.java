@@ -4,6 +4,7 @@ import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.api.machine.ISaunaProvider;
 import com.arturgpt.skufaddon.api.machine.ISaunaReceiver;
 import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.VtykanieFields;
 import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpNetwork;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
 
@@ -57,6 +58,18 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
     @Persisted
     private boolean hiddenHalf;
 
+    // One point = 200 units. Keep the original VP half bit, persist only the sub-half remainder here.
+    @Persisted
+    private int hiddenRemainder;
+    @Persisted
+    private int recoveryCredit;
+    @Persisted
+    private int reserveHundredths;
+    @DescSynced
+    private int fieldGainPercent = -1;
+    @DescSynced
+    private int reserveTenths;
+
     @Persisted
     private int hiddenStallTicks = 0;
 
@@ -106,6 +119,8 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
     public void onMachineLoad() {
         super.onMachineLoad();
         if (!getMachine().isRemote() && getMachine() instanceof WorkableTieredMachine workable) {
+            VtykanieFields.register(this);
+            reserveTenths = reserveHundredths / 200;
             energySubs = workable.energyContainer.addChangedListener(this::onEnergyChanged);
         }
         updateTiltTickSubscription();
@@ -113,6 +128,7 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
 
     @Override
     public void onMachineUnLoad() {
+        VtykanieFields.unregister(this);
         if (energySubs != null) {
             energySubs.unsubscribe();
             energySubs = null;
@@ -181,6 +197,25 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         }
     }
 
+    public boolean vtykanie() {
+        return fieldGainPercent >= 0;
+    }
+
+    public void setVtykanie(boolean active) {
+        fieldGainPercent = active ? 100 - SkufBalanceConfig.VT_REDUCTION.get() : -1;
+    }
+
+    private void updateReserve(int delta) {
+        int limit = SkufBalanceConfig.VT_RESERVE_SECONDS.get() * 2000;
+        reserveHundredths = Math.max(0, Math.min(limit, reserveHundredths + delta));
+        reserveTenths = reserveHundredths / 200;
+    }
+
+    public boolean productionBlocked() {
+        if (isWorking()) return false;
+        return isWaiting() || currentHiddenJam() != HiddenTiltJam.NONE;
+    }
+
     private void tiltServerTick() {
         MetaMachine metaMachine = getMachine();
         int previousTiltLevel = tiltLevel;
@@ -228,8 +263,10 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         refreshBoost();
         int before = progress;
         super.handleRecipeWorking();
-        if (boosted() && isWorking() && progress > before) {
-            progress = Math.min(duration, progress + 2);
+        if (isWorking() && progress > before) {
+            // One paid tick, even when VP adds another two ticks of progress.
+            if (vtykanie()) updateReserve(SkufBalanceConfig.VT_REFILL_PERCENT.get());
+            if (boosted()) progress = Math.min(duration, progress + 2);
         }
     }
 
@@ -284,12 +321,14 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
                 hiddenPausePenaltyApplied = true;
             }
 
+            boolean protectedTick = vtykanie() && reserveHundredths > 0;
+            if (protectedTick) updateReserve(-100);
             hiddenStallTicks++;
             int stallPerDrip = SkufBalanceConfig.HIDDEN_TILT_STALL_PER_SECOND != null ?
                     SkufBalanceConfig.HIDDEN_TILT_STALL_PER_SECOND.get() : 1;
             int stallInterval = SkufBalanceConfig.HIDDEN_TILT_STALL_INTERVAL_TICKS != null ?
                     SkufBalanceConfig.HIDDEN_TILT_STALL_INTERVAL_TICKS.get() : 40;
-            if (stallPerDrip > 0 && hiddenStallTicks % Math.max(1, stallInterval) == 0) {
+            if (!protectedTick && stallPerDrip > 0 && hiddenStallTicks % Math.max(1, stallInterval) == 0) {
                 addHiddenTilt(stallPerDrip);
             }
         } else {
@@ -314,8 +353,10 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         }
         int decayInterval = SkufBalanceConfig.HIDDEN_TILT_DECAY_INTERVAL_TICKS != null ?
                 SkufBalanceConfig.HIDDEN_TILT_DECAY_INTERVAL_TICKS.get() : 40;
-        if (getMachine().getOffsetTimer() % Math.max(1, decayInterval) == 0) {
-            hiddenTilt--;
+        recoveryCredit += vtykanie() ? SkufBalanceConfig.VT_RECOVERY.get() : 1;
+        if (recoveryCredit >= decayInterval) {
+            hiddenTilt = Math.max(0, hiddenTilt - recoveryCredit / decayInterval);
+            recoveryCredit = hiddenTilt == 0 ? 0 : recoveryCredit % decayInterval;
         }
     }
 
@@ -439,9 +480,12 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         }
         int max = SkufBalanceConfig.HIDDEN_TILT_MAX != null ? SkufBalanceConfig.HIDDEN_TILT_MAX.get() : 100;
         refreshBoost();
-        long halves = SkufTiltUtils.hiddenIncrease(amount, boosted(), hiddenHalf);
-        hiddenHalf = (halves & 1) != 0;
-        hiddenTilt = (int) Math.min(max, hiddenTilt + halves / 2);
+        int percent = vtykanie() ? fieldGainPercent : 100;
+        long units = SkufTiltUtils.hiddenIncrease(amount, boosted(), false) * percent + (hiddenHalf ? 100 : 0) +
+                hiddenRemainder;
+        hiddenHalf = units % 200 >= 100;
+        hiddenRemainder = (int) (units % 100);
+        hiddenTilt = (int) Math.min(max, hiddenTilt + units / 200);
     }
 
     private boolean isInActiveSauna() {
@@ -478,6 +522,7 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         int removed = Math.min(hiddenTilt, amount);
         hiddenTilt -= removed;
         if (hiddenTilt == 0) {
+            recoveryCredit = 0;
             hiddenStallTicks = 0;
             hiddenPausePenaltyApplied = false;
             lastHiddenJamOrdinal = HiddenTiltJam.NONE.ordinal();
@@ -557,9 +602,16 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         }
 
         tooltip.add(SkufTiltUtils.getModeComponent(tiltLevel, ticksAtMaxTilt));
+        if (vtykanie()) {
+            tooltip.add(Component.translatable("skufaddon.end.reserve", reserveTenths / 10, reserveTenths % 10,
+                    java.math.BigDecimal.valueOf(fieldGainPercent * (boosted() ? 15L : 10L), 3).stripTrailingZeros()
+                            .toPlainString())
+                    .withStyle(ChatFormatting.AQUA));
+        }
         if (boosted()) {
             tooltip.add(Component
-                    .translatable("skufaddon.vp.boost", String.format(Locale.ROOT, "%.2f", getTiltMultiplier()))
+                    .translatable(vtykanie() ? "skufaddon.end.boost_combined" : "skufaddon.vp.boost",
+                            String.format(Locale.ROOT, "%.2f", getTiltMultiplier()))
                     .withStyle(ChatFormatting.AQUA));
         }
 

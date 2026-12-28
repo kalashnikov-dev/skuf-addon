@@ -1,0 +1,5 @@
+{
+  "criteria": {
+    "collision": { "trigger": "minecraft:impossible" }
+  }
+}

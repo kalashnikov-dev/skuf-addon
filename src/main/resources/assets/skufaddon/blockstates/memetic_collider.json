@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "skufaddon:block/machine/memetic_collider"
+    },
+    "facing=south": {
+      "model": "skufaddon:block/machine/memetic_collider",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "skufaddon:block/machine/memetic_collider",
+      "y": 270
+    },
+    "facing=east": {
+      "model": "skufaddon:block/machine/memetic_collider",
+      "y": 90
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "criteria": {
+    "complete": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "icon": {
+      "item": "skufaddon:pgt_gate"
+    },
+    "title": {
+      "translate": "advancements.skufaddon.visit_pgt.title"
+    },
+    "description": {
+      "translate": "advancements.skufaddon.visit_pgt.description"
+    },
+    "background": "minecraft:textures/block/spruce_planks.png",
+    "frame": "goal",
+    "show_toast": false,
+    "announce_to_chat": false,
+    "hidden": true
+  }
+}

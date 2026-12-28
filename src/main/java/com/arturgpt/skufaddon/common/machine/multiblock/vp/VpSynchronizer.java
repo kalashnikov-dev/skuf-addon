@@ -1,5 +1,6 @@
 package com.arturgpt.skufaddon.common.machine.multiblock.vp;
 
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.LinkedStation;
 import com.arturgpt.skufaddon.common.machine.singleblock.tilt.SkufTiltMachine;
 
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
@@ -29,7 +30,8 @@ public final class VpSynchronizer extends Item {
         if (player == null) return InteractionResult.PASS;
         var pos = context.getClickedPos();
         var machine = MetaMachine.getMachine(context.getLevel(), pos);
-        if (!(machine instanceof VpController || machine instanceof SkufTiltMachine || machine instanceof VpRelay)) {
+        if (!(machine instanceof LinkedStation || machine instanceof VpController ||
+                machine instanceof SkufTiltMachine || machine instanceof VpRelay)) {
             return InteractionResult.PASS;
         }
         if (context.getLevel() instanceof ServerLevel level) {
@@ -44,11 +46,25 @@ public final class VpSynchronizer extends Item {
         var tag = stack.getOrCreateTag();
         var dim = level.dimension().location().toString();
         if (!player.mayBuild() || !level.mayInteract(player, pos)) return text("denied");
+        if (machine instanceof LinkedStation station && !player.isShiftKeyDown()) {
+            if (dim.equals(tag.getString("dimension")) && tag.getBoolean("station") &&
+                    tag.getLong("source") == pos.asLong())
+                return station.clearLinks();
+            return LinkedStation.tr("controls");
+        }
         if (player.isShiftKeyDown() && !(machine instanceof VpRelay)) {
+            tag.putBoolean("station", machine instanceof LinkedStation);
             tag.putLong("source", pos.asLong());
             tag.putString("dimension", dim);
             tag.putBoolean("controller", machine instanceof VpController);
             return text("selected", machine.getBlockState().getBlock().getName(), pos.toShortString());
+        }
+        if (tag.getBoolean("station") && machine instanceof SkufTiltMachine) {
+            if (!dim.equals(tag.getString("dimension"))) return text("dimension");
+            var source = BlockPos.of(tag.getLong("source"));
+            if (!level.mayInteract(player, source)) return text("denied");
+            return VpNetwork.loaded(level, source) instanceof LinkedStation station ? station.toggle(pos) :
+                    text("missing");
         }
         if (!(machine instanceof VpRelay)) return text("hint");
         var network = VpNetwork.get(level);
@@ -82,6 +98,7 @@ public final class VpSynchronizer extends Item {
     public void appendHoverText(ItemStack stack, Level level, List<Component> lines, TooltipFlag flag) {
         lines.add(text("hint"));
         lines.add(text("hint2"));
+        lines.add(LinkedStation.tr("controls"));
         var tag = stack.getTag();
         if (tag != null && tag.contains("source")) {
             lines.add(text("selected", tag.getString("dimension"), BlockPos.of(tag.getLong("source")).toShortString()));

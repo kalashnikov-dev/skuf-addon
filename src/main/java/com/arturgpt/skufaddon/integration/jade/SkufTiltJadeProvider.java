@@ -47,16 +47,23 @@ public class SkufTiltJadeProvider implements IBlockComponentProvider, IServerDat
         }
         MetaMachine machine = mmbe.getMetaMachine();
         var lines = new ArrayList<Component>();
-        if (machine instanceof VpController vp) {
-            vp.describe(lines);
-        } else if (machine instanceof VpRelay relay) {
-            relay.describe(lines);
-        } else if (machine instanceof WorkableTieredMachine workable &&
-                workable.getRecipeLogic() instanceof SkufTiltRecipeLogic tiltLogic) {
-                    lines.addAll(tiltLogic.getTiltStatusTooltip());
-                } else {
-                    return;
-                }
+        if (machine instanceof com.arturgpt.skufaddon.common.machine.multiblock.endgame.SilenceTransmitter tower) {
+            tower.describeField(lines);
+        } else if (machine instanceof com.arturgpt.skufaddon.common.machine.multiblock.endgame.LinkedStation station) {
+            station.addDisplayText(lines);
+        } else
+            if (machine instanceof com.arturgpt.skufaddon.common.machine.multiblock.endgame.CorrectThingsFactory factory) {
+                factory.addDisplayText(lines);
+            } else if (machine instanceof VpController vp) {
+                vp.describe(lines);
+            } else if (machine instanceof VpRelay relay) {
+                relay.describe(lines);
+            } else if (machine instanceof WorkableTieredMachine workable &&
+                    workable.getRecipeLogic() instanceof SkufTiltRecipeLogic tiltLogic) {
+                        lines.addAll(tiltLogic.getTiltStatusTooltip());
+                    } else {
+                        return;
+                    }
         data.putBoolean(KEY_HAS_TILT, true);
         data.putInt(KEY_LINE_COUNT, lines.size());
         for (int i = 0; i < lines.size(); i++) {

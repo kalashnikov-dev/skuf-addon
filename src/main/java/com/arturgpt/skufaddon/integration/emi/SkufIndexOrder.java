@@ -42,7 +42,8 @@ final class SkufIndexOrder {
         }
 
         for (String tier : tiers) ids.add(tier + "_smoldering_pukan");
-        ids.addAll(List.of("skufizator", "chelyabinsk_proval", "razbor_geympleya", "sauna_egora", "vashche_pohuy"));
+        ids.addAll(List.of("skufizator", "chelyabinsk_proval", "razbor_geympleya", "sauna_egora", "vashche_pohuy",
+                "memetic_collider", "singular_vtykatel", "correct_things_factory", "pgt_gate"));
         ids.addAll(List.of("dodik_circuit_1", "dodik_circuit_2", "dodik_circuit_3",
                 "correct_developer_schematic", "arturian_mainframe",
                 "malyava_board", "obshchak_board", "blat_circuit", "last_shift_board"));
@@ -52,11 +53,18 @@ final class SkufIndexOrder {
         ids.addAll(List.of("cnc_bit", "cnc_cutter", "capacitor", "burnt_capacitor", "burnt_cable_debris",
                 "myposhko_script", "pravilnaya_vesh", "charred_developer_circuit", "demo", "normis_singularity",
                 "correct_matter_microcapsule", "antizoomer_core", "absolute_pohuit",
-                "postirony_lens", "ugar_focuser", "meaning_stabilizer", "vibe_singularity", "factory_order_core",
-                "shukher_dust", "prime_ring", "silence_emitter", "zoning_cassette", "silence_imprint",
-                "latrine_sediment", "prison_bar", "factory_frame", "ural_heart", "shiv_blank", "thieves_seal",
-                "last_shift_dust", "peace_ingot", "settlement_crowbar", "barbed_span", "end_stabilizer",
-                "derevenskiy_pokoy_singularity"));
+                "postirony_lens", "ugar_focuser", "ugar_focus_module", "collision_casing", "meaning_stabilizer",
+                "vibe_singularity",
+                "factory_order_core",
+                "shukher_dust", "prime_ring", "silence_emitter", "silence_projector", "silence_casing",
+                "silence_lattice", "zoning_cassette",
+                "silence_imprint",
+                "latrine_sediment", "prison_bar", "factory_frame", "factory_truss", "factory_casing", "ural_heart",
+                "ural_heart_block", "heart_conduit",
+                "shiv_blank", "thieves_seal",
+                "last_shift_dust", "peace_ingot", "settlement_crowbar", "barbed_span", "gate_section",
+                "checkpoint_casing", "dusk_lantern", "end_stabilizer",
+                "derevenskiy_pokoy_singularity", "last_bus_ticket"));
 
         List<String> fluids = List.of("skufit", "honest_steel",
                 "sweat", "puff_smoke", "jizhnyak", "ugar_gas", "condensed_sweat",

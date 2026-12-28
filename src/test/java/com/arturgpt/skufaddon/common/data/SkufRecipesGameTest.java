@@ -295,10 +295,22 @@ public final class SkufRecipesGameTest {
     @GameTest(template = "empty_5x5", timeoutTicks = 40)
     public static void lateGameProgression(GameTestHelper helper) {
         var manager = helper.getLevel().getServer().getRecipeManager();
+        checkBoard(helper, manager, GTValues.LuV, "assembler/late_ugar_focus_module",
+                SkufBlocks.UGAR_FOCUS_MODULE.asStack(), SkufMaterials.memeticResin.getFluid(250),
+                SkufItems.UGAR_FOCUSER.asStack(), SkufBlocks.CASING_POHUIT_REINFORCED.asStack(),
+                ChemicalHelper.get(TagPrefix.plate, GTMaterials.RhodiumPlatedPalladium, 2));
+        checkBoard(helper, manager, GTValues.LuV, "assembler/late_memetic_collider",
+                SkufMultiblockMachines.MEMETIC_COLLIDER.asStack(), SkufMaterials.coolantOfDenial.getFluid(1000),
+                SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LuV].asStack(), SkufItems.MALYAVA_BOARD.asStack(2),
+                GTItems.SENSOR_LuV.asStack(2), ChemicalHelper.get(TagPrefix.frameGt, SkufMaterials.pokhuit, 4),
+                GTItems.EMITTER_LuV.asStack(2));
         checkLine(helper, manager, GTValues.LuV,
                 "pot_distillery/late_memetic_resin",
                 "cnc_machine/late_postirony_lens",
                 "assembler/late_ugar_focuser",
+                "assembler/late_ugar_focus_module",
+                "assembler/late_memetic_collider",
+                "memetic_collision/late_memetic_collision",
                 "chemical_reactor/late_memetic_neutron",
                 "normis_filtration/late_washed_meaning",
                 "vibe_stabilizer/late_chifir",
@@ -339,6 +351,29 @@ public final class SkufRecipesGameTest {
                 "cnc_machine/late_settlement_crowbar",
                 "vibe_stabilizer/late_derevenskiy_pokoy");
         helper.succeed();
+    }
+
+    @GameTest(template = "empty_5x5")
+    public static void endgameIndex(GameTestHelper h) {
+        var db = h.getLevel().getServer().getRecipeManager();
+        checkLine(h, db, GTValues.LuV, "assembler/late_collision_casing");
+        checkLine(h, db, GTValues.ZPM, "assembler/late_silence_casing");
+        checkLine(h, db, GTValues.ZPM, "assembler/late_silence_lattice");
+        checkLine(h, db, GTValues.UV, "assembler/late_factory_casing");
+        checkLine(h, db, GTValues.UV, "assembler/late_heart_conduit");
+        checkLine(h, db, GTValues.UV, "assembler/late_checkpoint_casing");
+        checkLine(h, db, GTValues.UV, "assembler/late_dusk_lantern");
+        checkLine(h, db, GTValues.ZPM, "assembler/late_silence_projector", "assembler/late_singular_vtykatel");
+        checkLine(h, db, GTValues.UV, "assembler/late_factory_truss", "assembler/late_ural_heart_block",
+                "assembler/late_correct_things_factory",
+                "assembler/late_gate_section", "assembler/late_pgt_gate", "correct_manufacturing/plant_shiv_blank",
+                "correct_manufacturing/plant_matter_recovery", "correct_manufacturing/plant_thieves_seal",
+                "correct_manufacturing/plant_uhv_hulls",
+                "correct_manufacturing/plant_correct_things");
+        checkLine(h, db, GTValues.UHV, "village_crossing/open_gate");
+        requireRecipe(h, db, GTValues.ZPM, "silence_field/tower_imprint");
+        requireRecipe(h, db, GTValues.ZPM, "silence_field/tower_cassettes");
+        h.succeed();
     }
 
     private static void checkLine(GameTestHelper helper, RecipeManager manager, int tier, String... recipes) {

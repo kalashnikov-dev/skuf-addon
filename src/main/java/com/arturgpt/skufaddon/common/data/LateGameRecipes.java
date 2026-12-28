@@ -1,5 +1,7 @@
 package com.arturgpt.skufaddon.common.data;
 
+import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
+
 import com.gregtechceu.gtceu.api.data.chemical.material.Material;
 import com.gregtechceu.gtceu.common.data.GTItems;
 import com.gregtechceu.gtceu.common.data.GTMaterials;
@@ -32,6 +34,7 @@ final class LateGameRecipes {
                 GTItems.ELECTRIC_PUMP_UV, GTItems.ELECTRIC_MOTOR_UV, GTItems.SENSOR_UV).register(provider);
         new Line(UHV, LAST_SHIFT_BOARD, GTMaterials.Europium, strictVibe, villageSilence,
                 GTItems.ELECTRIC_PUMP_UV, GTItems.ELECTRIC_MOTOR_UV, GTItems.SENSOR_UV).register(provider);
+        EndgameRecipes.init(provider);
         meaning(provider);
         silence(provider);
         factory(provider);
@@ -99,6 +102,22 @@ final class LateGameRecipes {
                 .inputItems(POSTIRONY_LENS, 2).inputItems(SkufBlocks.CASING_POHUIT_REINFORCED, 2)
                 .inputItems(GTItems.EMITTER_LuV).outputItems(UGAR_FOCUSER, 2)
                 .duration(300).EUt(eu).save(provider);
+        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("late_ugar_focus_module")
+                .inputItems(UGAR_FOCUSER).inputItems(SkufBlocks.CASING_POHUIT_REINFORCED)
+                .inputItems(plate, GTMaterials.RhodiumPlatedPalladium, 2).inputFluids(memeticResin.getFluid(250))
+                .outputItems(SkufBlocks.UGAR_FOCUS_MODULE).duration(200).EUt(eu).save(provider);
+        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("late_memetic_collider")
+                .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[LuV].asStack())
+                .inputItems(MALYAVA_BOARD, 2).inputItems(GTItems.SENSOR_LuV, 2)
+                .inputItems(frameGt, pokhuit, 4).inputItems(GTItems.EMITTER_LuV, 2)
+                .inputFluids(coolantOfDenial.getFluid(1000))
+                .outputItems(SkufMultiblockMachines.MEMETIC_COLLIDER.asStack()).duration(600).EUt(eu).save(provider);
+        SkufRecipeTypes.MEMETIC_COLLISION_RECIPES.recipeBuilder("late_memetic_collision")
+                .inputItems(ARTURIAN_MAINFRAME)
+                .inputFluids(memeticResin.getFluid(1000)).inputFluids(stabilizedVibe.getFluid(4000))
+                .outputItems(dust, memeticNeutron, 4).outputItems(dust, defectiveMeaning, 2)
+                .duration(SkufBalanceConfig.MEMETIC_COLLISION_DURATION.get())
+                .EUt(SkufBalanceConfig.MEMETIC_COLLISION_EUT.get()).save(provider);
         GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("late_memetic_neutron")
                 .inputItems(UGAR_FOCUSER).inputItems(ARTURIAN_MAINFRAME)
                 .inputFluids(memeticResin.getFluid(1000)).inputFluids(stabilizedVibe.getFluid(4000))

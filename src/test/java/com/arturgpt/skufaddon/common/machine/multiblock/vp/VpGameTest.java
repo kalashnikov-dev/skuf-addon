@@ -374,6 +374,8 @@ public final class VpGameTest {
             var add = SkufTiltRecipeLogic.class.getDeclaredMethod("addHiddenTilt", int.class);
             tilt.setAccessible(true);
             add.setAccessible(true);
+            logic.setVtykanie(true);
+            if (!logic.vtykanie() || !VpNetwork.boosted(machine)) h.fail("silence disabled boost");
             tilt.setInt(logic, 25);
             machine.energyContainer.setEnergyStored(1800);
             int before = logic.getProgress();
@@ -386,6 +388,18 @@ public final class VpGameTest {
             logic.handleRecipeWorking();
             if (machine.energyContainer.getEnergyStored() != 1575 || logic.getProgress() != before + 6)
                 h.fail("cap or sauna");
+            var reserve = SkufTiltRecipeLogic.class.getDeclaredField("reserveHundredths");
+            reserve.setAccessible(true);
+            if (reserve.getInt(logic) != 100) h.fail("VP multiplied reserve");
+            add.invoke(logic, 10);
+            if (logic.getHiddenTilt() != 7) h.fail("VP + field");
+            add.invoke(logic, 1);
+            logic.setVtykanie(false);
+            logic.setVtykanie(true);
+            add.invoke(logic, 1);
+            if (logic.getHiddenTilt() != 9) h.fail("lost quarter");
+            logic.setVtykanie(false);
+            logic.setHiddenTiltForTest(0);
             add.invoke(logic, 1);
             if (logic.getHiddenTilt() != 1) h.fail("first half");
             var save = h.getLevel().getBlockEntity(machine.getPos()).saveWithFullMetadata();

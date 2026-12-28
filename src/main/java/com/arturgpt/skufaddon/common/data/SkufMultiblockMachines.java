@@ -1,6 +1,14 @@
 package com.arturgpt.skufaddon.common.data;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.common.machine.multiblock.collider.ColliderRing;
+import com.arturgpt.skufaddon.common.machine.multiblock.collider.MemeticCollider;
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.CorrectThingsFactory;
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.FactoryCube;
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.GateArch;
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.SilenceTower;
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.SilenceTransmitter;
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.VillageGate;
 import com.arturgpt.skufaddon.common.machine.multiblock.gameplay.RazborGeympleyaPatterns;
 import com.arturgpt.skufaddon.common.machine.multiblock.proval.ChelyabinskProvalMachine;
 import com.arturgpt.skufaddon.common.machine.multiblock.proval.ChelyabinskProvalPatterns;
@@ -51,6 +59,10 @@ public class SkufMultiblockMachines {
     public static MultiblockMachineDefinition CHELYABINSK_PROVAL;
     public static MultiblockMachineDefinition VP;
     public static MachineDefinition VP_RELAY;
+    public static MultiblockMachineDefinition SINGULAR_VTYKATEL;
+    public static MultiblockMachineDefinition CORRECT_THINGS_FACTORY;
+    public static MultiblockMachineDefinition PGT_GATE;
+    public static MultiblockMachineDefinition MEMETIC_COLLIDER;
 
     public static void init() {
         initSkufizator();
@@ -78,6 +90,54 @@ public class SkufMultiblockMachines {
                         Component.translatable("skufaddon.vp.channels"),
                         Component.translatable("skufaddon.vp.cost"),
                         Component.translatable("skufaddon.vp.scaling"))
+                .register();
+        MEMETIC_COLLIDER = SkufAddon.REGISTRATE.multiblock("memetic_collider", MemeticCollider::new)
+                .rotationState(RotationState.NON_Y_AXIS)
+                .allowExtendedFacing(false)
+                .recipeType(SkufRecipeTypes.MEMETIC_COLLISION_RECIPES)
+                .recipeModifiers(OC_NON_PERFECT_SUBTICK)
+                .appearanceBlock(SkufBlocks.COLLISION_CASING)
+                .pattern(ColliderRing::pattern)
+                .shapeInfos(ColliderRing::preview)
+                .hasBER(true)
+                .workableCasingModel(SkufAddon.id("block/collision_casing"),
+                        SkufAddon.id("block/multiblock/memetic_collider"))
+                .tooltips(Component.translatable("skufaddon.collider.yield"),
+                        Component.translatable("skufaddon.collider.structure"),
+                        Component.translatable("skufaddon.collider.lore"))
+                .register();
+        SINGULAR_VTYKATEL = SkufAddon.REGISTRATE.multiblock("singular_vtykatel", SilenceTransmitter::new)
+                .rotationState(RotationState.NON_Y_AXIS).allowExtendedFacing(false)
+                .recipeType(SkufRecipeTypes.SILENCE_FIELD_RECIPES)
+                .recipeModifiers(OC_NON_PERFECT_SUBTICK)
+                .appearanceBlock(SkufBlocks.SILENCE_CASING)
+                .pattern(SilenceTower.SHAPE::pattern).shapeInfos(SilenceTower.SHAPE::preview)
+                .hasBER(true).workableCasingModel(SkufAddon.id("block/silence_casing"),
+                        SkufAddon.id("block/multiblock/singular_vtykatel"))
+                .tooltips(Component.translatable("skufaddon.end.singular_vtykatel"),
+                        Component.translatable("skufaddon.end.singular_vtykatel.lore"))
+                .register();
+        CORRECT_THINGS_FACTORY = SkufAddon.REGISTRATE.multiblock("correct_things_factory", CorrectThingsFactory::new)
+                .rotationState(RotationState.NON_Y_AXIS).allowExtendedFacing(false)
+                .recipeType(SkufRecipeTypes.CORRECT_MANUFACTURING_RECIPES)
+                .recipeModifiers(CorrectThingsFactory::parallel, OC_NON_PERFECT_SUBTICK)
+                .appearanceBlock(SkufBlocks.FACTORY_CASING)
+                .pattern(FactoryCube.SHAPE::pattern).shapeInfos(FactoryCube.SHAPE::preview)
+                .hasBER(true).workableCasingModel(SkufAddon.id("block/factory_casing"),
+                        SkufAddon.id("block/multiblock/correct_things_factory"))
+                .tooltips(Component.translatable("skufaddon.end.correct_things_factory"),
+                        Component.translatable("skufaddon.end.correct_things_factory.lore"))
+                .register();
+        PGT_GATE = SkufAddon.REGISTRATE.multiblock("pgt_gate", VillageGate::new)
+                .rotationState(RotationState.NON_Y_AXIS).allowExtendedFacing(false)
+                .recipeType(SkufRecipeTypes.VILLAGE_CROSSING_RECIPES)
+
+                .appearanceBlock(SkufBlocks.CHECKPOINT_CASING)
+                .pattern(GateArch.SHAPE::pattern).shapeInfos(GateArch.SHAPE::preview)
+                .hasBER(true).workableCasingModel(SkufAddon.id("block/checkpoint_casing"),
+                        SkufAddon.id("block/multiblock/pgt_gate"))
+                .tooltips(Component.translatable("skufaddon.end.pgt_gate"),
+                        Component.translatable("skufaddon.end.pgt_gate.lore"))
                 .register();
     }
 

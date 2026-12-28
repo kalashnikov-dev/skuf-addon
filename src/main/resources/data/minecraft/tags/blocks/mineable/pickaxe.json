@@ -2,6 +2,18 @@
   "replace": false,
   "values": [
     "skufaddon:vp_transmitter",
+    "skufaddon:silence_projector",
+    "skufaddon:factory_truss",
+    "skufaddon:ural_heart_block",
+    "skufaddon:collision_casing",
+    "skufaddon:silence_casing",
+    "skufaddon:silence_lattice",
+    "skufaddon:factory_casing",
+    "skufaddon:heart_conduit",
+    "skufaddon:checkpoint_casing",
+    "skufaddon:dusk_lantern",
+    "skufaddon:gate_section",
+    "skufaddon:ugar_focus_module",
     "skufaddon:casing_pohuit_reinforced"
   ]
 }

@@ -1,5 +1,7 @@
 package com.arturgpt.skufaddon.common.config;
 
+import com.gregtechceu.gtceu.api.GTValues;
+
 import net.minecraftforge.common.ForgeConfigSpec;
 
 /**
@@ -9,6 +11,9 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class SkufBalanceConfig {
 
     public static final ForgeConfigSpec SPEC;
+    public static final ForgeConfigSpec.IntValue VT_FIELD_EUT, VT_RADIUS, VT_REDUCTION, VT_RECOVERY,
+            VT_RESERVE_SECONDS, VT_REFILL_PERCENT;
+    public static final ForgeConfigSpec.IntValue FACTORY_PARALLELS, GATE_RANGE, GATE_EUT, GATE_TICKS;
     public static final ForgeConfigSpec.IntValue VP_IV_RELAY_EUT;
 
     // --- TILT MECHANICS ---
@@ -41,8 +46,6 @@ public final class SkufBalanceConfig {
 
     // --- ENDGAME (LuV -> UHV) ---
     public static final ForgeConfigSpec.DoubleValue DEFECTIVE_MEANING_DECAY_CHANCE;
-    public static final ForgeConfigSpec.IntValue VIBE_SINGULARITY_DRAIN_RADIUS;
-    public static final ForgeConfigSpec.IntValue VIBE_SINGULARITY_DRAIN_INTERVAL_TICKS;
 
     // --- RECIPE EUt & DURATIONS ---
     public static final ForgeConfigSpec.IntValue MEMETIC_COLLISION_EUT;
@@ -151,20 +154,27 @@ public final class SkufBalanceConfig {
                 .comment("Probability of defective_meaning byproduct decay into normie_dust. Default: 0.25 (25%)")
                 .defineInRange("defectiveMeaningDecayChance", 0.25, 0.0, 1.0);
 
-        VIBE_SINGULARITY_DRAIN_RADIUS = builder
-                .comment("Radius in blocks for Singular Vtykatel (ZPM) regional Tilt suppression. Default: 64")
+        VT_RADIUS = builder.comment("Horizontal radius from controller, in blocks. No height limit.")
                 .defineInRange("vibeSingularityDrainRadius", 64, 1, 256);
-
-        VIBE_SINGULARITY_DRAIN_INTERVAL_TICKS = builder
-                .comment("Interval in ticks for Singular Vtykatel regional Tilt drain. Default: 20 (1 sec)")
-                .defineInRange("vibeSingularityDrainIntervalTicks", 20, 1, 1200);
+        VT_FIELD_EUT = builder.comment("Paid before any production, even with no machines nearby.")
+                .defineInRange("vtykanieFieldEUt", 32768, 1, 122880);
+        VT_REDUCTION = builder.comment("Percentage removed from positive hidden tilt gains after VP.")
+                .defineInRange("vtykanieReductionPercent", 50, 0, 100);
+        VT_RECOVERY = builder.defineInRange("vtykanieDecayMultiplier", 4, 1, 40);
+        VT_RESERVE_SECONDS = builder.defineInRange("vtykanieReserveSeconds", 30, 0, 3600);
+        VT_REFILL_PERCENT = builder.comment("Reserve earned per paid working tick, in hundredths of a tick.")
+                .defineInRange("vtykanieRefillPercent", 50, 0, 1000);
+        FACTORY_PARALLELS = builder.defineInRange("factoryParallels", 4, 1, 4);
+        GATE_RANGE = builder.defineInRange("gateRange", 64, 1, 256);
+        GATE_EUT = builder.defineInRange("gateEUt", GTValues.VA[GTValues.UHV], 1, GTValues.VA[GTValues.UHV]);
+        GATE_TICKS = builder.defineInRange("gateTicks", 1200, 20, 72000);
         builder.pop();
 
         // ---------------- RECIPES ----------------
         builder.push("recipes");
         MEMETIC_COLLISION_EUT = builder
-                .comment("EU/t for Memetic Collision recipe in Memetic Collider (LuV). Default: 32768")
-                .defineInRange("memeticCollisionEUt", 32768, 1, 2097152);
+                .comment("Base LuV draw before GT overclocking. The former placeholder 32768 is capped at 30720.")
+                .defineInRange("memeticCollisionEUt", GTValues.VA[GTValues.LuV], 1, GTValues.VA[GTValues.LuV]);
 
         MEMETIC_COLLISION_DURATION = builder
                 .comment("Duration in ticks for Memetic Collision recipe. Default: 400")

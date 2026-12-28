@@ -61,6 +61,7 @@ public class SkufItems {
     public static ItemEntry<Item> URAL_HEART;
     public static ItemEntry<Item> SHIV_BLANK;
     public static ItemEntry<Item> THIEVES_SEAL;
+    public static ItemEntry<Item> LAST_BUS_TICKET;
     public static ItemEntry<Item> LAST_SHIFT_BOARD;
     public static ItemEntry<Item> LAST_SHIFT_DUST;
     public static ItemEntry<Item> PEACE_INGOT;
@@ -172,6 +173,8 @@ public class SkufItems {
         URAL_HEART = SkufAddon.REGISTRATE.item("ural_heart", Item::new).register();
         SHIV_BLANK = SkufAddon.REGISTRATE.item("shiv_blank", Item::new).register();
         THIEVES_SEAL = SkufAddon.REGISTRATE.item("thieves_seal", Item::new).register();
+        LAST_BUS_TICKET = SkufAddon.REGISTRATE.item("last_bus_ticket", Item::new).properties(p -> p.stacksTo(1))
+                .register();
         LAST_SHIFT_BOARD = SkufAddon.REGISTRATE.item("last_shift_board", Item::new).register();
         LAST_SHIFT_DUST = SkufAddon.REGISTRATE.item("last_shift_dust", Item::new).register();
         PEACE_INGOT = SkufAddon.REGISTRATE.item("peace_ingot", Item::new).register();

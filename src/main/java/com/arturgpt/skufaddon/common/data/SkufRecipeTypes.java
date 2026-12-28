@@ -7,6 +7,9 @@ import com.gregtechceu.gtceu.common.data.GTSoundEntries;
 
 import com.lowdragmc.lowdraglib.gui.texture.ProgressTexture;
 
+import net.minecraft.network.chat.Component;
+
+import static com.arturgpt.skufaddon.common.config.SkufBalanceConfig.*;
 import static com.gregtechceu.gtceu.common.data.GTRecipeTypes.ELECTRIC;
 import static com.gregtechceu.gtceu.common.data.GTRecipeTypes.MULTIBLOCK;
 import static com.gregtechceu.gtceu.common.data.GTRecipeTypes.register;
@@ -18,6 +21,32 @@ public class SkufRecipeTypes {
             .setSlotOverlay(true, true, GuiTextures.FLUID_SLOT)
             .setProgressBar(GuiTextures.PROGRESS_BAR_EXTRACT, ProgressTexture.FillDirection.LEFT_TO_RIGHT)
             .setSound(GTSoundEntries.CHEMICAL)
+            .setEUIO(IO.IN);
+
+    public static final GTRecipeType SILENCE_FIELD_RECIPES = register("silence_field", MULTIBLOCK)
+            .addDataInfo(tag -> Component.translatable("skufaddon.end.cool_info", VT_FIELD_EUT.get()).getString())
+            .setMaxIOSize(3, 1, 1, 0)
+            .setSlotOverlay(false, true, GuiTextures.FLUID_SLOT)
+            .setProgressBar(GuiTextures.PROGRESS_BAR_ARROW_MULTIPLE, ProgressTexture.FillDirection.LEFT_TO_RIGHT)
+            .setMaxTooltips(6).setEUIO(IO.IN);
+    public static final GTRecipeType CORRECT_MANUFACTURING_RECIPES = register("correct_manufacturing", MULTIBLOCK)
+            .addDataInfo(
+                    tag -> Component.translatable("skufaddon.end.factory_info", FACTORY_PARALLELS.get()).getString())
+            .setMaxIOSize(6, 1, 1, 0)
+            .setSlotOverlay(false, true, GuiTextures.FLUID_SLOT)
+            .setProgressBar(GuiTextures.PROGRESS_BAR_ARROW_MULTIPLE, ProgressTexture.FillDirection.LEFT_TO_RIGHT)
+            .setMaxTooltips(6).setEUIO(IO.IN);
+    public static final GTRecipeType VILLAGE_CROSSING_RECIPES = register("village_crossing", MULTIBLOCK)
+            .addDataInfo(tag -> Component.translatable("skufaddon.end.gate_info", GATE_RANGE.get()).getString())
+            .addDataInfo(tag -> Component.translatable("skufaddon.end.key_info").getString())
+            .setMaxIOSize(1, 0, 2, 0)
+            .setSlotOverlay(false, true, GuiTextures.FLUID_SLOT)
+            .setProgressBar(GuiTextures.PROGRESS_BAR_ARROW_MULTIPLE, ProgressTexture.FillDirection.LEFT_TO_RIGHT)
+            .setMaxTooltips(6).setEUIO(IO.IN);
+    public static final GTRecipeType MEMETIC_COLLISION_RECIPES = register("memetic_collision", MULTIBLOCK)
+            .setMaxIOSize(1, 2, 2, 0)
+            .setSlotOverlay(false, true, GuiTextures.FLUID_SLOT)
+            .setProgressBar(GuiTextures.PROGRESS_BAR_ARROW_MULTIPLE, ProgressTexture.FillDirection.LEFT_TO_RIGHT)
             .setEUIO(IO.IN);
 
     public static final GTRecipeType SKUFIZATION_RECIPES = register("skufization", MULTIBLOCK)
