@@ -34,6 +34,9 @@ def test_build_guide_data_parses_real_snbt_chapters_and_novice_basics() -> None:
     # Real Steam quest 1.1 parsed cleanly without '&' color codes
     q1 = next(q for q in quests if "Скуфит из земли" in q["title"])
     assert q1["chapter"] == "steam"
+    assert q1["title"] == "Скуфит из земли"
+    assert all(" · " not in q["title"] for q in quests)
+    assert all(1 <= len(q["description"]) <= 3 for q in quests)
     assert "&b" not in " ".join(q1["description"])
     assert any("Y=16" in line for line in q1["description"])
     assert q1["tasks"][0]["item"] == "skufaddon:raw_skufit"
@@ -86,8 +89,8 @@ def test_game_guide_builds_grounded_context_from_snapshot_and_quests() -> None:
             "total_count": 51,
             "current_chapter": "Steam - Грязный двор",
             "frontier": [
-                {"id": "664BF6490CB41688", "chapter": "Steam - Грязный двор", "title": "1.2 · Прах Нормиса"},
-                {"id": "4B5F2702876AE320", "chapter": "Steam - Грязный двор", "title": "1.3 · Слитки Скуфита"},
+                {"id": "664BF6490CB41688", "chapter": "Steam - Грязный двор", "title": "Прах Нормиса"},
+                {"id": "4B5F2702876AE320", "chapter": "Steam - Грязный двор", "title": "Слитки Скуфита"},
             ],
         },
     }
@@ -96,8 +99,8 @@ def test_game_guide_builds_grounded_context_from_snapshot_and_quests() -> None:
     assert "Сырой Скуфит" in ctx
     assert "Сундук" in ctx and "Гнилая плоть" in ctx
     assert "Скуфитовый слиток" in ctx
-    assert "1.2 · Прах Нормиса" in ctx
-    assert "1.3 · Слитки Скуфита" in ctx
+    assert "Прах Нормиса" in ctx
+    assert "Слитки Скуфита" in ctx
     assert "JEI" in ctx
 
 
@@ -240,7 +243,7 @@ def test_game_guide_progression_includes_chapters_beyond_steam() -> None:
             "current_chapter": "Steam - Грязный двор",
             "completed_count": 0,
             "total_count": 51,
-            "frontier": [{"id": "49C5E0626E9485DA", "title": "1.1 · Скуфит из земли", "chapter": "Steam - Грязный двор"}],
+            "frontier": [{"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Грязный двор"}],
         }
     }
     ctx_prog = guide.build_guide_context(
@@ -253,18 +256,18 @@ def test_game_guide_progression_includes_chapters_beyond_steam() -> None:
     assert "HV - Челябинский Провал" in ctx_prog
     assert "EV - Сауна Егора" in ctx_prog
     assert "IV - Абсолютный Похуизм" in ctx_prog
-    assert "2.1 · Тлеющий Пукан" in ctx_prog
-    assert "3.1 · Первый Похуит" in ctx_prog
+    assert "Тлеющий Пукан" in ctx_prog
+    assert "Первый Похуит" in ctx_prog
 
     # Follow-up without explicit keywords like 'прогрессия' still surfaces next chapters
     ctx_followup = guide.build_guide_context("посерчи какие еще квесты после этго", steam_snap)
     assert "LV - ЧПУ-станкчанин" in ctx_followup
-    assert "2.1 · Тлеющий Пукан" in ctx_followup
+    assert "Тлеющий Пукан" in ctx_followup
 
     # Specific tier lookup works even without FTB snapshot
     ctx_mv = guide.build_guide_context("какие квесты в MV и HV?")
-    assert "3.1 · Первый Похуит" in ctx_mv
-    assert "4.3 · Запиздош-мейнфрейм" in ctx_mv
+    assert "Первый Похуит" in ctx_mv
+    assert "Запиздош-мейнфрейм" in ctx_mv
 
     # Routine non-quest queries stay clean without injecting full chapter tree
     ctx_scene = guide.build_guide_context("какие животные рядом", {"nearby_entities": []})
@@ -294,30 +297,30 @@ def test_game_guide_chapter_steam_cyrillic_returns_all_chapter_quests() -> None:
             "completed_count": 0,
             "total_count": 51,
             "frontier": [
-                {"id": "49C5E0626E9485DA", "title": "1.1 · Скуфит из земли", "chapter": "Steam - Грязный двор"}
+                {"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Грязный двор"}
             ],
         }
     }
 
     for q in ("че по квестам в главе стим", "назови квесты в главе стим"):
         ctx = guide.build_guide_context(q, steam_snap)
-        assert "1.1 · Скуфит из земли" in ctx, q
-        assert "1.2 · Прах Нормиса" in ctx, q
-        assert "1.3 · Слитки Скуфита" in ctx, q
-        assert "1.4 · Честная Сталь" in ctx, q
+        assert "Скуфит из земли" in ctx, q
+        assert "Прах Нормиса" in ctx, q
+        assert "Слитки Скуфита" in ctx, q
+        assert "Честная Сталь" in ctx, q
         # Specific chapter listing must NOT push the "press ~ (yo)" dodge or unrelated MV/LV/ZPM quests
         assert "Как открыть книгу квестов" not in ctx, q
-        assert "2.6 · Жижняк" not in ctx and "7.14 · Стабилизатор Смысла" not in ctx, q
+        assert "Жижняк" not in ctx and "Стабилизатор Смысла" not in ctx, q
 
     # Even larger chapters (LV=12) list all their quests when explicitly asked about that chapter
     ctx_lv = guide.build_guide_context("назови квесты в главе лв")
-    assert "2.1 · Тлеющий Пукан" in ctx_lv
-    assert "2.6 · Жижняк" in ctx_lv
+    assert "Тлеющий Пукан" in ctx_lv
+    assert "Жижняк" in ctx_lv
 
     ctx_uhv = guide.build_guide_context("назови все квесты в главе UHV")
-    assert ctx_uhv.index("10.2 · Тлеющий Пукан") < ctx_uhv.index("10.10 · Фомка")
+    assert ctx_uhv.index("Тлеющий Пукан") < ctx_uhv.index("Фомка")
     assert "Деревенская Тишина 1000 мБ" in ctx_uhv
-    assert "10.13 · Сингулярность «Деревенский Покой»" in ctx_uhv
+    assert "Сингулярность «Деревенский Покой»" in ctx_uhv
 
     # Explicit question about opening the book STILL keeps the book basics entry
     ctx_open = guide.build_guide_context("как открыть книгу квестов?")
@@ -337,7 +340,7 @@ def test_game_guide_scene_only_and_anti_spoiler_prevents_random_mv_leaks() -> No
             "completed_count": 0,
             "total_count": 51,
             "frontier": [
-                {"id": "49C5E0626E9485DA", "title": "1.1 · Скуфит из земли", "chapter": "Steam - Грязный двор"}
+                {"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Грязный двор"}
             ],
         },
     }
@@ -366,7 +369,7 @@ def test_game_guide_scene_only_and_anti_spoiler_prevents_random_mv_leaks() -> No
 
     # 4. Explicit MV tier lookup STILL returns MV quests even when current chapter is Steam
     ctx_mv = guide.build_guide_context("какие квесты в MV?", steam_scene_snap, include_guide_lookup=True)
-    assert "3.5 · Правильная Материя" in ctx_mv
+    assert "Правильная Материя" in ctx_mv
 
 
 def test_events_endpoint_banter_with_scene_telemetry_does_not_leak_mv_or_guide_note(monkeypatch) -> None:
@@ -428,7 +431,7 @@ def test_events_endpoint_banter_with_scene_telemetry_does_not_leak_mv_or_guide_n
                                 "frontier": [
                                     {
                                         "id": "49C5E0626E9485DA",
-                                        "title": "1.1 · Скуфит из земли",
+                                        "title": "Скуфит из земли",
                                         "chapter": "Steam - Грязный двор",
                                     }
                                 ],
