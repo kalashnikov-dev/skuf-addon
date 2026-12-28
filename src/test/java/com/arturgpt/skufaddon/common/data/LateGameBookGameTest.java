@@ -38,6 +38,19 @@ public final class LateGameBookGameTest {
     // Supply earlier Skuf resources and stock GT components. No quest rewards or UHV GT assembler.
     @GameTest(template = "empty_5x5", timeoutTicks = 80)
     public static void lateQuestsReachable(GameTestHelper helper) throws Exception {
+        for (var chapter : List.of("steam", "lv", "mv", "hv", "sauna", "endgame"))
+            checkChapter(helper, chapter, null);
+        // Prove both routes independently. A missing reactor route must not be hidden by
+        // the collider, and building the ring must not require the reactor's dusts.
+        checkRoute(helper, false, "memetic_collision/late_memetic_collision");
+        checkRoute(helper, false, "chemical_reactor/late_memetic_neutron");
+        // First two checks deliberately exclude the tower recipes. Now prove the converse:
+        // both tower products must be reachable from an empty ZPM stock without the singles.
+        checkRoute(helper, true, "assembler/late_zoning_cassette", "vibe_stabilizer/late_silence_imprint");
+        helper.succeed();
+    }
+
+    private static void checkRoute(GameTestHelper helper, boolean useTower, String... excluded) throws Exception {
         var stock = new HashSet<>(List.of("arturian_mainframe", "normie_dust_dust", "cnc_cutter", "skufit_frame",
                 "correct_matter_microcapsule", "correct_matter_gem", "coolant_of_denial", "demo", "ugar_gas",
                 "casing_pohuit_reinforced", "stabilized_vibe", "technical_tears", "myposhko_script", "absolute_pohuit",
@@ -46,7 +59,10 @@ public final class LateGameBookGameTest {
                 "casing_proval_concrete", "ural_isotope_dust", "pravilnaya_vesh"));
         var recipes = helper.getLevel().getServer().getRecipeManager().getRecipes().stream()
                 .filter(GTRecipe.class::isInstance).map(GTRecipe.class::cast)
-                .filter(r -> isWorkshopRecipe(r.getId().getPath())).toList();
+                .filter(r -> !Arrays.asList(excluded).contains(r.getId().getPath()))
+                .filter(r -> isWorkshopRecipe(r.getId().getPath()) ||
+                        useTower && r.getId().getPath().startsWith("silence_field/tower_"))
+                .toList();
         for (int tier = GTValues.LuV; tier <= GTValues.UHV; tier++) {
             int before;
             do {
@@ -61,8 +77,20 @@ public final class LateGameBookGameTest {
             } while (stock.size() > before);
             String chapter = GTValues.VN[tier].toLowerCase(Locale.ROOT);
             checkChapter(helper, chapter, stock);
+            // Structure parts need to be reachable even if a quest only checks a formation event.
+            var structural = switch (tier) {
+                case GTValues.LuV -> List.of("collision_casing", "ugar_focus_module");
+                case GTValues.ZPM -> List.of("silence_casing", "silence_lattice", "silence_projector");
+                case GTValues.UV -> List.of("factory_casing", "heart_conduit", "factory_truss");
+                default -> List.of("checkpoint_casing", "dusk_lantern");
+            };
+            for (var id : structural) if (!stock.contains(id)) helper.fail("Unavailable casing " + id);
+            if (tier == GTValues.UV && !stock.contains("ural_heart_block"))
+                helper.fail("No suspended heart before UHV");
+            if (tier == GTValues.UHV && !stock.containsAll(List.of("pgt_gate", "gate_section",
+                    "derevenskiy_pokoy_singularity", "village_silence", "stabilized_vibe")))
+                helper.fail("Missing gate activation ingredient");
         }
-        helper.succeed();
     }
 
     private static boolean isWorkshopRecipe(String path) {
@@ -81,6 +109,12 @@ public final class LateGameBookGameTest {
             case "cnc_machine", "vibe_stabilizer", "pot_distillery" -> type;
             default -> null;
         };
+        if (type.equals("silence_field") && !stock.containsAll(List.of("singular_vtykatel", "silence_projector",
+                "silence_casing", "silence_lattice")))
+            return false;
+        if (type.equals("memetic_collision") &&
+                (!stock.contains("memetic_collider") || !stock.contains("ugar_focus_module")))
+            return false;
         if (machine == null && voltage > GTValues.UV) return false;
         if (machine != null && !stock.contains(GTValues.VN[voltage].toLowerCase(Locale.ROOT) + "_" + machine)) {
             return false;
@@ -109,12 +143,28 @@ public final class LateGameBookGameTest {
             if (quests.isEmpty()) helper.fail("Empty chapter " + chapter);
             for (var entry : quests) {
                 var quest = (CompoundTag) entry;
+                if (quest.getList("tasks", Tag.TAG_COMPOUND).isEmpty())
+                    helper.fail("No tasks: " + quest.getString("title"));
                 for (var task : quest.getList("tasks", Tag.TAG_COMPOUND)) {
                     var tag = (CompoundTag) task;
+                    if (tag.getString("type").equals("advancement")) {
+                        var id = ResourceLocation.parse(tag.getString("advancement"));
+                        if (helper.getLevel().getServer().getAdvancements().getAdvancement(id) == null)
+                            helper.fail("Missing advancement " + id);
+                        if (tag.getString("title").isBlank() ||
+                                !ForgeRegistries.ITEMS.containsKey(ResourceLocation.parse(tag.getString("icon"))))
+                            helper.fail("Missing task presentation " + id);
+                        continue;
+                    }
+                    if (tag.getString("type").equals("checkmark")) {
+                        if (tag.getString("title").isBlank()) helper.fail("Unlabelled manual task");
+                        continue;
+                    }
                     String item = tag.contains("item", Tag.TAG_COMPOUND) ?
                             tag.getCompound("item").getString("id") : tag.getString("item");
                     var target = ResourceLocation.parse(item.isEmpty() ? tag.getString("fluid") : item);
-                    if (!target.getNamespace().equals(SkufAddon.MOD_ID) || !stock.contains(target.getPath()))
+                    if (stock != null &&
+                            (!target.getNamespace().equals(SkufAddon.MOD_ID) || !stock.contains(target.getPath())))
                         helper.fail("Unavailable in " + chapter + ": " + target);
                     if (!(item.isEmpty() ? ForgeRegistries.FLUIDS : ForgeRegistries.ITEMS).containsKey(target))
                         helper.fail("Missing " + target);

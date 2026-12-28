@@ -36,8 +36,8 @@ def chapter_graph(keys):
 def main():
     lines = ["# Путь скуфа · Карта заданий", "",
              "Стрелка показывает условие открытия. Пунктир ведёт из предыдущей главы. "
-             "В игре её номер указан в описании. Сырьё и режимы станков приведены под схемами.", "",
-             "Путь Steam–UHV включает сборку станков и финальную Сингулярность. "
+             "Номера используются только в справочнике. Сырьё и режимы станков приведены под схемами.", "",
+             "Путь Steam–UHV включает сборку станков и поездку через Врата в ПГТ. "
              "Условия перехода между тирами приведены в [сверке](../quests/recipe-audit.md)."]
     for _, title, _, keys in CHAPTERS:
         lines += ["", "## " + plain(title), "", chapter_graph(keys), "",
@@ -45,7 +45,7 @@ def main():
         for key in keys:
             q = Q[key]
             lines += ["**" + plain(q["title"]) + "**", ""]
-            lines += [plain(line) for line in q["desc"] if line and not line.startswith(("&o", "&bИз прошлых глав"))]
+            lines += [plain(line) for line in q["desc"] if line and not line.startswith(("&6&o", "&bИз прошлых глав"))]
             lines.append("")
         lines.append("</details>")
     (DOCS / "craft-tree.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
