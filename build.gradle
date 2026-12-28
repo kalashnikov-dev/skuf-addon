@@ -250,6 +250,16 @@ tasks.named('processResources', ProcessResources).configure {
 }
 
 tasks.named('jar', Jar).configure { finalizedBy 'reobfJar' }
+
+tasks.register('checkEffectGeometry', JavaExec) {
+    group = 'verification'
+    description = 'Validate world effect vertex data without starting Minecraft.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.arturgpt.skufaddon.client.render.EffectGeometryCheck'
+}
+
+tasks.named('check') { dependsOn 'checkEffectGeometry' }
+
 tasks.withType(JavaCompile).configureEach {
     // ensure that the encoding is set to UTF-8, no matter what the system default is
     // this fixes some edge cases with special characters not displaying correctly

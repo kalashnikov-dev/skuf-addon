@@ -4,7 +4,6 @@ import com.arturgpt.skufaddon.SkufAddon;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
@@ -13,24 +12,14 @@ import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.level.LevelEvent;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.BufferUploader;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Клиентский рендерер временной подсветки руд ({@code ore_reveal} из SkyExecutor).
- * Рисует полупрозрачный X-ray куб и яркий контур напрямую через {@link Tesselator} +
- * {@link RenderSystem#disableDepthTest()} на стадии {@link RenderLevelStageEvent.Stage#AFTER_TRANSLUCENT_BLOCKS}.
- */
+/** Temporary through-wall ore reveal requested by SkyExecutor. */
 public final class OreRevealRenderer {
 
     private static final List<BlockPos> HIGHLIGHTED = new ArrayList<>();
@@ -72,7 +61,7 @@ public final class OreRevealRenderer {
     }
 
     private static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS || HIGHLIGHTED.isEmpty()) {
+        if (HIGHLIGHTED.isEmpty() || !EffectPass.overlay(event)) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -87,42 +76,24 @@ public final class OreRevealRenderer {
         PoseStack pose = event.getPoseStack();
         float pulse = 0.65f + 0.35f * Mth.sin((float) (level.getGameTime() + event.getPartialTick()) * 0.25f);
 
-        RenderSystem.disableDepthTest();
-        RenderSystem.depthMask(false);
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableCull();
-
-        Tesselator tess = Tesselator.getInstance();
-        BufferBuilder bb = tess.getBuilder();
-
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        bb.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
+        VertexConsumer fill = EffectLayers.OVERLAYS.getBuffer(EffectLayers.FILL);
         for (BlockPos pos : HIGHLIGHTED) {
             pose.pushPose();
             pose.translate(pos.getX() - cam.x, pos.getY() - cam.y, pos.getZ() - cam.z);
-            renderFilledBox(pose.last().pose(), bb, 0.02f, 0.02f, 0.02f, 0.98f, 0.98f, 0.98f, 0.15f, 0.95f, 0.85f,
+            renderFilledBox(pose.last().pose(), fill, 0.02f, 0.02f, 0.02f, 0.98f, 0.98f, 0.98f, 0.15f, 0.95f, 0.85f,
                     0.35f * pulse);
             pose.popPose();
         }
-        BufferUploader.drawWithShader(bb.end());
+        EffectLayers.flushThroughWalls(EffectLayers.FILL);
 
-        RenderSystem.setShader(GameRenderer::getRendertypeLinesShader);
-        RenderSystem.lineWidth(3.0f);
-        bb.begin(VertexFormat.Mode.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL);
+        VertexConsumer outline = EffectLayers.OVERLAYS.getBuffer(EffectLayers.OUTLINE);
         for (BlockPos pos : HIGHLIGHTED) {
             pose.pushPose();
             pose.translate(pos.getX() - cam.x, pos.getY() - cam.y, pos.getZ() - cam.z);
-            LevelRenderer.renderLineBox(pose, bb, 0.01, 0.01, 0.01, 0.99, 0.99, 0.99, 0.3f, 1.0f, 0.9f, 1.0f);
+            LevelRenderer.renderLineBox(pose, outline, 0.01, 0.01, 0.01, 0.99, 0.99, 0.99, 0.3f, 1.0f, 0.9f, 1.0f);
             pose.popPose();
         }
-        BufferUploader.drawWithShader(bb.end());
-
-        RenderSystem.lineWidth(1.0f);
-        RenderSystem.enableCull();
-        RenderSystem.depthMask(true);
-        RenderSystem.enableDepthTest();
-        RenderSystem.disableBlend();
+        EffectLayers.flushThroughWalls(EffectLayers.OUTLINE);
 
         if (!loggedDraw) {
             loggedDraw = true;

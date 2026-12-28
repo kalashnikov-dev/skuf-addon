@@ -82,7 +82,7 @@ public final class SkufOverheatRenderer {
     }
 
     private static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS || ACTIVE.isEmpty()) {
+        if (ACTIVE.isEmpty() || !EffectPass.overlay(event)) {
             return;
         }
 
@@ -95,8 +95,8 @@ public final class SkufOverheatRenderer {
         Camera camera = event.getCamera();
         Vec3 cam = camera.getPosition();
         PoseStack pose = event.getPoseStack();
-        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-        VertexConsumer consumer = buffers.getBuffer(SkufOverheatRenderType.OVERHEAT_GLOW);
+        MultiBufferSource.BufferSource buffers = EffectLayers.OVERLAYS;
+        VertexConsumer consumer = buffers.getBuffer(EffectLayers.OVERHEAT);
 
         float time = (float) level.getGameTime() + event.getPartialTick();
         float pulse = 0.7f + 0.3f * Mth.sin(time * PULSE_SPEED);
@@ -123,7 +123,7 @@ public final class SkufOverheatRenderer {
             renderMachineGlow(machine, level, pos, consumer, pose, cam, red, green, blue, alpha);
         }
 
-        buffers.endBatch(SkufOverheatRenderType.OVERHEAT_GLOW);
+        buffers.endBatch(EffectLayers.OVERHEAT);
     }
 
     private static void renderMachineGlow(SkufTiltMachine machine, ClientLevel level, BlockPos pos,

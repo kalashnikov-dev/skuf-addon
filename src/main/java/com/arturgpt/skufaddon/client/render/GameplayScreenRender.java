@@ -7,10 +7,8 @@ import com.gregtechceu.gtceu.client.renderer.machine.DynamicRender;
 import com.gregtechceu.gtceu.client.renderer.machine.DynamicRenderManager;
 import com.gregtechceu.gtceu.client.renderer.machine.DynamicRenderType;
 
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
@@ -32,8 +30,7 @@ public final class GameplayScreenRender extends DynamicRender<WorkableElectricMu
 
     private static final DynamicRenderType<WorkableElectricMultiblockMachine, GameplayScreenRender> TYPE = new DynamicRenderType<>(
             Codec.unit(GameplayScreenRender::new));
-    private static final RenderType GLASS = RenderType.entityTranslucentEmissive(
-            SkufAddon.id("textures/effect/gameplay_glass.png"), false);
+    private static final RenderType GLASS = EffectLayers.surface("effect/gameplay_glass");
     // Matches scripts/GameplayGlass.java. Sample inside each cell to avoid bleeding at oblique angles.
     private static final int COLUMNS = 4;
     private static final int ROWS = 12;
@@ -71,6 +68,7 @@ public final class GameplayScreenRender extends DynamicRender<WorkableElectricMu
     @Override
     public void render(WorkableElectricMultiblockMachine machine, float partialTick, PoseStack stack,
                        MultiBufferSource buffers, int packedLight, int packedOverlay) {
+        if (!EffectPass.visible()) return;
         var logic = machine.getRecipeLogic();
         // GT completes on the tick that reaches duration, so show the final break on the last working tick.
         int last = COLUMNS * ROWS - 1;
@@ -96,8 +94,6 @@ public final class GameplayScreenRender extends DynamicRender<WorkableElectricMu
     }
 
     private static void vertex(PoseStack.Pose pose, VertexConsumer out, int x, int y, float u, float v) {
-        out.vertex(pose.pose(), x, y, 0).color(255, 255, 255, 255).uv(u, v)
-                .overlayCoords(OverlayTexture.NO_OVERLAY).uv2(LightTexture.FULL_BRIGHT)
-                .normal(pose.normal(), 0, 0, 1).endVertex();
+        EffectGeometry.vertex(pose, out, x, y, 0, 0xffffff, 255, u, v, 0, 0, 1);
     }
 }
