@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from app.bog_a import BogA
 from app.corpus import CorpusBundle, LorebookResolver, RetICLHit
 from app.router import LLMRouter, ProviderConfig, RouteResult, RouteSpec
@@ -323,3 +325,162 @@ def test_boga_silence_gate_skips_join_trivial_ack_and_p2p_addressed_without_llm_
     )
     assert r_gossip.reply == "ok_reply"
     assert len(main_r.calls) == 4
+
+
+@pytest.mark.parametrize("chat_ready", [True, False])
+def test_main_lifespan_wires_chat_router_with_shared_breaker(monkeypatch, tmp_path, chat_ready: bool) -> None:
+    import asyncio
+    from app import main as main_mod
+
+    monkeypatch.setenv("VOICE_STT_PRELOAD", "false")
+    monkeypatch.setenv("DREAM_ENABLED", "false")
+    monkeypatch.setenv("MEMORY_DIR", str(tmp_path))
+
+    class _FakePipe:
+        def startup(self, **_kw: Any) -> None:
+            pass
+
+        def shutdown(self) -> None:
+            pass
+
+    monkeypatch.setattr(main_mod, "get_pipeline", lambda: _FakePipe())
+    monkeypatch.setattr(
+        main_mod,
+        "rag_status",
+        lambda: {"memory_ready": True, "t1_count": 0, "t2_count": 0, "semantic_ready": False, "dream_enabled": False},
+    )
+
+    class _StubRouter:
+        def __init__(self, key: str, ready: bool, breaker: Any) -> None:
+            self.key = key
+            self.ready = ready
+            self.breaker = breaker
+            self.routes = [RouteSpec("stub", key)] if ready else []
+            self.primary_route = self.routes[0] if self.routes else None
+
+    from_env_calls: list[dict[str, Any]] = []
+    boga_calls: list[dict[str, Any]] = []
+    created: dict[str, _StubRouter] = {}
+
+    def _fake_from_env(*, routes_env: str = "LLM_ROUTES", fallback_default: bool = True, breaker: Any = None, **_kw: Any):
+        from_env_calls.append(
+            {"routes_env": routes_env, "fallback_default": fallback_default, "breaker": breaker}
+        )
+        r = _StubRouter(
+            routes_env,
+            ready=(chat_ready if routes_env == "CHAT_ROUTES" else routes_env == "LLM_ROUTES"),
+            breaker=breaker,
+        )
+        created[routes_env] = r
+        return r
+
+    class _FakeBogA:
+        def __init__(self, *, router: Any = None, chat_router: Any = None, **_kw: Any) -> None:
+            boga_calls.append({"router": router, "chat_router": chat_router})
+            self.model_id = "stub/main"
+            self.corpus = SimpleNamespace(soul_source="test", reticl_k=2)
+            self.chat_reticl_k = 6
+
+    monkeypatch.setattr(main_mod.LLMRouter, "from_env", staticmethod(_fake_from_env))
+    monkeypatch.setattr(main_mod, "BogA", _FakeBogA)
+
+    async def _run() -> None:
+        async with main_mod.app_lifespan(main_mod.app):
+            pass
+
+    asyncio.run(_run())
+
+    chat_call = next(c for c in from_env_calls if c["routes_env"] == "CHAT_ROUTES")
+    main_call = next(c for c in from_env_calls if c["routes_env"] == "LLM_ROUTES")
+    assert chat_call["fallback_default"] is False
+    assert chat_call["breaker"] is not None
+    assert chat_call["breaker"] is main_call["breaker"]
+    assert len(boga_calls) == 1
+    assert boga_calls[0]["router"] is created["LLM_ROUTES"]
+    if chat_ready:
+        assert boga_calls[0]["chat_router"] is created["CHAT_ROUTES"]
+    else:
+        assert boga_calls[0]["chat_router"] is None
+
+
+def test_execute_events_turn_passes_channel_to_observe_detailed(monkeypatch, tmp_path) -> None:
+    import asyncio
+    from app import main as main_mod
+    from app.bog_a import ObserveResult
+
+    monkeypatch.setenv("MEMORY_DIR", str(tmp_path))
+    captured: list[dict[str, Any]] = []
+
+    class _FakeBogA:
+        model_id = "stub/main"
+        router = None
+        corpus = SimpleNamespace(lorebook=SimpleNamespace(resolve_nickname=lambda n: n))
+
+        def observe_detailed(self, events: Any, online_players: Any = None, memory_block: Any = None, **kw: Any) -> ObserveResult:
+            captured.append({"events": events, "kw": kw})
+            return ObserveResult(reply="ок", model_used="stub/main", stage="primary", latency_ms=5)
+
+    class _NoopPipe:
+        ready = False
+
+        def build_memory_block(self, *_a: Any, **_kw: Any) -> str:
+            return ""
+
+        def build_context(self, *_a: Any, **_kw: Any) -> Any:
+            return SimpleNamespace(block="")
+
+        def remember_events(self, *_a: Any, **_kw: Any) -> None:
+            pass
+
+        def remember_observer_reply(self, *_a: Any, **_kw: Any) -> None:
+            pass
+
+        def list_pending_interventions(self, **_kw: Any) -> list[Any]:
+            return []
+
+        def update_relations_from_events(self, *_a: Any, **_kw: Any) -> None:
+            pass
+
+        def format_relations_and_arc_hint(self, *_a: Any, **_kw: Any) -> str:
+            return ""
+
+    monkeypatch.setattr(main_mod, "bog_arthur", _FakeBogA())
+    monkeypatch.setattr(main_mod, "get_pipeline", lambda: _NoopPipe())
+    monkeypatch.setattr(main_mod, "live_voice", SimpleNamespace(is_active=lambda: False))
+    monkeypatch.setattr(main_mod, "trajectory_logger", SimpleNamespace(log_turn=lambda **_kw: "id1"))
+    monkeypatch.setattr(
+        main_mod,
+        "mood_engine",
+        SimpleNamespace(
+            temperature_delta=lambda: 0.0,
+            observe_events=lambda *_a, **_kw: None,
+            on_events=lambda *_a, **_kw: None,
+            prompt_hint=lambda: "",
+        ),
+    )
+    monkeypatch.setattr(
+        main_mod,
+        "anti_repeat",
+        SimpleNamespace(is_repeat=lambda _r: False, record=lambda _r: None, build_hint=lambda: ""),
+    )
+    monkeypatch.setattr(main_mod, "proactive_arbiter", None)
+    monkeypatch.setattr(main_mod, "dossier_store", None)
+    monkeypatch.setattr(main_mod, "event_ledger", None)
+
+    pub_req = main_mod.EventsRequest(
+        online_players=["Dev"],
+        events=[{"event_id": "e1", "timestamp": 1.0, "player": "Dev", "type": "chat", "payload": {"message": "здарова"}}],
+    )
+    priv_req = main_mod.EventsRequest(
+        online_players=["Dev"],
+        events=[
+            {"event_id": "e2", "timestamp": 2.0, "player": "Dev", "type": "chat", "payload": {"message": "привет", "private": True}}
+        ],
+    )
+
+    asyncio.run(main_mod._execute_events_turn(pub_req, interjection_sink=None, bypass_coalescer=True))
+    asyncio.run(main_mod._execute_events_turn(priv_req, interjection_sink=None, bypass_coalescer=True))
+
+    assert len(captured) == 2
+    assert captured[0]["kw"].get("channel") == "group"
+    assert captured[1]["kw"].get("channel") == "dm"

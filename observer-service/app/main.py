@@ -718,6 +718,8 @@ async def app_lifespan(app: FastAPI):
         cooldown_sec=float((os.getenv("ROUTER_BREAKER_COOLDOWN") or "120").strip() or "120"),
     )
     main_router = LLMRouter.from_env(routes_env="LLM_ROUTES", fallback_default=True, breaker=shared_breaker)
+    chat_r = LLMRouter.from_env(routes_env="CHAT_ROUTES", fallback_default=False, breaker=shared_breaker)
+    chat_router = chat_r if chat_r.ready else None
     e_router = LLMRouter.from_env(routes_env="EXTRACT_ROUTES", fallback_default=False, breaker=shared_breaker)
     extract_router = e_router if e_router.ready else main_router
     d_router = LLMRouter.from_env(
@@ -729,17 +731,21 @@ async def app_lifespan(app: FastAPI):
     dream_router = d_router if d_router.ready else main_router
 
     if main_router.ready:
-        bog_arthur = BogA(router=main_router)
+        bog_arthur = BogA(router=main_router, chat_router=chat_router)
+        chat_route_keys = [r.key for r in chat_router.routes] if chat_router else []
         logger.info(
-            "BogA ready: primary=%s routes=%s soul=%s reticl_k=%s",
+            "BogA ready: primary=%s routes=%s chat_routes=%s soul=%s reticl_k=%s chat_reticl_k=%s",
             bog_arthur.model_id,
             [r.key for r in main_router.routes],
+            chat_route_keys,
             bog_arthur.corpus.soul_source,
             bog_arthur.corpus.reticl_k,
+            bog_arthur.chat_reticl_k,
         )
         _safe_print(
             f"[observer] BogA ready: primary={bog_arthur.model_id} "
-            f"routes={len(main_router.routes)} reticl_k={bog_arthur.corpus.reticl_k}",
+            f"routes={len(main_router.routes)} chat_routes={len(chat_route_keys)} "
+            f"reticl_k={bog_arthur.corpus.reticl_k} chat_reticl_k={bog_arthur.chat_reticl_k}",
             flush=True,
         )
     else:
@@ -2312,6 +2318,7 @@ async def _execute_events_turn(
                     has_guide=has_guide_turn,
                     image_b64=vision_b64,
                     image_mime=vision_mime,
+                    channel=("dm" if is_private_turn else "group"),
                 )
         except Exception as exc:
             logger.exception("BogA.observe_detailed failed: %s", type(exc).__name__)
