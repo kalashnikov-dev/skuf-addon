@@ -66,6 +66,31 @@ def hand():
     return [[x, y, z, m] for (x, y, z), m in cells.items() if m != " "]
 
 
+def ring():
+    src = read(COMMON / "machine/multiblock/collider/ColliderRing.java")
+    rows = re.findall(r'"([. PHFC]{11})"', src.split("LAYERS = {")[1].split("};")[0])
+    layout = "".join(rows)
+    if len(rows) != 55 or [layout.count(c) for c in "PHFC"] != [143, 12, 4, 1]:
+        raise ValueError("Check collider geometry")
+    return [[x-5, i//11, i%11-5, c] for i, row in enumerate(rows)
+            for x, c in enumerate(row) if c not in " ."]
+
+
+def endgame():
+    result = []
+    for name, w, d, h, key, amount in [
+        ("SilenceTower", 9, 9, 13, "S", 12), ("FactoryCube", 15, 15, 15, "T", 156),
+        ("GateArch", 15, 9, 17, "G", 40),
+    ]:
+        src = read(COMMON / f"machine/multiblock/endgame/{name}.java")
+        rows = re.findall(r'"([. A-Z]+)"', src)
+        if len(rows) != d*h or any(len(row) != w for row in rows) or "".join(rows).count(key) != amount:
+            raise ValueError(f"Check {name} geometry")
+        result.append([[x-w//2, i//d, i%d-d//2, c] for i, row in enumerate(rows)
+                       for x, c in enumerate(row) if c not in " ."])
+    return result
+
+
 def main():
     chapters, quests = book()
     lang = json.loads(read(ASSETS / "lang/ru_ru.json"))
@@ -80,9 +105,17 @@ def main():
         ids[kind] = re.findall(pattern, read(COMMON / f"data/Skuf{file}.java"))
     textures = ASSETS / "textures"
     paths = [p for p in (textures / "item").glob("*.png") if not p.stem.startswith("item_")]
-    paths += [textures / "block" / (k + ".png") for k in ["vp_transmitter", "casing_pohuit_reinforced"]]
+    paths += [textures / "block" / (k + ".png") for k in ["vp_transmitter", "casing_pohuit_reinforced", "ugar_focus_module",
+             "silence_projector", "factory_truss", "gate_section",
+             "collision_casing", "silence_casing", "silence_lattice", "factory_casing", "heart_conduit", "checkpoint_casing", "dusk_lantern"]]
     icons = {p.stem: "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode() for p in sorted(paths)}
-    data = dict(chapters=chapters, quests=quests, names=names, ids=ids, icons=icons, hand=hand())
+    icons["ural_heart_block"] = icons["ural_heart"]
+    controller = textures / "block/multiblock/memetic_collider/overlay_front.png"
+    icons["memetic_collider"] = "data:image/png;base64," + base64.b64encode(controller.read_bytes()).decode()
+    for id_ in ("singular_vtykatel", "correct_things_factory", "pgt_gate"):
+        png = textures / f"block/multiblock/{id_}/overlay_front_active.png"
+        icons[id_] = "data:image/png;base64," + base64.b64encode(png.read_bytes()).decode()
+    data = dict(endgame=endgame(), ring=ring(), chapters=chapters, quests=quests, names=names, ids=ids, icons=icons, hand=hand())
     start, end = '<script id="book" type="application/json">', '</script>'
     before, old = read(HTML).split(start)
     after = old.split(end, 1)[1]
