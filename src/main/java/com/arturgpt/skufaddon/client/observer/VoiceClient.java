@@ -3,6 +3,7 @@ package com.arturgpt.skufaddon.client.observer;
 import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.common.data.SkufSounds;
 import com.arturgpt.skufaddon.observer.VoiceChunkAssembler;
+import com.arturgpt.skufaddon.observer.VoiceDevTap;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractSoundInstance;
@@ -82,6 +83,7 @@ public final class VoiceClient {
                 lastError = "wav_dump:" + e.getMessage();
                 SkufAddon.LOGGER.warn("[VoiceClient] Failed writing boga_last_played.wav: {}", e.toString());
             }
+            VoiceDevTap.recordPcm(pcm, sampleRate, System.currentTimeMillis(), "boga", "openal", "clip_" + clipId);
         }
 
         SoundInstance prev = activeSound;

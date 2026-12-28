@@ -8,6 +8,7 @@ import com.arturgpt.skufaddon.client.observer.VoiceClient;
 import com.arturgpt.skufaddon.observer.DmChatNetwork;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
 import com.arturgpt.skufaddon.observer.VoiceCallManager;
+import com.arturgpt.skufaddon.observer.VoiceDevTap;
 import com.arturgpt.skufaddon.observer.VoiceMicManager;
 
 import net.minecraft.client.KeyMapping;
@@ -29,8 +30,12 @@ import net.minecraft.world.level.storage.LevelSummary;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.ForgeHooksClient;
 import net.minecraftforge.client.event.ClientChatReceivedEvent;
+import net.minecraftforge.client.event.RenderGuiEvent;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.event.GameShuttingDownEvent;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
@@ -82,13 +87,50 @@ public final class ClientDevBridge {
                 return;
             }
             int port = Integer.getInteger("skufaddon.devBridgePort", 8089);
+            VoiceDevTap.setBaseDir(Minecraft.getInstance().gameDirectory.toPath().resolve("devbridge_audio"));
             DevBridgeHttpServer.start(port);
         }
     }
 
     @SubscribeEvent
     public static void onShutdown(GameShuttingDownEvent event) {
+        DevBridgeVideoRecorder.stopIfRecording();
         DevBridgeHttpServer.stop();
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onRenderHudForRecord(RenderGuiEvent.Post event) {
+        if (!DevBridgeVideoRecorder.isRecording()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen == null) {
+            event.getGuiGraphics().flush();
+            DevBridgeVideoRecorder.onRenderFrame(mc);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onRenderScreenForRecord(ScreenEvent.Render.Post event) {
+        if (!DevBridgeVideoRecorder.isRecording()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null && event.getScreen() == mc.screen) {
+            event.getGuiGraphics().flush();
+            DevBridgeVideoRecorder.onRenderFrame(mc);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRenderLevelForRecord(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL || !DevBridgeVideoRecorder.isRecording()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen == null && mc.options.hideGui) {
+            DevBridgeVideoRecorder.onRenderFrame(mc);
+        }
     }
 
     @SubscribeEvent
@@ -534,6 +576,58 @@ public final class ClientDevBridge {
         return onClientThread(VoiceClient::getTelemetry);
     }
 
+    static JsonObject getVoiceClips(int sinceId) {
+        List<VoiceDevTap.ClipRecord> list = VoiceDevTap.getClipsSince(sinceId);
+        JsonArray arr = new JsonArray();
+        for (VoiceDevTap.ClipRecord c : list) {
+            JsonObject item = new JsonObject();
+            item.addProperty("id", c.id());
+            item.addProperty("started_at_ms", c.startedAtMs());
+            item.addProperty("recorded_at_ms", c.recordedAtMs());
+            item.addProperty("duration_ms", c.durationMs());
+            item.addProperty("sample_rate", c.sampleRate());
+            item.addProperty("rms_db", c.rmsDb());
+            item.addProperty("role", c.role());
+            item.addProperty("transport", c.transport());
+            item.addProperty("label", c.label());
+            item.addProperty("wav_path", c.wavPath());
+            arr.add(item);
+        }
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", true);
+        out.addProperty("latest_id", VoiceDevTap.latestClipId());
+        out.add("clips", arr);
+        return out;
+    }
+
+    static JsonObject clearVoiceClips() {
+        int cleared = VoiceDevTap.clear();
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", true);
+        out.addProperty("cleared", cleared);
+        return out;
+    }
+
+    static JsonObject recordStart(JsonObject body) throws Exception {
+        String label = body.has("label") && !body.get("label").isJsonNull() ? body.get("label").getAsString() : "";
+        int fps = body.has("fps") && !body.get("fps").isJsonNull() ? body.get("fps").getAsInt() : 30;
+        double scale = body.has("scale") && !body.get("scale").isJsonNull() ? body.get("scale").getAsDouble() : 1.0;
+        int maxSeconds = body.has("max_seconds") && !body.get("max_seconds").isJsonNull() ?
+                body.get("max_seconds").getAsInt() : 180;
+        boolean muxAudio = !body.has("mux_audio") || body.get("mux_audio").isJsonNull() ||
+                body.get("mux_audio").getAsBoolean();
+        return onClientThread(
+                () -> DevBridgeVideoRecorder.start(Minecraft.getInstance(), label, fps, scale, maxSeconds, muxAudio));
+    }
+
+    static JsonObject recordStop() {
+        return DevBridgeVideoRecorder.stop();
+    }
+
+    static JsonObject recordStatus() {
+        return DevBridgeVideoRecorder.status();
+    }
+
     static JsonObject playVoiceTone() throws Exception {
         return onClientThread(() -> {
             VoiceClient.playTestTone();
@@ -575,6 +669,8 @@ public final class ClientDevBridge {
                 return err;
             }
             var uuid = mc.player.getUUID();
+            VoiceDevTap.recordWavFile(p, System.currentTimeMillis(), "player", "voice_wav",
+                    whispering ? "whisper" : mode.code());
             server.execute(() -> {
                 ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
                 if (sp != null && !sp.hasDisconnected()) {
@@ -648,6 +744,8 @@ public final class ClientDevBridge {
             }
             var uuid = mc.player.getUUID();
             boolean inCall = VoiceCallManager.isPlayerInActiveCall(uuid);
+            VoiceDevTap.recordWavFile(p, System.currentTimeMillis(), "player", "call_wav",
+                    inCall ? "call" : "call_inactive");
             Thread tx = new Thread(() -> {
                 int chunk = 960;
                 for (int off = 0; off < samples.length; off += chunk) {

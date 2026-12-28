@@ -26,6 +26,8 @@ public final class SvcVoiceBridge {
 
         default void flushForBargeIn() {}
 
+        default void markTurnBoundary(String label) {}
+
         Set<UUID> deliveredPlayers();
     }
 

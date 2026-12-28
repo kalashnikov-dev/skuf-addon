@@ -511,7 +511,9 @@ public final class VoiceCallManager {
                             deliverChatNotice(call, Component.literal("[Звонок ← Бог А] " + text)
                                     .withStyle(ChatFormatting.AQUA));
                         }
-                        if (call.svcStream == null) {
+                        if (call.svcStream != null) {
+                            call.svcStream.markTurnBoundary("call_turn");
+                        } else {
                             byte[] turnPcm;
                             synchronized (call.openAlTurnBuf) {
                                 turnPcm = call.openAlTurnBuf.toByteArray();

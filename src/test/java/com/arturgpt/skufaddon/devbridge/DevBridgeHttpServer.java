@@ -78,6 +78,15 @@ final class DevBridgeHttpServer {
                 return ClientDevBridge.takeScreenshot(label);
             }));
             http.createContext("/voice_status", ex -> handleGet(ex, ClientDevBridge::getVoiceStatus));
+            http.createContext("/voice_clips", ex -> handleGet(ex, () -> {
+                int since = parseIntQueryParam(ex.getRequestURI().getRawQuery(), "since", 0);
+                return ClientDevBridge.getVoiceClips(since);
+            }));
+            http.createContext("/voice_clips/clear",
+                    ex -> handlePost(ex, false, body -> ClientDevBridge.clearVoiceClips()));
+            http.createContext("/record_start", ex -> handlePost(ex, false, ClientDevBridge::recordStart));
+            http.createContext("/record_stop", ex -> handlePost(ex, false, body -> ClientDevBridge.recordStop()));
+            http.createContext("/record_status", ex -> handleGet(ex, ClientDevBridge::recordStatus));
             http.createContext("/voice_tone", ex -> handlePostWrite(ex, body -> ClientDevBridge.playVoiceTone()));
             http.createContext("/voice_wav", ex -> handlePostWrite(ex, body -> {
                 String wavPath = body.has("wav_path") ? body.get("wav_path").getAsString() : "";
@@ -160,6 +169,23 @@ final class DevBridgeHttpServer {
         } catch (Throwable t) {
             sendJson(ex, 500, errorObj(t.getClass().getSimpleName() + ": " + t.getMessage()));
         }
+    }
+
+    private static int parseIntQueryParam(String rawQuery, String key, int defaultValue) {
+        if (rawQuery == null || rawQuery.isBlank() || key == null || key.isBlank()) {
+            return defaultValue;
+        }
+        String prefix = key + "=";
+        for (String part : rawQuery.split("&")) {
+            if (part.startsWith(prefix)) {
+                try {
+                    return Integer.parseInt(part.substring(prefix.length()).trim());
+                } catch (NumberFormatException ignored) {
+                    return defaultValue;
+                }
+            }
+        }
+        return defaultValue;
     }
 
     private static JsonObject errorObj(String msg) {

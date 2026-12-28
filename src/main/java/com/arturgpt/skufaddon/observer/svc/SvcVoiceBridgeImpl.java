@@ -5,6 +5,7 @@ import com.arturgpt.skufaddon.observer.ObserverConfig;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
 import com.arturgpt.skufaddon.observer.SvcVoiceBridge;
 import com.arturgpt.skufaddon.observer.VoiceCallManager;
+import com.arturgpt.skufaddon.observer.VoiceDevTap;
 import com.arturgpt.skufaddon.observer.VoiceMicManager;
 import com.arturgpt.skufaddon.observer.VoicePcmCodec;
 import com.arturgpt.skufaddon.observer.VoicePcmStreamBuffer;
@@ -20,6 +21,7 @@ import de.maxhenkel.voicechat.api.audiochannel.StaticAudioChannel;
 import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import de.maxhenkel.voicechat.api.opus.OpusDecoder;
 
+import java.io.ByteArrayOutputStream;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
@@ -205,6 +207,10 @@ public final class SvcVoiceBridgeImpl {
 
         AudioPlayer player = api.createAudioPlayer(channel, api.createEncoder(), pcm48k);
         player.startPlaying();
+        if (VoiceDevTap.isEnabled()) {
+            VoiceDevTap.recordPcm(pcmBytes, sampleRate, System.currentTimeMillis(), "boga", "svc_broadcast",
+                    "broadcast");
+        }
         SkufAddon.LOGGER.info(
                 "[SVC] StaticAudioChannel broadcast: {} targets, {}ms ({} samples @ 48kHz)",
                 delivered.size(),
@@ -238,6 +244,9 @@ public final class SvcVoiceBridgeImpl {
 
         AudioPlayer player = api.createAudioPlayer(channel, api.createEncoder(), pcm48k);
         player.startPlaying();
+        if (VoiceDevTap.isEnabled()) {
+            VoiceDevTap.recordPcm(pcmBytes, sampleRate, System.currentTimeMillis(), "boga", "svc_dm", "dm");
+        }
         SkufAddon.LOGGER.info(
                 "[SVC] StaticAudioChannel DM -> {}: {}ms ({} samples @ 48kHz)",
                 target.getGameProfile().getName(),
@@ -268,7 +277,7 @@ public final class SvcVoiceBridgeImpl {
         if (delivered.isEmpty()) {
             return null;
         }
-        return new SvcStreamHandle(api, channel, delivered, true, 6_000L);
+        return new SvcStreamHandle(api, channel, delivered, true, 6_000L, "svc_stream_broadcast");
     }
 
     @Nullable
@@ -287,7 +296,8 @@ public final class SvcVoiceBridgeImpl {
         }
         channel.setCategory(SkufVoicechatPlugin.CATEGORY_ID);
         channel.addTarget(conn);
-        return new SvcStreamHandle(api, channel, Collections.singleton(target.getUUID()), true, 6_000L);
+        return new SvcStreamHandle(api, channel, Collections.singleton(target.getUUID()), true, 6_000L,
+                "svc_stream_dm");
     }
 
     @Nullable
@@ -322,16 +332,23 @@ public final class SvcVoiceBridgeImpl {
         if (delivered.isEmpty()) {
             return null;
         }
-        return new SvcStreamHandle(api, channel, delivered, false, 0L);
+        return new SvcStreamHandle(api, channel, delivered, false, 0L, "svc_call");
     }
 
     private static final class SvcStreamHandle implements SvcVoiceBridge.StreamHandle {
+
+        private static final int MAX_DEV_TAP_BYTES = 2_400_000;
 
         private final VoicechatServerApi api;
         private final StaticAudioChannel channel;
         private final Set<UUID> delivered;
         private final boolean muteEcho;
         private final VoicePcmStreamBuffer buffer;
+        private final String streamTag;
+        @Nullable
+        private final ByteArrayOutputStream devTapBuf;
+        private int devTapSampleRate = 24_000;
+        private long devTapStartedAtMs = 0L;
         private volatile boolean started = false;
         @Nullable
         private volatile AudioPlayer audioPlayer;
@@ -341,18 +358,44 @@ public final class SvcVoiceBridgeImpl {
                         StaticAudioChannel channel,
                         Set<UUID> delivered,
                         boolean muteEcho,
-                        long idleAbortMs) {
+                        long idleAbortMs,
+                        String streamTag) {
             this.api = api;
             this.channel = channel;
             this.delivered = Collections.unmodifiableSet(new HashSet<>(delivered));
             this.muteEcho = muteEcho;
             this.buffer = new VoicePcmStreamBuffer(18L, idleAbortMs);
+            this.streamTag = streamTag;
+            this.devTapBuf = VoiceDevTap.isEnabled() ? new ByteArrayOutputStream() : null;
+        }
+
+        private void flushDevTap(String reason) {
+            if (devTapBuf == null || devTapBuf.size() < 2) {
+                return;
+            }
+            VoiceDevTap.recordPcm(
+                    devTapBuf.toByteArray(),
+                    devTapSampleRate,
+                    devTapStartedAtMs,
+                    "boga",
+                    streamTag,
+                    reason);
+            devTapBuf.reset();
+            devTapStartedAtMs = 0L;
         }
 
         @Override
         public synchronized void pushPcm(byte[] pcmBytes, int sampleRate) {
             if (pcmBytes == null || pcmBytes.length < 2) {
                 return;
+            }
+            if (devTapBuf != null && devTapBuf.size() < MAX_DEV_TAP_BYTES) {
+                if (devTapBuf.size() == 0) {
+                    devTapStartedAtMs = System.currentTimeMillis();
+                }
+                devTapSampleRate = sampleRate;
+                int room = MAX_DEV_TAP_BYTES - devTapBuf.size();
+                devTapBuf.write(pcmBytes, 0, Math.min(pcmBytes.length, room));
             }
             if (muteEcho) {
                 long chunkMs = VoicePcmCodec.estimateDurationMs(pcmBytes.length, sampleRate);
@@ -372,16 +415,24 @@ public final class SvcVoiceBridgeImpl {
 
         @Override
         public synchronized void flushForBargeIn() {
+            flushDevTap("barge_in");
             buffer.flushForBargeIn();
         }
 
         @Override
+        public synchronized void markTurnBoundary(String label) {
+            flushDevTap(label == null || label.isBlank() ? "turn" : label);
+        }
+
+        @Override
         public synchronized void finish() {
+            flushDevTap("finish");
             buffer.finish();
         }
 
         @Override
         public synchronized void abort() {
+            flushDevTap("abort");
             buffer.abort();
             AudioPlayer player = audioPlayer;
             if (player != null) {
