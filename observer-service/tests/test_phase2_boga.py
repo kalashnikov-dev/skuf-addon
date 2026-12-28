@@ -290,6 +290,8 @@ def test_boga_reactive_403_degradation_and_adaptive_temp(monkeypatch: pytest.Mon
     assert choose_temperature("кто такой Арсен?") == 0.25
     assert choose_temperature("помоги", has_guide=True) == 0.25
     assert choose_temperature("костян взорвал транс") == 1.0
+    assert choose_temperature("го в доту после майнкрафта через полчаса?") == 1.0
+    assert choose_temperature("да похуй вроде не ебанет, Артур че думаешь?") == 1.0
 
     _make_reticl_db(tmp_path / "reticl_index.sqlite")
     reticl = SqliteRetICLRetriever(tmp_path / "reticl_index.sqlite", use_vectors=False)

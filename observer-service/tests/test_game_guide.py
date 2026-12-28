@@ -58,6 +58,8 @@ def test_is_guide_query_detects_prefix_and_questions_without_banter_false_positi
     assert is_guide_query("где копать скуфит") is True
     assert is_guide_query("арсен опять заруинил линию ахах") is False
     assert is_guide_query("го доту") is False
+    assert is_guide_query("го в доту после майнкрафта через полчаса?") is False
+    assert is_guide_query("да похуй вроде не ебанет, Артур че думаешь?") is False
 
 
 def test_game_guide_builds_grounded_context_from_snapshot_and_quests() -> None:

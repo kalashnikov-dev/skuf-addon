@@ -61,7 +61,7 @@ _IRL_ARTHUR_HINT_RE = re.compile(
 
 # Heuristic to detect factual/help queries for lower temperature (0.25 vs 1.0)
 _FACT_QUESTION_RE = re.compile(
-    r"(?:\?|\b(?:кто\s+так|где\s+|сколько\s+|что\s+с\s+|расскажи\s+про|что\s+там\s+с|как\s+скрафт|куда\s+нажат|как\s+открыт)\b)",
+    r"\b(?:кто\s+так|где\s+(?:копат|найти|взят|искат|квест|рецепт|руда)|сколько\s+|что\s+с\s+|расскажи\s+про|что\s+там\s+с|как\s+скрафт|куда\s+нажат|как\s+открыт)",
     re.IGNORECASE,
 )
 
@@ -301,18 +301,40 @@ class BogA:
         reticl_k: int | None = None,
         n_fewshots: int = DEFAULT_ANCHOR_FEWSHOTS,
         temperature: float = 1.0,
+        lore_budget_chars: int = 0,
+        reticl_source_filter: bool = True,
+        scan_depth: int = 3,
     ) -> None:
         load_dotenv(ROOT.parent / ".env", override=False)
         self.corpus = corpus or load_corpus(corpus_dir, reticl_k=reticl_k)
         self.router = router or LLMRouter.from_env(routes_env="LLM_ROUTES")
         self.n_fewshots = max(0, n_fewshots)
         self.temperature = temperature
+        self.lore_budget_chars = max(0, int(lore_budget_chars))
+        self.reticl_source_filter = bool(reticl_source_filter)
+        self.scan_depth = max(1, int(scan_depth))
         self.canary = generate_canary()
 
         # Byte-stable system prefix for provider prompt caching
         self.system = self._build_static_system_prompt(self.corpus.soul_text, self.canary)
         self._anchor_msgs = _fewshot_messages(self.corpus.fewshots, self.n_fewshots)
+        self._anchor_msgs_by_mode: dict[str, list[dict[str, str]]] = {
+            mode: _fewshot_messages(items, self.n_fewshots)
+            for mode, items in (getattr(self.corpus, "fewshots_by_mode", None) or {}).items()
+            if items
+        }
         self.history: list[dict[str, str]] = []
+
+    def _anchors_for_channel(self, channel: str | None) -> list[dict[str, str]]:
+        if channel and channel in self._anchor_msgs_by_mode:
+            return self._anchor_msgs_by_mode[channel]
+        return self._anchor_msgs
+
+    def _author_note_for_channel(self, channel: str | None) -> str:
+        notes = getattr(self.corpus, "author_notes", None) or {}
+        if channel and channel in notes:
+            return notes[channel]
+        return self.corpus.author_note
 
     @staticmethod
     def _build_static_system_prompt(soul_text: str, canary: str) -> str:
@@ -406,6 +428,7 @@ class BogA:
         is_guide_turn: bool | None = None,
         dynamic_hints: list[str] | None = None,
         nonce: str | None = None,
+        channel: str | None = None,
     ) -> str:
         parts: list[str] = []
         guide_turn = bool(guide_context) if is_guide_turn is None else bool(is_guide_turn)
@@ -439,13 +462,22 @@ class BogA:
             )
             parts.append(f"[AUTHOR'S NOTE] {author_note}")
         else:
+            note = self._author_note_for_channel(channel)
             parts.append(
-                f"[AUTHOR'S NOTE] {self.corpus.author_note}\n"
+                f"[AUTHOR'S NOTE] {note}\n"
                 "(если событие совсем скучное и реагировать не на что — верни ровно SKIP)"
             )
         return "\n\n".join(parts)
 
-    def _build_lorebook_for_turn(self, events: list[dict[str, Any]], events_text: str, players: list[str]) -> tuple[str, list[str]]:
+    def _build_lorebook_for_turn(
+        self,
+        events: list[dict[str, Any]],
+        events_text: str,
+        players: list[str],
+        *,
+        channel: str | None = None,
+        scan_history: list[str] | None = None,
+    ) -> tuple[str, list[str]]:
         """Query Lorebook without pulling Bog A's own IRL namesake card on vocative/2p turns."""
         raw_chats = [
             str((ev.get("payload") or {}).get("message") or "")
@@ -454,6 +486,11 @@ class BogA:
         ]
         # Strip sender prefixes & vocatives so "Dev: Артур, расскажи про..." doesn't match self-entity in entities.json
         cleaned_lines = [strip_boga_vocatives(m) for m in raw_chats if m.strip()]
+        if scan_history and self.scan_depth > 1:
+            for prev in scan_history[-(self.scan_depth - 1) :]:
+                ps = strip_boga_vocatives(str(prev or ""))
+                if ps:
+                    cleaned_lines.append(ps)
         for ln in events_text.splitlines():
             if ln.startswith("в игре: "):
                 continue
@@ -464,12 +501,18 @@ class BogA:
         explicit_irl = any(_IRL_ARTHUR_HINT_RE.search(m) for m in raw_chats)
         directed_all = bool(raw_chats) and all(is_boga_directed_turn(m) for m in raw_chats if m.strip())
 
-        names = self.corpus.lorebook.detect_entities(lore_query, players=players)
+        names = self.corpus.lorebook.detect_entities(lore_query, players=players, scope_mode=channel)
         if not explicit_irl and "артур" not in online_low and directed_all:
             names = [n for n in names if n.strip().lower() != "артур"]
         if not names:
             return "", []
-        block, matched = self.corpus.lorebook.build_lorebook_block(lore_query, players=players, max_entities=len(names) + 2)
+        block, matched = self.corpus.lorebook.build_lorebook_block(
+            lore_query,
+            players=players,
+            max_entities=len(names) + 2,
+            scope_mode=channel,
+            token_budget_chars=self.lore_budget_chars,
+        )
         if not explicit_irl and "артур" not in online_low and directed_all and "Артур" in matched:
             filtered_lines = [ln for ln in block.splitlines() if not ln.lstrip().startswith("- Артур")]
             block = "\n".join(filtered_lines).strip()
@@ -490,6 +533,7 @@ class BogA:
         reasoning_effort: str | None = None,
         image_b64: str | None = None,
         image_mime: str = "image/jpeg",
+        channel: str | None = None,
     ) -> tuple[str | None, str | None, str, int]:
         """Run healthy routes with reactive 403 degradation (full -> no_reticl -> zero_fewshots -> next route)."""
         if not self.router.ready:
@@ -498,6 +542,7 @@ class BogA:
         healthy = [r for r in self.router.routes if not self.router.breaker.is_open(r.key)]
         ordered = healthy if healthy else list(self.router.routes)
         nonce = secrets.token_hex(3)
+        anchors = self._anchors_for_channel(channel)
         eff_hints = list(dynamic_hints or [])
         if image_b64 and not any("[ВОПРОС ПО НЕДАВНЕМУ СКРИНШОТУ]" in h for h in eff_hints):
             eff_hints.append(
@@ -510,11 +555,11 @@ class BogA:
         for route in ordered:
             # Reactive degradation stages on content 403 for this route (no preventive censorship!)
             stages: list[tuple[str, list[dict[str, str]], list[RetICLHit]]] = [
-                ("full", self._anchor_msgs, reticl_hits),
+                ("full", anchors, reticl_hits),
             ]
             if reticl_hits:
-                stages.append(("no_reticl", self._anchor_msgs, []))
-            if self._anchor_msgs:
+                stages.append(("no_reticl", anchors, []))
+            if anchors:
                 stages.append(("zero_fewshots", [], []))
 
             for stage_name, fs_msgs, hits in stages:
@@ -527,6 +572,7 @@ class BogA:
                     is_guide_turn=is_guide_turn,
                     dynamic_hints=eff_hints,
                     nonce=nonce,
+                    channel=channel,
                 )
                 user_content: str | list[dict[str, Any]]
                 if image_b64:
@@ -585,18 +631,25 @@ class BogA:
         has_guide: bool | None = None,
         image_b64: str | None = None,
         image_mime: str = "image/jpeg",
+        channel: str | None = None,
+        scan_history: list[str] | None = None,
     ) -> ObserveResult:
         if not events:
             return ObserveResult(reply=None, model_used=None, stage="empty", latency_ms=0)
 
         events_text, players, payload_guide = self._format_events(events, online_players)
+        chat_msgs_text = "\n".join(
+            str((ev.get("payload") or {}).get("message") or "")
+            for ev in events
+            if ev.get("type") == "chat" and isinstance(ev.get("payload"), dict)
+        )
         merged_guide = "\n".join(p for p in (guide_context.strip(), payload_guide) if p)
         eff_has_guide = (
             bool(has_guide)
             if has_guide is not None
             else (
                 bool(payload_guide)
-                or is_guide_query(events_text)
+                or is_guide_query(chat_msgs_text)
                 or ("рецепт:" in merged_guide.lower())
             )
         )
@@ -608,10 +661,17 @@ class BogA:
         )
         eff_effort = reasoning_effort or decision.effort
 
-        lore_block, lore_names = self._build_lorebook_for_turn(events, events_text, players)
+        lore_block, lore_names = self._build_lorebook_for_turn(
+            events,
+            events_text,
+            players,
+            channel=channel,
+            scan_history=scan_history,
+        )
         reticl_hits: list[RetICLHit] = []
         if self.corpus.reticl is not None and self.corpus.reticl_k > 0:
-            reticl_hits = self.corpus.reticl.search(events_text, top_k=self.corpus.reticl_k)
+            sf = channel if self.reticl_source_filter and channel in {"dm", "group"} else None
+            reticl_hits = self.corpus.reticl.search(events_text, top_k=self.corpus.reticl_k, source_filter=sf)
 
         base_temp = choose_temperature(events_text, has_guide=eff_has_guide, default_banter=self.temperature)
         temp = base_temp if eff_has_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
@@ -627,6 +687,7 @@ class BogA:
             reasoning_effort=eff_effort,
             image_b64=image_b64,
             image_mime=image_mime,
+            channel=channel,
         )
         return ObserveResult(
             reply=reply,
@@ -655,6 +716,8 @@ class BogA:
         image_b64: str | None = None,
         image_mime: str = "image/jpeg",
         result_holder: dict[str, Any] | None = None,
+        channel: str | None = None,
+        scan_history: list[str] | None = None,
     ) -> Iterator[str]:
         """Stream reply chunks live; fills result_holder['result'] on completion."""
         if not events:
@@ -663,13 +726,18 @@ class BogA:
             return
 
         events_text, players, payload_guide = self._format_events(events, online_players)
+        chat_msgs_text = "\n".join(
+            str((ev.get("payload") or {}).get("message") or "")
+            for ev in events
+            if ev.get("type") == "chat" and isinstance(ev.get("payload"), dict)
+        )
         merged_guide = "\n".join(p for p in (guide_context.strip(), payload_guide) if p)
         eff_has_guide = (
             bool(has_guide)
             if has_guide is not None
             else (
                 bool(payload_guide)
-                or is_guide_query(events_text)
+                or is_guide_query(chat_msgs_text)
                 or ("рецепт:" in merged_guide.lower())
             )
         )
@@ -680,10 +748,17 @@ class BogA:
             events_text=events_text,
         )
         eff_effort = reasoning_effort or decision.effort
-        lore_block, lore_names = self._build_lorebook_for_turn(events, events_text, players)
+        lore_block, lore_names = self._build_lorebook_for_turn(
+            events,
+            events_text,
+            players,
+            channel=channel,
+            scan_history=scan_history,
+        )
         reticl_hits: list[RetICLHit] = []
         if self.corpus.reticl is not None and self.corpus.reticl_k > 0:
-            reticl_hits = self.corpus.reticl.search(events_text, top_k=self.corpus.reticl_k)
+            sf = channel if self.reticl_source_filter and channel in {"dm", "group"} else None
+            reticl_hits = self.corpus.reticl.search(events_text, top_k=self.corpus.reticl_k, source_filter=sf)
 
         base_temp = choose_temperature(events_text, has_guide=eff_has_guide, default_banter=self.temperature)
         temp = base_temp if eff_has_guide else max(0.2, min(1.25, round(base_temp + temp_delta, 2)))
@@ -702,14 +777,15 @@ class BogA:
         ordered = healthy if healthy else list(self.router.routes)
 
         nonce = secrets.token_hex(4)
+        anchors = self._anchors_for_channel(channel)
         last_exc: Exception | None = None
         for route in ordered:
             stages: list[tuple[str, list[dict[str, str]], list[RetICLHit]]] = [
-                ("full", self._anchor_msgs, reticl_hits),
+                ("full", anchors, reticl_hits),
             ]
             if reticl_hits:
-                stages.append(("no_reticl", self._anchor_msgs, []))
-            if self._anchor_msgs:
+                stages.append(("no_reticl", anchors, []))
+            if anchors:
                 stages.append(("zero_fewshots", [], []))
 
             for stage_name, fs_msgs, hits in stages:
@@ -722,6 +798,7 @@ class BogA:
                     is_guide_turn=eff_has_guide,
                     dynamic_hints=eff_hints,
                     nonce=nonce,
+                    channel=channel,
                 )
                 user_content: str | list[dict[str, Any]]
                 if image_b64:

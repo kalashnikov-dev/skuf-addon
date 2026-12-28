@@ -19,7 +19,7 @@ import re
 import sqlite3
 import struct
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -133,6 +133,7 @@ class LorebookResolver:
         self.entities: dict[str, dict[str, Any]] = {}
         self.alias_map: dict[str, str] = {}
         self.nickname_map: dict[str, str] = {}
+        self.meme_triggers: list[tuple[str, str]] = []
 
         raw_entities = entities_data
         if raw_entities is None and entities_path and entities_path.exists():
@@ -151,6 +152,12 @@ class LorebookResolver:
                     for alias in info.get("aliases") or []:
                         if alias:
                             self._register_alias(str(alias), canon)
+                    for trig in info.get("triggers") or []:
+                        t_norm = _norm_ru(str(trig))
+                        if t_norm and len(t_norm) >= 3:
+                            self.meme_triggers.append((t_norm, canon))
+                # Match longer distinctive phrases before shorter sub-phrases
+                self.meme_triggers.sort(key=lambda pair: len(pair[0]), reverse=True)
 
         if nicknames_data is not None:
             for mc_nick, canon in nicknames_data.items():
@@ -205,14 +212,36 @@ class LorebookResolver:
                     return pl_hit
         return None
 
-    def detect_entities(self, text: str, *, players: list[str] | None = None) -> list[str]:
+    def detect_entities(
+        self,
+        text: str,
+        *,
+        players: list[str] | None = None,
+        scope_mode: str | None = None,
+    ) -> list[str]:
         found: list[str] = []
         seen: set[str] = set()
 
+        def _allowed(canon: str) -> bool:
+            if scope_mode != "group":
+                return True
+            info = self.entities.get(canon) or {}
+            return str(info.get("dyad_scope") or "").strip().lower() != "dm_only"
+
         def _add(canon: str) -> None:
-            if canon in self.entities and canon not in seen:
+            if canon in self.entities and canon not in seen and _allowed(canon):
                 seen.add(canon)
                 found.append(canon)
+
+        # 0. Explicit phrase triggers (memes / catchphrases) before single-word matching
+        norm_text = _norm_ru(text)
+        if norm_text and self.meme_triggers:
+            for trig, canon in self.meme_triggers:
+                if " " in trig or len(trig) >= 7:
+                    if trig in norm_text:
+                        _add(canon)
+                elif re.search(rf"(?<![a-zа-я0-9]){re.escape(trig)}(?![a-zа-я0-9])", norm_text):
+                    _add(canon)
 
         # 1. Explicit players / MC nicknames
         for pl in players or []:
@@ -273,9 +302,11 @@ class LorebookResolver:
         players: list[str] | None = None,
         max_entities: int = 3,
         max_facts_per_entity: int = 4,
+        scope_mode: str | None = None,
+        token_budget_chars: int = 0,
     ) -> tuple[str, list[str]]:
         """Return (formatted_block, matched_entity_names)."""
-        names = self.detect_entities(text, players=players)[:max_entities]
+        names = self.detect_entities(text, players=players, scope_mode=scope_mode)[:max_entities]
         if not names:
             return "", []
         query_words = {
@@ -284,16 +315,26 @@ class LorebookResolver:
             if _norm_ru(w) not in _STOP_WORDS
         }
         lines: list[str] = []
+        emitted_names: list[str] = []
+        used_chars = 0
         for name in names:
             info = self.entities[name]
             desc = str(info.get("description") or "").strip()
             attitude = str(info.get("arthur_attitude") or "").strip()
+            usage_hint = str(info.get("usage_hint") or "").strip()
+            freshness = str(info.get("freshness") or "").strip().lower()
 
             # Prefer active bitemporal_facts when present; fall back to flat facts list
             bt = info.get("bitemporal_facts")
             if isinstance(bt, list) and bt:
                 active_bt = [f for f in bt if isinstance(f, dict) and f.get("status") != "outdated" and f.get("text")]
-                active_bt.sort(
+                if not active_bt and not freshness:
+                    freshness = "outdated"
+                if freshness == "outdated":
+                    pool_bt = [f for f in bt if isinstance(f, dict) and f.get("text")]
+                else:
+                    pool_bt = active_bt
+                pool_bt.sort(
                     key=lambda f: (
                         sum(1 for kw in query_words if kw in _norm_ru(str(f["text"]))),
                         str(f.get("last_seen") or ""),
@@ -302,7 +343,7 @@ class LorebookResolver:
                 )
                 chosen = [
                     (f"[{f['tag']}] {str(f['text']).strip()}" if f.get("tag") else str(f["text"]).strip())
-                    for f in active_bt[:max_facts_per_entity]
+                    for f in pool_bt[:max_facts_per_entity]
                 ]
             else:
                 facts = [str(f).strip() for f in (info.get("facts") or []) if str(f).strip()]
@@ -313,10 +354,19 @@ class LorebookResolver:
                 chosen = facts[:max_facts_per_entity]
 
             header = f"- {name}" + (f" ({desc})" if desc else "")
-            if attitude:
+            if freshness == "outdated":
+                header += " [старый мем — можно подколоть за древность]"
+            elif attitude:
                 header += f" [отношение Артура: {attitude}]"
-            lines.append(header + (": " + "; ".join(chosen) if chosen else ""))
-        return "\n".join(lines), names
+            if usage_hint and freshness != "outdated":
+                header += f" [как юзать: {usage_hint}]"
+            line = header + (": " + "; ".join(chosen) if chosen else "")
+            if token_budget_chars > 0 and lines and (used_chars + len(line) + 1 > token_budget_chars):
+                break
+            lines.append(line)
+            emitted_names.append(name)
+            used_chars += len(line) + 1
+        return "\n".join(lines), emitted_names
 
 
 # --- Optional RetICL Retriever (SQLite FTS5 + optional sqlite-vec/FastEmbed) -
@@ -331,7 +381,7 @@ class RetICLHit:
 
 
 class RetICLProtocol(Protocol):
-    def search(self, query: str, *, top_k: int = 3) -> list[RetICLHit]: ...
+    def search(self, query: str, *, top_k: int = 3, source_filter: str | None = None) -> list[RetICLHit]: ...
     @property
     def ready(self) -> bool: ...
     @property
@@ -349,8 +399,41 @@ def _serialize_float32(vec: list[float]) -> bytes:
     return struct.pack(f"<{len(vec)}f", *vec)
 
 
+def _mmr_select(hits: list[RetICLHit], *, top_k: int, lam: float) -> list[RetICLHit]:
+    """Greedy Maximal Marginal Relevance over candidate hits using token Jaccard diversity."""
+    if len(hits) <= 1 or top_k <= 0:
+        return hits[:top_k]
+    max_score = max(h.score for h in hits) or 1.0
+    tok_sets = [
+        set(re.findall(r"[a-zа-яё0-9]{2,}", f"{h.setup} {h.arthur}".lower()))
+        for h in hits
+    ]
+    selected_idx: list[int] = [0]
+    remaining = list(range(1, len(hits)))
+    while len(selected_idx) < top_k and remaining:
+        best_pos = 0
+        best_val = -1e9
+        for pos, idx in enumerate(remaining):
+            rel = hits[idx].score / max_score
+            max_sim = 0.0
+            a = tok_sets[idx]
+            if a:
+                for sidx in selected_idx:
+                    b = tok_sets[sidx]
+                    if b:
+                        sim = len(a & b) / len(a | b)
+                        if sim > max_sim:
+                            max_sim = sim
+            mmr = lam * rel - (1.0 - lam) * max_sim
+            if mmr > best_val:
+                best_val = mmr
+                best_pos = pos
+        selected_idx.append(remaining.pop(best_pos))
+    return [hits[i] for i in selected_idx]
+
+
 class SqliteRetICLRetriever:
-    """Zero-dependency FTS5 BM25 + time-decay retriever, with optional sqlite-vec/FastEmbed hybrid."""
+    """FTS5 BM25 + optional sqlite-vec/FastEmbed hybrid with configurable decay, MMR & order."""
 
     def __init__(
         self,
@@ -361,11 +444,23 @@ class SqliteRetICLRetriever:
         rrf_k: int = 60,
         recency_boost: float = 0.20,
         half_life_days: float = 180.0,
+        vector_weight: float = 0.7,
+        text_weight: float = 0.3,
+        decay_mode: str = "additive",
+        bm25_bypass_threshold: float = 2.0,
+        mmr_lambda: float | None = None,
+        ascending_order: bool = False,
     ) -> None:
         self.db_path = Path(db_path)
         self.rrf_k = rrf_k
         self.recency_boost = recency_boost
         self.half_life_days = half_life_days
+        self.vector_weight = vector_weight
+        self.text_weight = text_weight
+        self.decay_mode = decay_mode
+        self.bm25_bypass_threshold = bm25_bypass_threshold
+        self.mmr_lambda = mmr_lambda
+        self.ascending_order = ascending_order
         self._embedder: Any = None
         self._vec_module: Any = None
         self._ready = self.db_path.exists()
@@ -380,7 +475,26 @@ class SqliteRetICLRetriever:
             from fastembed import TextEmbedding  # type: ignore[import-not-found]
 
             self._vec_module = sqlite_vec
-            self._embedder = TextEmbedding(model_name=embed_model)
+            try:
+                self._embedder = TextEmbedding(model_name=embed_model)
+            except ValueError:
+                if embed_model == DEFAULT_EMBED_MODEL:
+                    from fastembed.common.model_description import (  # type: ignore[import-not-found]
+                        ModelSource,
+                        PoolingType,
+                    )
+
+                    TextEmbedding.add_custom_model(
+                        model=embed_model,
+                        pooling=PoolingType.MEAN,
+                        normalization=True,
+                        sources=ModelSource(hf=embed_model),
+                        dim=384,
+                        model_file="onnx/model.onnx",
+                    )
+                    self._embedder = TextEmbedding(model_name=embed_model)
+                else:
+                    raise
             self._vectors_enabled = True
             logger.info("RetICL vector hybrid enabled (%s)", embed_model)
         except Exception as exc:
@@ -412,7 +526,7 @@ class SqliteRetICLRetriever:
             return next(iter(self._embedder.query_embed([text]))).tolist()
         return next(iter(self._embedder.embed([f"query: {text}"]))).tolist()
 
-    def search(self, query: str, *, top_k: int = 3) -> list[RetICLHit]:
+    def search(self, query: str, *, top_k: int = 3, source_filter: str | None = None) -> list[RetICLHit]:
         if not self._ready or top_k <= 0 or not (query or "").strip():
             return []
         conn = self._open_conn()
@@ -420,8 +534,12 @@ class SqliteRetICLRetriever:
             meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
             vec_ready = self._vectors_enabled and meta.get("vectors_enabled") == "true"
             max_ts = int(meta.get("max_ts") or 0) or int(time.time())
-            pool = max(top_k * 5, 20)
+            pool = max(top_k * 5, 24)
             scores: dict[int, float] = {}
+            bm25_raw: dict[int, float] = {}
+
+            w_txt = self.text_weight if vec_ready else 1.0
+            w_vec = self.vector_weight if vec_ready else 0.0
 
             q_fts = _fts_query(query)
             if q_fts:
@@ -432,7 +550,8 @@ class SqliteRetICLRetriever:
                 ).fetchall()
                 for idx, row in enumerate(rows, start=1):
                     rid = int(row["rowid"])
-                    scores[rid] = scores.get(rid, 0.0) + 1.0 / (self.rrf_k + idx)
+                    bm25_raw[rid] = abs(float(row["rank"] or 0.0))
+                    scores[rid] = scores.get(rid, 0.0) + w_txt / (self.rrf_k + idx)
 
             if vec_ready and self._embedder is not None:
                 q_vec = _serialize_float32(self._embed_query(query))
@@ -442,39 +561,68 @@ class SqliteRetICLRetriever:
                 ).fetchall()
                 for idx, row in enumerate(vrows, start=1):
                     rid = int(row["rowid"])
-                    scores[rid] = scores.get(rid, 0.0) + 1.0 / (self.rrf_k + idx)
+                    scores[rid] = scores.get(rid, 0.0) + w_vec / (self.rrf_k + idx)
 
             if not scores:
                 return []
 
             ph = ",".join("?" for _ in scores)
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(reticl_docs)").fetchall()}
+            has_source = "source" in cols
+            sel = "id, pair_id, setup, arthur, date, ts, source" if has_source else "id, pair_id, setup, arthur, date, ts"
             docs = conn.execute(
-                f"SELECT id, pair_id, setup, arthur, date, ts FROM reticl_docs WHERE id IN ({ph})",
+                f"SELECT {sel} FROM reticl_docs WHERE id IN ({ph})",
                 list(scores.keys()),
             ).fetchall()
 
-            hits: list[RetICLHit] = []
-            for d in docs:
+            def _score_doc(d: sqlite3.Row) -> RetICLHit:
                 rid = int(d["id"])
                 base = scores[rid]
                 ts = int(d["ts"] or 0)
-                if ts > 0 and self.recency_boost > 0:
+                if self.decay_mode == "exp_bypass":
+                    # MemTier rule: strong exact lexical hit bypasses recency penalty.
+                    if bm25_raw.get(rid, 0.0) >= self.bm25_bypass_threshold:
+                        score = base
+                    elif ts > 0:
+                        age_days = max(0.0, (max_ts - ts) / 86400.0)
+                        decay = math.exp(-math.log(2.0) * age_days / max(1.0, self.half_life_days))
+                        score = base * max(0.15, decay)
+                    else:
+                        score = base * 0.5
+                elif ts > 0 and self.recency_boost > 0:
                     age_days = max(0.0, (max_ts - ts) / 86400.0)
                     decay = math.pow(0.5, age_days / max(1.0, self.half_life_days))
                     score = base * (1.0 + self.recency_boost * decay)
                 else:
                     score = base
-                hits.append(
-                    RetICLHit(
-                        pair_id=str(d["pair_id"]),
-                        setup=str(d["setup"]),
-                        arthur=str(d["arthur"]),
-                        date=str(d["date"]),
-                        score=score,
-                    )
+                return RetICLHit(
+                    pair_id=str(d["pair_id"]),
+                    setup=str(d["setup"]),
+                    arthur=str(d["arthur"]),
+                    date=str(d["date"]),
+                    score=score,
                 )
+
+            all_hits = [_score_doc(d) for d in docs]
+            if source_filter in {"dm", "group"} and has_source:
+                filtered_docs = [
+                    d
+                    for d in docs
+                    if (str(d["source"] or "").startswith("discord_group") if source_filter == "group" else not str(d["source"] or "").startswith("discord_group"))
+                ]
+                filtered_hits = [_score_doc(d) for d in filtered_docs]
+                hits = filtered_hits if len(filtered_hits) >= top_k else all_hits
+            else:
+                hits = all_hits
+
             hits.sort(key=lambda h: h.score, reverse=True)
-            return hits[:top_k]
+            if self.mmr_lambda is not None and 0.0 <= self.mmr_lambda <= 1.0:
+                chosen = _mmr_select(hits, top_k=top_k, lam=self.mmr_lambda)
+            else:
+                chosen = hits[:top_k]
+            if self.ascending_order and len(chosen) > 1:
+                chosen = list(reversed(chosen))
+            return chosen
         except Exception:
             logger.exception("RetICL search failed")
             return []
@@ -494,6 +642,8 @@ class CorpusBundle:
     lorebook: LorebookResolver
     reticl: RetICLProtocol | None
     reticl_k: int
+    author_notes: dict[str, str] = field(default_factory=dict)
+    fewshots_by_mode: dict[str, list[dict[str, str]]] = field(default_factory=dict)
 
 
 def _strip_env(name: str, default: str = "") -> str:
@@ -508,6 +658,16 @@ def load_corpus(
     *,
     reticl_k: int | None = None,
     use_vectors: bool | None = None,
+    entities_override: Path | str | None = None,
+    fewshots_override: Path | str | None = None,
+    author_notes_override: dict[str, str] | None = None,
+    decay_mode: str | None = None,
+    half_life_days: float | None = None,
+    recency_boost: float | None = None,
+    vector_weight: float | None = None,
+    text_weight: float | None = None,
+    mmr_lambda: float | None = None,
+    ascending_order: bool | None = None,
 ) -> CorpusBundle:
     """Load SOUL.md, author_note, fewshots, Lorebook, and optional RetICL from CORPUS_DIR or bundled fallback."""
     env_dir = _strip_env("CORPUS_DIR")
@@ -543,7 +703,7 @@ def load_corpus(
         if soul_text:
             break
 
-    # 2. author_note.txt
+    # 2. author_note.txt (+ optional channel-specific dm/group notes)
     author_note = DEFAULT_AUTHOR_NOTE
     for d in search_dirs:
         p = d / "author_note.txt"
@@ -552,31 +712,57 @@ def load_corpus(
             if txt:
                 author_note = txt
                 break
+    author_notes: dict[str, str] = {}
+    for ch in ("dm", "group"):
+        for d in search_dirs:
+            p = d / f"author_note_{ch}.txt"
+            if p.exists():
+                txt = p.read_text(encoding="utf-8").strip()
+                if txt:
+                    author_notes[ch] = txt
+                    break
+    if author_notes_override:
+        author_notes.update({k: v for k, v in author_notes_override.items() if v})
 
-    # 3. fewshots.json
+    # 3. fewshots.json (or explicit override)
     fewshots: list[dict[str, str]] = []
-    for d in search_dirs:
-        p = d / "fewshots.json"
+    fewshots_by_mode: dict[str, list[dict[str, str]]] = {}
+    fs_candidates: list[Path] = []
+    if fewshots_override:
+        fs_candidates.append(Path(fewshots_override))
+    fs_candidates.extend(d / "fewshots.json" for d in search_dirs)
+    for p in fs_candidates:
         if p.exists():
             try:
                 raw = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(raw, list):
-                    fewshots = [
-                        {"setup": str(x["setup"]), "arthur": str(x["arthur"])}
-                        for x in raw
-                        if isinstance(x, dict) and x.get("setup") and x.get("arthur")
-                    ]
+                    for x in raw:
+                        if isinstance(x, dict) and x.get("setup") and x.get("arthur"):
+                            item = {"setup": str(x["setup"]), "arthur": str(x["arthur"])}
+                            mode = str(x.get("mode") or "").strip().lower()
+                            if mode:
+                                item["mode"] = mode
+                            fewshots.append(item)
+                            if mode in {"dm", "group"}:
+                                fewshots_by_mode.setdefault(mode, []).append(item)
+                            elif mode in {"game", "banter", "abstention"}:
+                                fewshots_by_mode.setdefault("group", []).append(item)
                     break
             except Exception:
                 logger.exception("Failed to read fewshots from %s", p)
 
-    # 4. entities.json + config/player_nicknames.json
+    # 4. entities.json (or explicit override) + config/player_nicknames.json
     entities_path: Path | None = None
-    for d in search_dirs:
-        p = d / "entities.json"
-        if p.exists():
-            entities_path = p
-            break
+    if entities_override:
+        ep = Path(entities_override)
+        if ep.exists():
+            entities_path = ep
+    if entities_path is None:
+        for d in search_dirs:
+            p = d / "entities.json"
+            if p.exists():
+                entities_path = p
+                break
 
     nicknames_path: Path | None = None
     if resolved_dir is not None:
@@ -595,27 +781,54 @@ def load_corpus(
         if use_vectors is not None
         else _strip_env("RETICL_USE_VECTORS", "false").lower() in {"1", "true", "yes", "on"}
     )
+    eff_decay_mode = decay_mode or _strip_env("RETICL_DECAY_MODE", "additive")
+    eff_half_life = half_life_days if half_life_days is not None else float(_strip_env("RETICL_HALF_LIFE_DAYS", "180") or "180")
+    eff_boost = recency_boost if recency_boost is not None else float(_strip_env("RETICL_RECENCY_BOOST", "0.20") or "0.20")
+    eff_vw = vector_weight if vector_weight is not None else float(_strip_env("RETICL_VECTOR_WEIGHT", "0.7") or "0.7")
+    eff_tw = text_weight if text_weight is not None else float(_strip_env("RETICL_TEXT_WEIGHT", "0.3") or "0.3")
+    raw_mmr = _strip_env("RETICL_MMR_LAMBDA", "")
+    eff_mmr = mmr_lambda if mmr_lambda is not None else (float(raw_mmr) if raw_mmr else None)
+    eff_asc = (
+        ascending_order
+        if ascending_order is not None
+        else _strip_env("RETICL_ASCENDING", "false").lower() in {"1", "true", "yes", "on"}
+    )
     reticl: RetICLProtocol | None = None
     if effective_k > 0 and resolved_dir is not None:
         for rel in ("cleaned/reticl_index.sqlite", "reticl_index.sqlite"):
             db_p = resolved_dir / rel
             if db_p.exists():
-                reticl = SqliteRetICLRetriever(db_p, use_vectors=effective_vec)
+                reticl = SqliteRetICLRetriever(
+                    db_p,
+                    use_vectors=effective_vec,
+                    recency_boost=eff_boost,
+                    half_life_days=eff_half_life,
+                    vector_weight=eff_vw,
+                    text_weight=eff_tw,
+                    decay_mode=eff_decay_mode,
+                    mmr_lambda=eff_mmr,
+                    ascending_order=eff_asc,
+                )
                 logger.info(
-                    "RetICL loaded: db=%s k=%s vectors=%s",
+                    "RetICL loaded: db=%s k=%s vectors=%s decay=%s(hl=%.0fd) mmr=%s asc=%s",
                     db_p.name,
                     effective_k,
                     reticl.vectors_enabled,
+                    eff_decay_mode,
+                    eff_half_life,
+                    eff_mmr,
+                    eff_asc,
                 )
                 break
         if reticl is None:
             logger.warning("RETICL_K=%s requested but reticl_index.sqlite not found in %s", effective_k, resolved_dir)
 
     logger.info(
-        "Corpus loaded: source=%s fewshots=%s lore_entities=%s reticl_k=%s",
+        "Corpus loaded: source=%s fewshots=%s lore_entities=%s meme_triggers=%s reticl_k=%s",
         soul_source,
         len(fewshots),
         len(lorebook.entities),
+        len(lorebook.meme_triggers),
         effective_k,
     )
     return CorpusBundle(
@@ -627,4 +840,6 @@ def load_corpus(
         lorebook=lorebook,
         reticl=reticl,
         reticl_k=effective_k,
+        author_notes=author_notes,
+        fewshots_by_mode=fewshots_by_mode,
     )

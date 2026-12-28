@@ -21,7 +21,7 @@ logger = logging.getLogger("observer.guide")
 _DEFAULT_GUIDE_PATH = Path(__file__).resolve().parent.parent / "knowledge" / "game_guide.json"
 
 _GUIDE_QUERY_RE = re.compile(
-    r"(?:\?"
+    r"(?:(?:^|\s)\?(?=\s|$)"
     r"|\b(?:как\s+(?:скрафт|сделат|открыт|поставит|добыт|найти|варит|подключ|работает|пользоват|включ|убрат)"
     r"|куда\s+(?:нажат|идти|тыкат|деват|суват)"
     r"|где\s+(?:копат|найти|взят|искат|квест|рецепт|руда)"

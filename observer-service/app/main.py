@@ -2263,6 +2263,7 @@ async def _execute_events_turn(
                             image_b64=vision_b64,
                             image_mime=vision_mime,
                             result_holder=ev_holder,
+                            channel=("dm" if is_private_turn else "group"),
                         ):
                             loop.call_soon_threadsafe(ev_delta_q.put_nowait, ("delta", delta))
                     except Exception as exc:
@@ -3256,6 +3257,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         image_b64=b64_p,
                         image_mime=mime_p,
                         result_holder=holder_p,
+                        channel=("dm" if is_private_turn else "group"),
                     ):
                         parts.append(delta)
                     obs_p = holder_p.get("result")
@@ -3590,6 +3592,7 @@ async def receive_voice_input_stream(body: VoiceInputRequest):
                         image_b64=look_b64,
                         image_mime=look_mime,
                         result_holder=result_holder,
+                        channel=("dm" if is_private_turn else "group"),
                     ):
                         loop.call_soon_threadsafe(delta_q.put_nowait, ("delta", delta))
                 except Exception as exc:
