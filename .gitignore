@@ -88,6 +88,9 @@ GEMINI.md
 logs/
 *.log
 
+# Local copies of replaced XMCL files
+/backups/xmcl-before-*/
+
 # minecraft server install artifacts (качаются лаунчером, ~50 MB)
 libraries/
 versions/
