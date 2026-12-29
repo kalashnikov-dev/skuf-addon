@@ -130,7 +130,6 @@ public final class VisionClient {
                 }
                 boolean knownGui = clsName.startsWith("net.minecraft.client.gui.screens.inventory.") ||
                         clsName.startsWith("com.lowdragmc.lowdraglib.gui.modular.") ||
-                        clsName.startsWith("mezz.jei.") ||
                         screen instanceof DmChatScreen;
                 out.addProperty("known_gui", knownGui);
 
@@ -171,6 +170,10 @@ public final class VisionClient {
             if (jei != null && !jei.entrySet().isEmpty()) {
                 out.add("jei", jei);
             }
+            JsonObject emi = EmiGuiBridge.capture();
+            if (emi != null && !emi.entrySet().isEmpty()) {
+                out.add("emi", emi);
+            }
         } catch (Throwable t) {
             SkufAddon.LOGGER.debug("[Observer/Vision] client GUI snapshot failed: {}", t.toString());
         }
@@ -185,8 +188,13 @@ public final class VisionClient {
         Minecraft mc = Minecraft.getInstance();
         while (LOOK_KEY.consumeClick()) {
             if (mc.screen == null && mc.player != null) {
-                enqueueCapture(0, "");
-                mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю..."), true);
+                if (Screen.hasShiftDown()) {
+                    enqueueCapture(0, ServerVisionAssembler.HOVER_ASK_CAPTION);
+                    mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю рецепт под курсором..."), true);
+                } else {
+                    enqueueCapture(0, "");
+                    mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю..."), true);
+                }
             }
         }
     }
@@ -203,7 +211,9 @@ public final class VisionClient {
             return;
         }
         InputConstants.Key pressed = InputConstants.getKey(event.getKeyCode(), event.getScanCode());
-        if (!LOOK_KEY.isActiveAndMatches(pressed)) {
+        boolean shiftAsk = Screen.hasShiftDown() && !Screen.hasControlDown() && !Screen.hasAltDown() &&
+                LOOK_KEY.getKey().equals(pressed);
+        if (!LOOK_KEY.isActiveAndMatches(pressed) && !shiftAsk) {
             return;
         }
         boolean isFunctionKey = event.getKeyCode() >= GLFW.GLFW_KEY_F1 &&
@@ -211,8 +221,13 @@ public final class VisionClient {
         if (screen.getFocused() instanceof EditBox && !isFunctionKey) {
             return;
         }
-        enqueueCapture(0, "");
-        mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю..."), true);
+        if (shiftAsk) {
+            enqueueCapture(0, ServerVisionAssembler.HOVER_ASK_CAPTION);
+            mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю рецепт под курсором..."), true);
+        } else {
+            enqueueCapture(0, "");
+            mc.player.displayClientMessage(Component.literal("[Бог А] Смотрю..."), true);
+        }
         event.setCanceled(true);
     }
 

@@ -47,6 +47,7 @@ public final class ServerVisionAssembler {
     public static final String FORCE_PEEK_PREFIX = "__FORCE_PEEK__:";
     public static final String LIVE_CALL_PREFIX = "__LIVE_CALL__:";
     public static final String DM_VISION_PREFIX = "__DM_VISION__:";
+    public static final String HOVER_ASK_CAPTION = "? что это под курсором и как это скрафтить?";
 
     private static volatile long cooldownMs = DEFAULT_COOLDOWN_MS;
     private static volatile long testAutoPeekCooldownMs = -1L;
@@ -274,6 +275,9 @@ public final class ServerVisionAssembler {
         if (screenOpen && !knownGui) {
             return VisionMode.SCREENSHOT_AND_DATA;
         }
+        if (isRecipeViewerScreenOpen(clientGui)) {
+            return VisionMode.SCREENSHOT_AND_DATA;
+        }
         String text = message != null ? message.trim() : "";
         if (VISUAL_SCENE_WORDS.matcher(text).find()) {
             return VisionMode.SCREENSHOT_AND_DATA;
@@ -288,6 +292,22 @@ public final class ServerVisionAssembler {
     }
 
     /** Нужно ли дёргать лёгкий клиентский мини-снимок (0 мс на обычной болтовне). */
+    private static boolean isRecipeViewerScreenOpen(@Nullable JsonObject clientGui) {
+        if (clientGui == null) {
+            return false;
+        }
+        return isViewerKeyRecipeOpen(clientGui, "jei") || isViewerKeyRecipeOpen(clientGui, "emi");
+    }
+
+    private static boolean isViewerKeyRecipeOpen(JsonObject clientGui, String key) {
+        if (!clientGui.has(key) || !clientGui.get(key).isJsonObject()) {
+            return false;
+        }
+        JsonObject viewer = clientGui.getAsJsonObject(key);
+        return viewer.has("recipe_screen_open") && viewer.get("recipe_screen_open").isJsonPrimitive() &&
+                viewer.get("recipe_screen_open").getAsBoolean();
+    }
+
     public static boolean shouldRequestClientGuiTelemetry(@Nullable String message, boolean hasOpenContainer) {
         if (hasOpenContainer) {
             return true;
@@ -419,8 +439,7 @@ public final class ServerVisionAssembler {
                         isPrivate,
                         player.getGameProfile().getName(),
                         cleanMessage);
-                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, cleanMessage);
-                mergeClientGui(snapshot, clientGui);
+                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, cleanMessage, clientGui);
                 if (isPrivate) {
                     ObserverHttpClient.sendPrivateChatEvent(player.getServer(), player, cleanMessage, snapshot);
                     return;
@@ -592,8 +611,7 @@ public final class ServerVisionAssembler {
                     if (!server.isRunning()) {
                         return;
                     }
-                    JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, "live_call");
-                    mergeClientGui(snapshot, cachedGui);
+                    JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, "live_call", cachedGui);
                     cb.accept(jpeg, snapshot);
                 });
             }
@@ -612,14 +630,12 @@ public final class ServerVisionAssembler {
                         player,
                         new DmChatNetwork.DmEntry(0L, false, false, nowSec, dmShown),
                         true);
-                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, cleanCap);
-                mergeClientGui(snapshot, cachedGui);
+                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, cleanCap, cachedGui);
                 ObserverHttpClient.sendPrivateVisionEvent(server, player, cleanCap, jpeg, snapshot);
                 return;
             }
             if (peek != null) {
-                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, peek.reason());
-                mergeClientGui(snapshot, cachedGui);
+                JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, peek.reason(), cachedGui);
                 ObserverHttpClient.sendAutoPeekVisionEvent(
                         server,
                         player,
@@ -629,8 +645,7 @@ public final class ServerVisionAssembler {
                         snapshot);
                 return;
             }
-            JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, effCaption);
-            mergeClientGui(snapshot, cachedGui);
+            JsonObject snapshot = ObserverGuideContext.captureSnapshot(player, effCaption, cachedGui);
             ObserverHttpClient.sendVisionEvent(server, player, effCaption, jpeg, snapshot);
         });
     }

@@ -19,6 +19,7 @@ import com.gregtechceu.gtceu.api.recipe.RecipeHelper;
 import com.gregtechceu.gtceu.api.recipe.content.Content;
 import com.gregtechceu.gtceu.api.recipe.ingredient.FluidIngredient;
 import com.gregtechceu.gtceu.api.recipe.ingredient.SizedIngredient;
+import com.gregtechceu.gtceu.common.item.IntCircuitBehaviour;
 
 import com.lowdragmc.lowdraglib.gui.modular.ModularUI;
 import com.lowdragmc.lowdraglib.gui.modular.ModularUIContainer;
@@ -62,10 +63,16 @@ import net.minecraftforge.items.IItemHandler;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,6 +81,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import javax.annotation.Nullable;
 
 /**
  * Серверный сборщик живого игрового контекста для режима гида «Бога А» (SKU-108).
@@ -90,7 +99,7 @@ public final class ObserverGuideContext {
 
     private static final Pattern GUIDE_QUERY_PATTERN = Pattern.compile(
             "(?:\\?" +
-                    "|\\b(?:как\\s+(?:скрафт|сделат|открыт|поставит|добыт|найти|варит|подключ|работает|пользоват|включ|убрат)" +
+                    "|\\b(?:как\\s+(?:(?:это|его|е[её]|их|тут|здесь|мне|нам)\\s+){0,2}(?:скрафт|крафт|сделат|получ|сварит|варит|выплав|достат|открыт|поставит|добыт|найти|подключ|работает|пользоват|включ|убрат|фарм)" +
                     "|куда\\s+(?:нажат|идти|тыкат|деват|суват)" +
                     "|где\\s+(?:копат|найти|взят|искат|квест|рецепт|руда)" +
                     "|что\\s+(?:это|делат|дальше|нужно|такое|тут)" +
@@ -100,12 +109,133 @@ public final class ObserverGuideContext {
                     "|помоги\\b|steam\\b|стим\\w*|паров\\w*|грязн\\w*\\s+двор\\w*|lv\\b|mv\\b|hv\\b|ev\\b|iv\\b|luv\\b|zpm\\b|uhv\\b))",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
 
-    private static final Pattern WORD_PATTERN = Pattern.compile("[A-Za-zА-ЯЁа-яё0-9_]{4,}");
+    private static final Pattern WORD_PATTERN = Pattern.compile("[A-Za-zА-ЯЁа-яё0-9_]{3,}");
+
+    private static final Pattern COLOR_CODE_PATTERN = Pattern.compile("§[0-9a-fk-or]", Pattern.CASE_INSENSITIVE);
 
     private static final Set<String> QUERY_STOP_WORDS = Set.of(
-            "как", "что", "где", "куда", "этим", "этой", "делать", "сделать", "скрафтить",
-            "открыть", "нажать", "найти", "копать", "квест", "квесты", "рецепт", "крафт",
-            "дальше", "нужно", "такое", "помоги", "вообще", "ваще", "штукой", "штуку");
+            "как", "что", "где", "куда", "этим", "этой", "этот", "этого", "делать", "сделать", "скрафтить",
+            "получить", "сварить", "открыть", "нажать", "найти", "копать", "квест", "квесты", "рецепт", "крафт",
+            "дальше", "нужно", "такое", "помоги", "вообще", "ваще", "штукой", "штуку",
+            "для", "или", "тут", "там", "мне", "про", "бог", "его", "она", "они", "оно",
+            "при", "под", "над", "без", "чем", "кто", "все", "уже", "еще", "так", "вот", "нет",
+            "ingot", "plate", "dust", "rod", "gear", "bolt", "foil", "wire", "cable", "block", "bucket",
+            "fluid", "liquid", "gas", "raw", "gem", "single", "double", "small", "tiny",
+            "слиток", "слитка", "слитков", "слитк", "плита", "плиты", "плит", "пыль", "пыли", "стержень",
+            "блок", "ведро", "баллон", "кабель", "провод", "кристалл", "сырой", "сырая", "порция");
+
+    private static final Set<Character> CYRILLIC_CASE_VOWELS = Set.of('а', 'у', 'е', 'ы', 'и', 'о', 'я', 'ю');
+
+    private static volatile RuLangIndex ruLangIndex;
+
+    private record RuLangIndex(Map<String, String> byKey, List<Map.Entry<String, String>> materialByPathDesc) {
+
+        static final RuLangIndex EMPTY = new RuLangIndex(Map.of(), List.of());
+
+        static RuLangIndex get() {
+            RuLangIndex idx = ruLangIndex;
+            if (idx != null) {
+                return idx;
+            }
+            synchronized (ObserverGuideContext.class) {
+                if (ruLangIndex != null) {
+                    return ruLangIndex;
+                }
+                ruLangIndex = load();
+                return ruLangIndex;
+            }
+        }
+
+        private static RuLangIndex load() {
+            try (InputStream in = ObserverGuideContext.class.getResourceAsStream("/assets/skufaddon/lang/ru_ru.json")) {
+                if (in == null) {
+                    return EMPTY;
+                }
+                JsonObject obj = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8))
+                        .getAsJsonObject();
+                Map<String, String> byKey = new HashMap<>();
+                Map<String, String> mats = new HashMap<>();
+                for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+                    if (!e.getValue().isJsonPrimitive()) {
+                        continue;
+                    }
+                    String k = e.getKey();
+                    if (k.startsWith("item.") || k.startsWith("block.") || k.startsWith("fluid.") ||
+                            k.startsWith("material.")) {
+                        String norm = normalizeRu(e.getValue().getAsString());
+                        if (!norm.isEmpty()) {
+                            byKey.put(k, norm);
+                            if (k.startsWith("material.skufaddon.")) {
+                                mats.put(k.substring("material.skufaddon.".length()), norm);
+                            }
+                        }
+                    }
+                }
+                List<Map.Entry<String, String>> sortedMats = new ArrayList<>(mats.entrySet());
+                sortedMats.sort((a, b) -> Integer.compare(b.getKey().length(), a.getKey().length()));
+                return new RuLangIndex(byKey, sortedMats);
+            } catch (Throwable t) {
+                SkufAddon.LOGGER.debug("[Observer] Failed to load ru_ru.json for guide lookup: {}", t.toString());
+                return EMPTY;
+            }
+        }
+
+        @Nullable
+        String resolveItemLabel(ItemStack stack, @Nullable ResourceLocation key) {
+            String direct = byKey.get(stack.getItem().getDescriptionId());
+            if (direct != null) {
+                return direct;
+            }
+            if (key != null && "skufaddon".equals(key.getNamespace())) {
+                String path = key.getPath().toLowerCase(Locale.ROOT);
+                for (Map.Entry<String, String> mat : materialByPathDesc) {
+                    String mp = mat.getKey();
+                    if (path.equals(mp) || path.startsWith(mp + "_") || path.endsWith("_" + mp) ||
+                            path.contains("_" + mp + "_")) {
+                        return mat.getValue();
+                    }
+                }
+            }
+            return null;
+        }
+
+        @Nullable
+        String resolveFluidLabel(FluidStack stack, @Nullable ResourceLocation key) {
+            String tKey = stack.getTranslationKey();
+            String direct = byKey.get(tKey);
+            if (direct != null) {
+                return direct;
+            }
+            if (key != null) {
+                String byFluid = byKey.get("fluid." + key.getNamespace() + "." + key.getPath());
+                if (byFluid != null) {
+                    return byFluid;
+                }
+                if ("skufaddon".equals(key.getNamespace())) {
+                    String path = key.getPath().toLowerCase(Locale.ROOT);
+                    String exact = byKey.get("material.skufaddon." + path);
+                    if (exact != null) {
+                        return exact;
+                    }
+                    for (Map.Entry<String, String> mat : materialByPathDesc) {
+                        String mp = mat.getKey();
+                        if (path.equals(mp) || path.startsWith(mp + "_") || path.endsWith("_" + mp) ||
+                                path.contains("_" + mp + "_")) {
+                            return mat.getValue();
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+    }
+
+    private static String normalizeRu(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        return COLOR_CODE_PATTERN.matcher(text).replaceAll("").toLowerCase(Locale.ROOT).replace('ё', 'е').trim();
+    }
 
     private ObserverGuideContext() {}
 
@@ -119,27 +249,55 @@ public final class ObserverGuideContext {
 
     /** Собирает компактный JSON-снимок состояния игрока, рецептов и прогресса FTB Quests. */
     public static JsonObject captureSnapshot(ServerPlayer player, String message) {
-        JsonObject snap = new JsonObject();
-        Set<String> focusIds = new HashSet<>();
-        Set<String> focusTokens = extractQueryTokens(message);
+        return captureSnapshot(player, message, null);
+    }
 
-        // 1. Руки игрока
+    /** Собирает компактный JSON-снимок с учётом клиентского hover (JEI / контейнер) до поиска рецептов. */
+    public static JsonObject captureSnapshot(ServerPlayer player, String message, @Nullable JsonObject clientGui) {
+        JsonObject snap = new JsonObject();
+        Set<String> queryTokens = extractQueryTokens(message);
+        Set<String> activeIds = new HashSet<>();
+        Set<String> passiveIds = new HashSet<>();
+        Set<String> activeTokens = new HashSet<>(queryTokens);
+
+        // 0. Явный фокус с клиента (наведённый слот / ингредиент JEI) — всегда active
+        addClientGuiFocus(activeIds, activeTokens, queryTokens.isEmpty(), clientGui);
+        if (clientGui != null && !clientGui.entrySet().isEmpty()) {
+            snap.add("client_gui", clientGui);
+        }
+
+        // 1. Руки игрока (active только если запрос дейктический или совпадает с предметом в руке)
         ItemStack main = player.getMainHandItem();
         if (!main.isEmpty()) {
             JsonObject held = describeItem(main);
             snap.add("held_item", held);
-            addFocus(focusIds, focusTokens, held);
+            String hid = held.has("id") ? held.get("id").getAsString().toLowerCase(Locale.ROOT) : "";
+            if (!hid.isEmpty()) {
+                if (queryTokens.isEmpty() || stackMatchesQueryTokens(main, queryTokens)) {
+                    activeIds.add(hid);
+                } else {
+                    passiveIds.add(hid);
+                }
+            }
         }
         ItemStack off = player.getOffhandItem();
         if (!off.isEmpty()) {
             snap.add("offhand_item", describeItem(off));
         }
 
-        // 2. Блок под прицелом (raycast 5 блоков) + содержимое сундука/машины через IItemHandler
+        // 2. Блок под прицелом (passive, если не упомянут в вопросе и есть более явный фокус)
         JsonObject lookingAt = captureLookingAt(player, true);
         if (lookingAt != null) {
             snap.add("looking_at", lookingAt);
-            addFocus(focusIds, focusTokens, lookingAt);
+            String lid = lookingAt.has("id") ? lookingAt.get("id").getAsString().toLowerCase(Locale.ROOT) : "";
+            if (!lid.isEmpty()) {
+                if ((!queryTokens.isEmpty() && lookingAtMatchesQuery(lookingAt, queryTokens)) ||
+                        (queryTokens.isEmpty() && activeIds.isEmpty())) {
+                    activeIds.add(lid);
+                } else {
+                    passiveIds.add(lid);
+                }
+            }
         }
 
         // 3. Сжатый инвентарь игрока (агрегация по предметам, топ-20)
@@ -153,8 +311,8 @@ public final class ObserverGuideContext {
 
         // 5. Живые рецепты из server.getRecipeManager() (Vanilla + GTCEu GTRecipe)
         MinecraftServer server = player.getServer();
-        if (server != null && (!focusIds.isEmpty() || !focusTokens.isEmpty())) {
-            JsonArray recipes = lookupMatchingRecipes(server, focusIds, focusTokens);
+        if (server != null && (!activeIds.isEmpty() || !activeTokens.isEmpty() || !passiveIds.isEmpty())) {
+            JsonArray recipes = lookupMatchingRecipes(server, activeIds, activeTokens, passiveIds);
             if (recipes.size() > 0) {
                 snap.add("recipes", recipes);
             }
@@ -476,6 +634,94 @@ public final class ObserverGuideContext {
         }
     }
 
+    private static void addClientGuiFocus(
+                                          Set<String> activeIds,
+                                          Set<String> activeTokens,
+                                          boolean includeNameTokens,
+                                          @Nullable JsonObject clientGui) {
+        if (clientGui == null) {
+            return;
+        }
+        if (clientGui.has("hovered_slot") && clientGui.get("hovered_slot").isJsonObject()) {
+            addExplicitFocus(activeIds, activeTokens, includeNameTokens, clientGui.getAsJsonObject("hovered_slot"));
+        }
+        if (clientGui.has("jei") && clientGui.get("jei").isJsonObject()) {
+            JsonObject jei = clientGui.getAsJsonObject("jei");
+            if (jei.has("hovered_ingredient") && jei.get("hovered_ingredient").isJsonObject()) {
+                addExplicitFocus(
+                        activeIds,
+                        activeTokens,
+                        includeNameTokens,
+                        jei.getAsJsonObject("hovered_ingredient"));
+            }
+        }
+        if (clientGui.has("emi") && clientGui.get("emi").isJsonObject()) {
+            JsonObject emi = clientGui.getAsJsonObject("emi");
+            if (emi.has("hovered_ingredient") && emi.get("hovered_ingredient").isJsonObject()) {
+                addExplicitFocus(
+                        activeIds,
+                        activeTokens,
+                        includeNameTokens,
+                        emi.getAsJsonObject("hovered_ingredient"));
+            }
+        }
+    }
+
+    private static void addExplicitFocus(
+                                         Set<String> activeIds,
+                                         Set<String> activeTokens,
+                                         boolean includeNameTokens,
+                                         JsonObject obj) {
+        if (obj.has("id")) {
+            activeIds.add(obj.get("id").getAsString().toLowerCase(Locale.ROOT));
+        }
+        if (includeNameTokens && obj.has("name")) {
+            activeTokens.addAll(extractQueryTokens(obj.get("name").getAsString()));
+        }
+    }
+
+    private static boolean stackMatchesQueryTokens(ItemStack stack, Set<String> queryTokens) {
+        if (stack.isEmpty() || queryTokens.isEmpty()) {
+            return false;
+        }
+        ResourceLocation key = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        String name = normalizeRu(stack.getHoverName().getString());
+        String path = key != null ? key.getPath().toLowerCase(Locale.ROOT) : "";
+        String ruLabel = RuLangIndex.get().resolveItemLabel(stack, key);
+        for (String tok : queryTokens) {
+            if (matchesToken(name, tok) || matchesToken(path, tok) ||
+                    (ruLabel != null && matchesToken(ruLabel, tok))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean lookingAtMatchesQuery(JsonObject lookingAt, Set<String> queryTokens) {
+        if (lookingAt == null || queryTokens.isEmpty()) {
+            return false;
+        }
+        String name = lookingAt.has("name") ? normalizeRu(lookingAt.get("name").getAsString()) : "";
+        String id = lookingAt.has("id") ? lookingAt.get("id").getAsString().toLowerCase(Locale.ROOT) : "";
+        String path = id.contains(":") ? id.substring(id.indexOf(':') + 1) : id;
+        String ruLabel = null;
+        if (id.contains(":")) {
+            String keySuffix = id.replace(':', '.');
+            RuLangIndex idx = RuLangIndex.get();
+            ruLabel = idx.byKey().get("block." + keySuffix);
+            if (ruLabel == null) {
+                ruLabel = idx.byKey().get("item." + keySuffix);
+            }
+        }
+        for (String tok : queryTokens) {
+            if (matchesToken(name, tok) || matchesToken(path, tok) ||
+                    (ruLabel != null && matchesToken(ruLabel, tok))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Set<String> extractQueryTokens(String text) {
         Set<String> tokens = new HashSet<>();
         if (text == null || text.isBlank()) {
@@ -487,6 +733,12 @@ public final class ObserverGuideContext {
             String w = m.group();
             if (!QUERY_STOP_WORDS.contains(w)) {
                 tokens.add(w);
+                if (w.length() >= 4 && CYRILLIC_CASE_VOWELS.contains(w.charAt(w.length() - 1))) {
+                    String stem = w.substring(0, w.length() - 1);
+                    if (stem.length() >= 3 && !QUERY_STOP_WORDS.contains(stem)) {
+                        tokens.add(stem);
+                    }
+                }
                 if (w.length() >= 6) {
                     tokens.add(w.substring(0, 5));
                 }
@@ -878,62 +1130,91 @@ public final class ObserverGuideContext {
         return arr;
     }
 
+    private record RecipeMatch(JsonObject json, int priority) {}
+
+    private static final int PRIO_OUTPUT_ACTIVE_ID = 0;
+    private static final int PRIO_OUTPUT_QUERY = 1;
+    private static final int PRIO_OUTPUT_PASSIVE_ID = 2;
+    private static final int PRIO_INPUT_ACTIVE_ID = 3;
+    private static final int PRIO_INPUT_QUERY = 4;
+    private static final int PRIO_INPUT_PASSIVE_ID = 5;
+
     private static JsonArray lookupMatchingRecipes(
                                                    MinecraftServer server,
-                                                   Set<String> focusIds,
-                                                   Set<String> focusTokens) {
-        JsonArray out = new JsonArray();
+                                                   Set<String> activeIds,
+                                                   Set<String> activeTokens,
+                                                   Set<String> passiveIds) {
+        List<List<JsonObject>> buckets = List.of(
+                new ArrayList<>(MAX_RECIPES),
+                new ArrayList<>(MAX_RECIPES),
+                new ArrayList<>(MAX_RECIPES),
+                new ArrayList<>(MAX_RECIPES),
+                new ArrayList<>(MAX_RECIPES),
+                new ArrayList<>(MAX_RECIPES));
         Set<String> seen = new HashSet<>();
         RegistryAccess regAccess = server.registryAccess();
 
         for (Recipe<?> recipe : server.getRecipeManager().getRecipes()) {
-            if (out.size() >= MAX_RECIPES) {
+            if (buckets.get(PRIO_OUTPUT_ACTIVE_ID).size() >= MAX_RECIPES ||
+                    (activeIds.isEmpty() && buckets.get(PRIO_OUTPUT_QUERY).size() >= MAX_RECIPES)) {
                 break;
             }
             try {
-                JsonObject formatted = null;
+                RecipeMatch match = null;
                 if (recipe instanceof GTRecipe gtRecipe) {
-                    formatted = matchAndFormatGtRecipe(gtRecipe, focusIds, focusTokens);
+                    match = matchAndFormatGtRecipe(gtRecipe, activeIds, activeTokens, passiveIds);
                 } else if (recipe instanceof CraftingRecipe || recipe instanceof AbstractCookingRecipe) {
-                    formatted = matchAndFormatVanillaRecipe(recipe, regAccess, focusIds, focusTokens);
+                    match = matchAndFormatVanillaRecipe(recipe, regAccess, activeIds, activeTokens, passiveIds);
                 }
-                if (formatted != null) {
-                    String dedupKey = formatted.toString();
-                    if (seen.add(dedupKey)) {
-                        out.add(formatted);
+                if (match != null) {
+                    int prio = match.priority();
+                    List<JsonObject> bucket = buckets.get(prio);
+                    if (bucket.size() < MAX_RECIPES && seen.add(match.json().toString())) {
+                        bucket.add(match.json());
                     }
                 }
             } catch (Throwable ignored) {
                 // Skip malformed mod recipe safely
             }
         }
+
+        JsonArray out = new JsonArray();
+        for (List<JsonObject> bucket : buckets) {
+            for (JsonObject obj : bucket) {
+                if (out.size() >= MAX_RECIPES) {
+                    return out;
+                }
+                out.add(obj);
+            }
+        }
         return out;
     }
 
-    private static JsonObject matchAndFormatVanillaRecipe(
-                                                          Recipe<?> recipe,
-                                                          RegistryAccess regAccess,
-                                                          Set<String> focusIds,
-                                                          Set<String> focusTokens) {
+    private static RecipeMatch matchAndFormatVanillaRecipe(
+                                                           Recipe<?> recipe,
+                                                           RegistryAccess regAccess,
+                                                           Set<String> activeIds,
+                                                           Set<String> activeTokens,
+                                                           Set<String> passiveIds) {
         ItemStack result = recipe.getResultItem(regAccess);
         if (result.isEmpty()) {
             return null;
         }
-        boolean matched = stackMatchesFocus(result, focusIds, focusTokens);
-        if (!matched) {
+        int bestPrio = scoreStackMatch(result, activeIds, activeTokens, passiveIds, true);
+        if (bestPrio < 0) {
             for (Ingredient ing : recipe.getIngredients()) {
                 for (ItemStack cand : ing.getItems()) {
-                    if (stackMatchesFocus(cand, focusIds, focusTokens)) {
-                        matched = true;
-                        break;
+                    int inScore = scoreStackMatch(cand, activeIds, activeTokens, passiveIds, false);
+                    if (inScore >= 0 && (bestPrio < 0 || inScore < bestPrio)) {
+                        bestPrio = inScore;
                     }
                 }
-                if (matched) {
+                if (bestPrio == PRIO_INPUT_ACTIVE_ID) {
                     break;
                 }
             }
         }
-        if (!matched) {
+        if (bestPrio < 0) {
             return null;
         }
 
@@ -962,49 +1243,64 @@ public final class ObserverGuideContext {
         outs.add(result.getHoverName().getString() + " x" + result.getCount());
         obj.add("inputs", ins);
         obj.add("outputs", outs);
-        return obj;
+        return new RecipeMatch(obj, bestPrio);
     }
 
-    private static JsonObject matchAndFormatGtRecipe(
-                                                     GTRecipe recipe,
-                                                     Set<String> focusIds,
-                                                     Set<String> focusTokens) {
+    private static RecipeMatch matchAndFormatGtRecipe(
+                                                      GTRecipe recipe,
+                                                      Set<String> activeIds,
+                                                      Set<String> activeTokens,
+                                                      Set<String> passiveIds) {
         List<ItemStack> inItems = extractGtItems(recipe.getInputContents(ItemRecipeCapability.CAP));
         List<ItemStack> outItems = extractGtItems(recipe.getOutputContents(ItemRecipeCapability.CAP));
+        List<FluidStack> inFluids = extractGtFluidStacks(recipe.getInputContents(FluidRecipeCapability.CAP));
+        List<FluidStack> outFluids = extractGtFluidStacks(recipe.getOutputContents(FluidRecipeCapability.CAP));
 
-        boolean matched = false;
+        int bestPrio = -1;
         for (ItemStack st : outItems) {
-            if (stackMatchesFocus(st, focusIds, focusTokens)) {
-                matched = true;
-                break;
+            int s = scoreStackMatch(st, activeIds, activeTokens, passiveIds, true);
+            if (s >= 0 && (bestPrio < 0 || s < bestPrio)) {
+                bestPrio = s;
             }
         }
-        if (!matched) {
+        for (FluidStack fs : outFluids) {
+            int s = scoreFluidMatch(fs, activeIds, activeTokens, passiveIds, true);
+            if (s >= 0 && (bestPrio < 0 || s < bestPrio)) {
+                bestPrio = s;
+            }
+        }
+        if (bestPrio < 0) {
             for (ItemStack st : inItems) {
-                if (stackMatchesFocus(st, focusIds, focusTokens)) {
-                    matched = true;
-                    break;
+                int s = scoreStackMatch(st, activeIds, activeTokens, passiveIds, false);
+                if (s >= 0 && (bestPrio < 0 || s < bestPrio)) {
+                    bestPrio = s;
+                }
+            }
+            for (FluidStack fs : inFluids) {
+                int s = scoreFluidMatch(fs, activeIds, activeTokens, passiveIds, false);
+                if (s >= 0 && (bestPrio < 0 || s < bestPrio)) {
+                    bestPrio = s;
                 }
             }
         }
-        if (!matched) {
+        if (bestPrio < 0) {
             return null;
         }
 
         JsonArray ins = new JsonArray();
         for (ItemStack st : inItems) {
-            ins.add(st.getHoverName().getString() + " x" + st.getCount());
+            ins.add(formatGtInputItem(st));
         }
-        for (String fl : extractGtFluids(recipe.getInputContents(FluidRecipeCapability.CAP))) {
-            ins.add(fl);
+        for (FluidStack fs : inFluids) {
+            ins.add(formatFluidStack(fs));
         }
 
         JsonArray outs = new JsonArray();
         for (ItemStack st : outItems) {
             outs.add(st.getHoverName().getString() + " x" + st.getCount());
         }
-        for (String fl : extractGtFluids(recipe.getOutputContents(FluidRecipeCapability.CAP))) {
-            outs.add(fl);
+        for (FluidStack fs : outFluids) {
+            outs.add(formatFluidStack(fs));
         }
         if (ins.size() == 0 || outs.size() == 0) {
             return null;
@@ -1021,7 +1317,19 @@ public final class ObserverGuideContext {
         obj.addProperty("eut", eut);
         obj.add("inputs", ins);
         obj.add("outputs", outs);
-        return obj;
+        return new RecipeMatch(obj, bestPrio);
+    }
+
+    private static String formatGtInputItem(ItemStack stack) {
+        if (IntCircuitBehaviour.isIntegratedCircuit(stack)) {
+            int cfg = IntCircuitBehaviour.getCircuitConfiguration(stack);
+            return stack.getHoverName().getString() + " (c" + cfg + ")";
+        }
+        return stack.getHoverName().getString() + " x" + stack.getCount();
+    }
+
+    private static String formatFluidStack(FluidStack stack) {
+        return stack.getDisplayName().getString() + " " + stack.getAmount() + "mB";
     }
 
     private static List<ItemStack> extractGtItems(List<Content> contents) {
@@ -1048,8 +1356,8 @@ public final class ObserverGuideContext {
         return list;
     }
 
-    private static List<String> extractGtFluids(List<Content> contents) {
-        List<String> list = new ArrayList<>();
+    private static List<FluidStack> extractGtFluidStacks(List<Content> contents) {
+        List<FluidStack> list = new ArrayList<>();
         if (contents == null) {
             return list;
         }
@@ -1057,31 +1365,104 @@ public final class ObserverGuideContext {
             Object raw = c.getContent();
             if (raw instanceof FluidIngredient fl) {
                 FluidStack[] stacks = fl.getStacks();
-                if (stacks.length > 0) {
-                    list.add(stacks[0].getDisplayName().getString() + " " + fl.getAmount() + "mB");
+                if (stacks.length > 0 && !stacks[0].isEmpty()) {
+                    FluidStack copy = stacks[0].copy();
+                    copy.setAmount(fl.getAmount());
+                    list.add(copy);
                 }
             }
         }
         return list;
     }
 
-    private static boolean stackMatchesFocus(ItemStack stack, Set<String> focusIds, Set<String> focusTokens) {
+    private static List<String> extractGtFluids(List<Content> contents) {
+        List<String> list = new ArrayList<>();
+        for (FluidStack fs : extractGtFluidStacks(contents)) {
+            list.add(formatFluidStack(fs));
+        }
+        return list;
+    }
+
+    private static int scoreFluidMatch(
+                                       FluidStack stack,
+                                       Set<String> activeIds,
+                                       Set<String> activeTokens,
+                                       Set<String> passiveIds,
+                                       boolean isOutput) {
         if (stack.isEmpty()) {
-            return false;
+            return -1;
+        }
+        ResourceLocation key = ForgeRegistries.FLUIDS.getKey(stack.getFluid());
+        String keyStr = key != null ? key.toString().toLowerCase(Locale.ROOT) : "";
+        if (!keyStr.isEmpty() && activeIds.contains(keyStr)) {
+            return isOutput ? PRIO_OUTPUT_ACTIVE_ID : PRIO_INPUT_ACTIVE_ID;
+        }
+        if (!activeTokens.isEmpty()) {
+            String name = normalizeRu(stack.getDisplayName().getString());
+            String path = key != null ? key.getPath().toLowerCase(Locale.ROOT) : "";
+            String ruLabel = RuLangIndex.get().resolveFluidLabel(stack, key);
+            for (String tok : activeTokens) {
+                if (matchesToken(name, tok) || matchesToken(path, tok) ||
+                        (ruLabel != null && matchesToken(ruLabel, tok))) {
+                    return isOutput ? PRIO_OUTPUT_QUERY : PRIO_INPUT_QUERY;
+                }
+            }
+        }
+        if (!keyStr.isEmpty() && passiveIds.contains(keyStr)) {
+            return isOutput ? PRIO_OUTPUT_PASSIVE_ID : PRIO_INPUT_PASSIVE_ID;
+        }
+        return -1;
+    }
+
+    private static int scoreStackMatch(
+                                       ItemStack stack,
+                                       Set<String> activeIds,
+                                       Set<String> activeTokens,
+                                       Set<String> passiveIds,
+                                       boolean isOutput) {
+        if (stack.isEmpty()) {
+            return -1;
         }
         ResourceLocation key = ForgeRegistries.ITEMS.getKey(stack.getItem());
-        if (key != null && focusIds.contains(key.toString().toLowerCase(Locale.ROOT))) {
-            return true;
+        String keyStr = key != null ? key.toString().toLowerCase(Locale.ROOT) : "";
+        if (!keyStr.isEmpty() && activeIds.contains(keyStr)) {
+            return isOutput ? PRIO_OUTPUT_ACTIVE_ID : PRIO_INPUT_ACTIVE_ID;
         }
-        if (focusTokens.isEmpty()) {
+        if (!activeTokens.isEmpty()) {
+            String name = normalizeRu(stack.getHoverName().getString());
+            String path = key != null ? key.getPath().toLowerCase(Locale.ROOT) : "";
+            String ruLabel = RuLangIndex.get().resolveItemLabel(stack, key);
+            for (String tok : activeTokens) {
+                if (matchesToken(name, tok) || matchesToken(path, tok) ||
+                        (ruLabel != null && matchesToken(ruLabel, tok))) {
+                    return isOutput ? PRIO_OUTPUT_QUERY : PRIO_INPUT_QUERY;
+                }
+            }
+        }
+        if (!keyStr.isEmpty() && passiveIds.contains(keyStr)) {
+            return isOutput ? PRIO_OUTPUT_PASSIVE_ID : PRIO_INPUT_PASSIVE_ID;
+        }
+        return -1;
+    }
+
+    private static boolean matchesToken(String haystack, String tok) {
+        if (haystack == null || haystack.isEmpty() || tok == null || tok.isEmpty()) {
             return false;
         }
-        String name = stack.getHoverName().getString().toLowerCase(Locale.ROOT).replace('ё', 'е');
-        String path = key != null ? key.getPath().toLowerCase(Locale.ROOT) : "";
-        for (String tok : focusTokens) {
-            if (name.contains(tok) || path.contains(tok)) {
+        if (tok.length() >= 4) {
+            return haystack.contains(tok);
+        }
+        int from = 0;
+        int len = tok.length();
+        int hLen = haystack.length();
+        while ((from = haystack.indexOf(tok, from)) >= 0) {
+            boolean leftOk = (from == 0) || !Character.isLetterOrDigit(haystack.charAt(from - 1));
+            int end = from + len;
+            boolean rightOk = (end == hLen) || !Character.isLetterOrDigit(haystack.charAt(end));
+            if (leftOk && rightOk) {
                 return true;
             }
+            from += 1;
         }
         return false;
     }

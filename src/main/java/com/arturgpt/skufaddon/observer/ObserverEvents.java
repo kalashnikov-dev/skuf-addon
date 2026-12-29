@@ -525,9 +525,11 @@ public final class ObserverEvents {
                 if (player.hasDisconnected() || !server.isRunning()) {
                     return;
                 }
-                JsonObject snap = isGuide ? ObserverGuideContext.captureSnapshot(player, clean) :
+                JsonObject snap = isGuide ? ObserverGuideContext.captureSnapshot(player, clean, clientGui) :
                         ObserverGuideContext.captureSceneTelemetry(player);
-                ServerVisionAssembler.mergeClientGui(snap, clientGui);
+                if (!isGuide) {
+                    ServerVisionAssembler.mergeClientGui(snap, clientGui);
+                }
                 ObserverHttpClient.sendPrivateChatEvent(server, player, clean, snap);
             });
             return;
@@ -593,9 +595,11 @@ public final class ObserverEvents {
                         if (player.hasDisconnected() || !srv.isRunning()) {
                             return;
                         }
-                        JsonObject snap = isGuide ? ObserverGuideContext.captureSnapshot(player, raw) :
+                        JsonObject snap = isGuide ? ObserverGuideContext.captureSnapshot(player, raw, clientGui) :
                                 ObserverGuideContext.captureSceneTelemetry(player);
-                        ServerVisionAssembler.mergeClientGui(snap, clientGui);
+                        if (!isGuide) {
+                            ServerVisionAssembler.mergeClientGui(snap, clientGui);
+                        }
                         JsonObject payload = new JsonObject();
                         payload.addProperty("message", raw);
                         payload.add("guide_snapshot", snap);

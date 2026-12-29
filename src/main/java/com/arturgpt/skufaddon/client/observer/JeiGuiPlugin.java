@@ -6,12 +6,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.fluids.FluidStack;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import com.google.gson.JsonObject;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.constants.VanillaTypes;
+import mezz.jei.api.forge.ForgeTypes;
 import mezz.jei.api.runtime.IBookmarkOverlay;
 import mezz.jei.api.runtime.IIngredientFilter;
 import mezz.jei.api.runtime.IIngredientListOverlay;
@@ -68,6 +70,18 @@ public final class JeiGuiPlugin implements IModPlugin {
                 }
                 item.addProperty("name", hovered.getHoverName().getString());
                 out.add("hovered_ingredient", item);
+            } else {
+                FluidStack hoveredFluid = findHoveredFluid(rt);
+                if (hoveredFluid != null && !hoveredFluid.isEmpty()) {
+                    JsonObject fluid = new JsonObject();
+                    ResourceLocation id = ForgeRegistries.FLUIDS.getKey(hoveredFluid.getFluid());
+                    if (id != null) {
+                        fluid.addProperty("id", id.toString());
+                    }
+                    fluid.addProperty("name", hoveredFluid.getDisplayName().getString());
+                    fluid.addProperty("kind", "fluid");
+                    out.add("hovered_ingredient", fluid);
+                }
             }
 
             IIngredientFilter filter = rt.getIngredientFilter();
@@ -108,6 +122,32 @@ public final class JeiGuiPlugin implements IModPlugin {
             ItemStack st = bookmarkOverlay.getIngredientUnderMouse(VanillaTypes.ITEM_STACK);
             if (st != null && !st.isEmpty()) {
                 return st;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static FluidStack findHoveredFluid(IJeiRuntime rt) {
+        IRecipesGui recipesGui = rt.getRecipesGui();
+        if (recipesGui != null) {
+            var opt = recipesGui.getIngredientUnderMouse(ForgeTypes.FLUID_STACK);
+            if (opt != null && opt.isPresent() && !opt.get().isEmpty()) {
+                return opt.get();
+            }
+        }
+        IIngredientListOverlay listOverlay = rt.getIngredientListOverlay();
+        if (listOverlay != null) {
+            FluidStack fl = listOverlay.getIngredientUnderMouse(ForgeTypes.FLUID_STACK);
+            if (fl != null && !fl.isEmpty()) {
+                return fl;
+            }
+        }
+        IBookmarkOverlay bookmarkOverlay = rt.getBookmarkOverlay();
+        if (bookmarkOverlay != null) {
+            FluidStack fl = bookmarkOverlay.getIngredientUnderMouse(ForgeTypes.FLUID_STACK);
+            if (fl != null && !fl.isEmpty()) {
+                return fl;
             }
         }
         return null;

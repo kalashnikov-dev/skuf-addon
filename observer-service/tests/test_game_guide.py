@@ -56,6 +56,11 @@ def test_is_guide_query_detects_prefix_and_questions_without_banter_false_positi
     assert is_guide_query("куда нажать чтобы открыть квесты?") is True
     assert is_guide_query("как скрафтить честную сталь") is True
     assert is_guide_query("где копать скуфит") is True
+    assert is_guide_query("артур как получить дым от пыхчения?") is True
+    assert is_guide_query("как его скрафтить артур") is True
+    assert is_guide_query("как это добыть") is True
+    assert is_guide_query("как это сварить?") is True
+    assert is_guide_query("как выплавить честную сталь") is True
     assert is_guide_query("арсен опять заруинил линию ахах") is False
     assert is_guide_query("го доту") is False
     assert is_guide_query("го в доту после майнкрафта через полчаса?") is False
@@ -101,6 +106,7 @@ def test_game_guide_builds_grounded_context_from_snapshot_and_quests() -> None:
     assert "Сырой Скуфит" in ctx
     assert "Сундук" in ctx and "Гнилая плоть" in ctx
     assert "Скуфитовый слиток" in ctx
+    assert "вход: Сырой Скуфит x1 → получается: Скуфитовый слиток x1" in ctx
     assert "Прах Нормиса" in ctx
     assert "Слитки Скуфита" in ctx
     assert "JEI" in ctx
@@ -455,3 +461,259 @@ def test_events_endpoint_banter_with_scene_telemetry_does_not_leak_mv_or_guide_n
     assert "Позиция:" in user_prompt
     assert "не помогай как ИИ" in user_prompt
     assert "выдай конкретные факты, шаги и названия квестов" not in user_prompt
+
+
+def test_game_guide_uses_jei_hovered_ingredient_and_formats_fluid() -> None:
+    from app.guide import GameGuide
+
+    guide = GameGuide()
+
+    ctx_jei = guide.build_guide_context(
+        "как это скрафтить?",
+        {
+            "client_gui": {
+                "jei": {
+                    "hovered_ingredient": {
+                        "id": "skufaddon:raw_skufit",
+                        "name": "Сырой Скуфит",
+                    }
+                }
+            }
+        },
+    )
+    assert "Скуфит из земли" in ctx_jei
+
+    ctx_slot = guide.build_guide_context(
+        "как это скрафтить?",
+        {
+            "client_gui": {
+                "hovered_slot": {
+                    "id": "skufaddon:raw_skufit",
+                    "name": "Сырой Скуфит",
+                }
+            }
+        },
+    )
+    assert "Скуфит из земли" in ctx_slot
+
+    ctx_fluid = guide.build_guide_context(
+        "как это сварить?",
+        {
+            "client_gui": {
+                "jei": {
+                    "hovered_ingredient": {
+                        "id": "skufaddon:jizhnyak",
+                        "name": "Жижняк",
+                        "kind": "fluid",
+                    }
+                }
+            }
+        },
+    )
+    assert "жидкость Жижняк" in ctx_fluid
+
+
+def test_events_endpoint_guide_query_with_pronoun_and_obtain_uses_low_temp_and_recipes(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_mod
+    from app.bog_a import BogA
+    from app.corpus import CorpusBundle, LorebookResolver
+    from app.router import LLMRouter, RouteSpec
+
+    captured: dict = {}
+
+    class SpyRouter(LLMRouter):
+        def call_route(self, route: RouteSpec, messages: list[dict[str, str]], **kwargs):
+            captured["messages"] = messages
+            captured["temperature"] = kwargs.get("temperature")
+            return SimpleNamespace(
+                content="в центрифуге на c5 из праха нормиса",
+                route_key=route.key,
+                provider=route.provider,
+                model_used="spy/m1",
+                latency_ms=10,
+            )
+
+    corpus = CorpusBundle(
+        corpus_dir=None,
+        soul_text="Ты Артур.",
+        soul_source="test",
+        author_note="стаккато",
+        fewshots=[],
+        lorebook=LorebookResolver(entities_data={}),
+        reticl=None,
+        reticl_k=0,
+    )
+    spy_boga = BogA(router=SpyRouter([RouteSpec("openrouter", "m1")]), corpus=corpus)
+    monkeypatch.setattr(main_mod, "bog_arthur", spy_boga)
+    monkeypatch.delenv("EVENTS_API_KEY", raising=False)
+
+    client = TestClient(main_mod.app)
+    resp = client.post(
+        "/events",
+        json={
+            "events": [
+                {
+                    "event_id": "g-obt-1",
+                    "timestamp": 1.0,
+                    "player": "Dev",
+                    "type": "chat",
+                    "payload": {
+                        "message": "артур как получить дым от пыхчения?",
+                        "guide_snapshot": {
+                            "recipes": [
+                                {
+                                    "type": "gtceu",
+                                    "machine": "centrifuge",
+                                    "tier": "LV",
+                                    "eut": 16,
+                                    "inputs": ["Прах Нормиса x1", "Интегральная схема (c5)"],
+                                    "outputs": ["Дым от Пыхчения 250mB"],
+                                }
+                            ],
+                        },
+                    },
+                }
+            ],
+            "online_players": ["Dev"],
+        },
+    )
+    assert resp.status_code == 200
+    assert captured["temperature"] == 0.25
+    user_prompt = captured["messages"][-1]["content"]
+    assert "[ПОДСКАЗКА ПО ИГРЕ]" in user_prompt
+    assert "(c5)" in user_prompt
+
+
+def test_game_guide_uses_emi_hovered_ingredient_and_formats_fluid() -> None:
+    from app.guide import GameGuide
+
+    guide = GameGuide()
+
+    ctx_emi = guide.build_guide_context(
+        "как это скрафтить?",
+        {
+            "client_gui": {
+                "emi": {
+                    "hovered_ingredient": {
+                        "id": "skufaddon:raw_skufit",
+                        "name": "Сырой Скуфит",
+                    },
+                    "recipe_screen_open": True,
+                }
+            }
+        },
+    )
+    assert "Скуфит из земли" in ctx_emi
+    assert "EMI:" in ctx_emi
+    assert "открыт экран рецепта" in ctx_emi
+
+    ctx_fluid = guide.build_guide_context(
+        "как это сварить?",
+        {
+            "client_gui": {
+                "emi": {
+                    "hovered_ingredient": {
+                        "id": "skufaddon:jizhnyak",
+                        "name": "Жижняк",
+                        "kind": "fluid",
+                    }
+                }
+            }
+        },
+    )
+    assert "жидкость Жижняк" in ctx_fluid
+
+
+def test_events_endpoint_vision_hover_ask_caption_triggers_guide_mode_and_recipes(monkeypatch) -> None:
+    import base64
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_mod
+    from app.bog_a import BogA
+    from app.corpus import CorpusBundle, LorebookResolver
+    from app.router import LLMRouter, RouteSpec
+
+    captured: dict = {}
+
+    class SpyRouter(LLMRouter):
+        def call_route(self, route: RouteSpec, messages: list[dict[str, str]], **kwargs):
+            captured.setdefault("calls", []).append(
+                {"messages": messages, "temperature": kwargs.get("temperature")}
+            )
+            return SimpleNamespace(
+                content="это правильная вещь",
+                route_key=route.key,
+                provider=route.provider,
+                model_used="spy/m1",
+                latency_ms=10,
+            )
+
+    corpus = CorpusBundle(
+        corpus_dir=None,
+        soul_text="Ты Артур.",
+        soul_source="test",
+        author_note="стаккато",
+        fewshots=[],
+        lorebook=LorebookResolver(entities_data={}),
+        reticl=None,
+        reticl_k=0,
+    )
+    spy_boga = BogA(router=SpyRouter([RouteSpec("openrouter", "m1")]), corpus=corpus)
+    monkeypatch.setattr(main_mod, "bog_arthur", spy_boga)
+    monkeypatch.delenv("EVENTS_API_KEY", raising=False)
+
+    fake_jpeg = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 16).decode("ascii")
+    client = TestClient(main_mod.app)
+    resp = client.post(
+        "/events",
+        json={
+            "events": [
+                {
+                    "event_id": "v-hov-1",
+                    "timestamp": 1.0,
+                    "player": "Dev",
+                    "type": "vision",
+                    "payload": {
+                        "caption": "? что это под курсором и как это скрафтить?",
+                        "image_mime": "image/jpeg",
+                        "image_b64": fake_jpeg,
+                        "guide_snapshot": {
+                            "client_gui": {
+                                "emi": {
+                                    "hovered_ingredient": {
+                                        "id": "skufaddon:pravilnaya_vesh",
+                                        "name": "Правильная Вещь",
+                                    }
+                                }
+                            },
+                            "recipes": [
+                                {
+                                    "type": "gtceu",
+                                    "machine": "assembler",
+                                    "tier": "MV",
+                                    "eut": 120,
+                                    "inputs": ["Correct Matter Gem x2"],
+                                    "outputs": ["Correct Thing x1"],
+                                }
+                            ],
+                        },
+                    },
+                }
+            ],
+            "online_players": ["Dev"],
+        },
+    )
+    assert resp.status_code == 200
+    guide_call = captured["calls"][0]
+    assert guide_call["temperature"] == 0.25
+    user_content = guide_call["messages"][-1]["content"]
+    user_text = (
+        "\n".join(p.get("text", "") for p in user_content if isinstance(p, dict))
+        if isinstance(user_content, list)
+        else str(user_content)
+    )
+    assert "[ПОДСКАЗКА ПО ИГРЕ]" in user_text
+    assert "Correct Thing x1" in user_text
+    assert "EMI: под курсором Правильная Вещь" in user_text

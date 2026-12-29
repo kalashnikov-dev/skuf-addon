@@ -22,7 +22,7 @@ _DEFAULT_GUIDE_PATH = Path(__file__).resolve().parent.parent / "knowledge" / "ga
 
 _GUIDE_QUERY_RE = re.compile(
     r"(?:(?:^|\s)\?(?=\s|$)"
-    r"|\b(?:как\s+(?:скрафт|сделат|открыт|поставит|добыт|найти|варит|подключ|работает|пользоват|включ|убрат)"
+    r"|\b(?:как\s+(?:(?:это|его|е[её]|их|тут|здесь|мне|нам)\s+){0,2}(?:скрафт|крафт|сделат|получ|сварит|варит|выплав|достат|открыт|поставит|добыт|найти|подключ|работает|пользоват|включ|убрат|фарм)"
     r"|куда\s+(?:нажат|идти|тыкат|деват|суват)"
     r"|где\s+(?:копат|найти|взят|искат|квест|рецепт|руда)"
     r"|что\s+(?:это|делат|дальше|нужно|такое|тут)"
@@ -223,18 +223,24 @@ def _format_client_gui(gui: Any) -> str:
         tips = hov.get("tooltip")
         tip_txt = f" ({'; '.join(str(t) for t in tips[:2])})" if isinstance(tips, list) and tips else ""
         parts.append(f"под курсором слот: {hov['name']} x{hov.get('count', 1)}{tip_txt}")
-    jei = gui.get("jei")
-    if isinstance(jei, dict) and jei:
-        j_parts: list[str] = []
-        hi = jei.get("hovered_ingredient")
-        if isinstance(hi, dict) and hi.get("name"):
-            j_parts.append(f"под курсором {hi['name']}")
-        if jei.get("recipe_screen_open"):
-            j_parts.append("открыт экран рецепта")
-        if jei.get("search_text"):
-            j_parts.append(f"поиск «{jei['search_text']}»")
-        if j_parts:
-            parts.append("JEI: " + ", ".join(j_parts))
+    for viewer_key, viewer_label in (("jei", "JEI"), ("emi", "EMI")):
+        viewer = gui.get(viewer_key)
+        if isinstance(viewer, dict) and viewer:
+            v_parts: list[str] = []
+            hi = viewer.get("hovered_ingredient")
+            if isinstance(hi, dict) and hi.get("name"):
+                label = (
+                    f"под курсором жидкость {hi['name']}"
+                    if hi.get("kind") == "fluid"
+                    else f"под курсором {hi['name']}"
+                )
+                v_parts.append(label)
+            if viewer.get("recipe_screen_open"):
+                v_parts.append("открыт экран рецепта")
+            if viewer.get("search_text"):
+                v_parts.append(f"поиск «{viewer['search_text']}»")
+            if v_parts:
+                parts.append(f"{viewer_label}: " + ", ".join(v_parts))
     return "; ".join(parts)
 
 
@@ -421,6 +427,26 @@ class GameGuide:
         item_ids: set[str] = set()
         search_chunks = [query or ""]
 
+        gui_data = snap.get("client_gui")
+        if isinstance(gui_data, dict):
+            hov_slot = gui_data.get("hovered_slot")
+            if isinstance(hov_slot, dict):
+                sid = str(hov_slot.get("id") or "").lower()
+                if sid:
+                    item_ids.add(sid)
+                if hov_slot.get("name"):
+                    search_chunks.append(f"{hov_slot.get('name')} {sid}")
+            for viewer_key in ("jei", "emi"):
+                viewer_data = gui_data.get(viewer_key)
+                if isinstance(viewer_data, dict):
+                    hi = viewer_data.get("hovered_ingredient")
+                    if isinstance(hi, dict):
+                        vid = str(hi.get("id") or "").lower()
+                        if vid:
+                            item_ids.add(vid)
+                        if hi.get("name"):
+                            search_chunks.append(f"{hi.get('name')} {vid}")
+
         held = snap.get("held_item")
         if isinstance(held, dict) and held.get("name"):
             hid = str(held.get("id") or "").lower()
@@ -547,7 +573,7 @@ class GameGuide:
                 ins = ", ".join(rec.get("inputs") or [])
                 outs = ", ".join(rec.get("outputs") or [])
                 tier = f" [{rec['tier']}, {rec['eut']} EU/t]" if rec.get("tier") and rec.get("eut") else ""
-                r_lines.append(f"{mach}{tier}: {ins} -> {outs}")
+                r_lines.append(f"{mach}{tier}: вход: {ins} → получается: {outs}")
             lines.append("Точные рецепты из игры (RecipeManager):\n  - " + "\n  - ".join(r_lines))
 
         # Static guide search (basics + matching quests)
