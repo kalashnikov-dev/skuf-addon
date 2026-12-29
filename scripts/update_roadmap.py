@@ -4,7 +4,9 @@ import json
 import re
 from pathlib import Path
 
+from construction import BATCHES
 from generate_ftbquests import CDIR, CHAPTERS, EVENT_LABELS, Q, emit_chapter
+from roadmap_assets import model_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = ROOT / "docs/roadmap.html"
@@ -107,23 +109,21 @@ def main():
         ids[kind] = re.findall(pattern, read(COMMON / f"data/Skuf{file}.java"))
     textures = ASSETS / "textures"
     paths = [p for p in (textures / "item").glob("*.png") if not p.stem.startswith("item_")]
-    paths += [textures / "block" / (k + ".png") for k in ["vp_transmitter", "casing_pohuit_reinforced", "ugar_focus_module",
-             "silence_projector", "factory_truss", "gate_section",
-             "collision_casing", "silence_casing", "silence_lattice", "factory_casing", "heart_conduit", "checkpoint_casing", "dusk_lantern"]]
-    icons = {p.stem: "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode() for p in sorted(paths)}
-    icons["ural_heart_block"] = icons["ural_heart"]
-    controller = textures / "block/multiblock/memetic_collider/overlay_front.png"
-    icons["memetic_collider"] = "data:image/png;base64," + base64.b64encode(controller.read_bytes()).decode()
-    for id_ in ("singular_vtykatel", "correct_things_factory", "pgt_gate"):
-        png = textures / f"block/multiblock/{id_}/overlay_front_active.png"
-        icons[id_] = "data:image/png;base64," + base64.b64encode(png.read_bytes()).decode()
-    data = dict(endgame=endgame(), ring=ring(), chapters=chapters, quests=quests, names=names, ids=ids, icons=icons, hand=hand())
+    data = dict(endgame=endgame(), ring=ring(), chapters=chapters, quests=quests, names=names, ids=ids, hand=hand())
     start, end = '<script id="book" type="application/json">', '</script>'
     before, old = read(HTML).split(start)
-    after = old.split(end, 1)[1]
+    embedded, after = old.split(end, 1)
+    pack = model_assets(ASSETS, read(COMMON / "data/SkufMaterials.java"), ids, quests, json.loads(embedded).get("pack"))
+    icons = {p.stem: "data:image/png;base64," + base64.b64encode(p.read_bytes()).decode()
+             for p in sorted(paths) if p.stem not in pack["models"]}
+    missing = {q["icon"] for q in quests.values()} - icons.keys() - pack["models"].keys()
+    if missing:
+        raise ValueError(f"Missing game models: {sorted(missing)}")
+    batches = {b.id: dict(b._asdict(), quest=Q[b.key]["title"].split()[0], summary=b.summary()) for b in BATCHES}
+    data.update(icons=icons, pack=pack, batches=batches)
     raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
     HTML.write_text(before + start + raw + end + after, encoding="utf-8", newline="\n")
-    print(f"{len(chapters)} chapters, {len(quests)} quests, {len(icons)} sprites, {len(data['hand'])} VP blocks")
+    print(f"{len(chapters)} chapters, {len(quests)} quests, {len(icons)} sprites, {len(pack['models'])} game models, {len(data['hand'])} VP blocks")
 
 
 if __name__ == "__main__":
