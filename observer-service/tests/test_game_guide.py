@@ -321,7 +321,8 @@ def test_game_guide_chapter_steam_cyrillic_returns_all_chapter_quests() -> None:
 
     ctx_uhv = guide.build_guide_context("назови все квесты в главе UHV")
     assert ctx_uhv.index("Тлеющий Пукан") < ctx_uhv.index("Фомка")
-    assert "Деревенская Тишина 1000 мБ" in ctx_uhv
+    assert "Ведро Деревенской Тишины x1" in ctx_uhv
+    assert "Жидкость останется у тебя" in ctx_uhv
     assert "Сингулярность «Деревенский Покой»" in ctx_uhv
 
     # Explicit question about opening the book STILL keeps the book basics entry
