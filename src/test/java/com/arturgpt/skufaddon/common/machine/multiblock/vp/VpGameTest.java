@@ -248,6 +248,18 @@ public final class VpGameTest {
         });
         h.runAfterDelay(2, () -> {
             checkLuvDraw(h, vp, 768, 2176);
+            if (vp.commissioned(level)) h.fail("empty relays credited");
+            for (var relay : new BlockPos[] { left, right }) {
+                h.setBlock(relay.south(), SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].getBlock());
+                if (!net.bind(net.at(h.absolutePos(relay)), h.absolutePos(relay.south()), "CNC"))
+                    h.fail("station binding");
+                if (vp.commissioned(level) != relay.equals(right)) h.fail("two live channels required");
+            }
+            h.setBlock(left.above(), Blocks.REDSTONE_BLOCK);
+            if (vp.commissioned(level)) h.fail("blocked relay credited");
+            h.setBlock(left.above(), Blocks.AIR);
+            vp.setWorkingEnabled(false);
+            if (vp.commissioned(level)) h.fail("disabled controller credited");
             vp.onStructureInvalid();
             h.setBlock(left, Blocks.AIR);
             h.setBlock(right, Blocks.AIR);
@@ -374,6 +386,10 @@ public final class VpGameTest {
             var add = SkufTiltRecipeLogic.class.getDeclaredMethod("addHiddenTilt", int.class);
             tilt.setAccessible(true);
             add.setAccessible(true);
+            // A nearby field can already have charged this machine during runAfterDelay.
+            var reserve = SkufTiltRecipeLogic.class.getDeclaredField("reserveHundredths");
+            reserve.setAccessible(true);
+            int initialReserve = reserve.getInt(logic);
             logic.setVtykanie(true);
             if (!logic.vtykanie() || !VpNetwork.boosted(machine)) h.fail("silence disabled boost");
             tilt.setInt(logic, 25);
@@ -388,9 +404,7 @@ public final class VpGameTest {
             logic.handleRecipeWorking();
             if (machine.energyContainer.getEnergyStored() != 1575 || logic.getProgress() != before + 6)
                 h.fail("cap or sauna");
-            var reserve = SkufTiltRecipeLogic.class.getDeclaredField("reserveHundredths");
-            reserve.setAccessible(true);
-            if (reserve.getInt(logic) != 100) h.fail("VP multiplied reserve");
+            if (reserve.getInt(logic) - initialReserve != 100) h.fail("VP multiplied reserve");
             add.invoke(logic, 10);
             if (logic.getHiddenTilt() != 7) h.fail("VP + field");
             add.invoke(logic, 1);

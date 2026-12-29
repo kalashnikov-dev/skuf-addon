@@ -2,6 +2,7 @@ package com.arturgpt.skufaddon.common.machine.multiblock.vp;
 
 import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
 import com.arturgpt.skufaddon.common.data.SkufBlocks;
+import com.arturgpt.skufaddon.common.machine.multiblock.endgame.Milestones;
 import com.arturgpt.skufaddon.common.machine.singleblock.tilt.SkufTiltMachine;
 
 import com.gregtechceu.gtceu.api.GTValues;
@@ -158,6 +159,10 @@ public final class VpController extends CoilWorkableElectricMultiblockMachine im
             int amount = cost(networkTier(), paid.size());
             if (energyContainer.getEnergyStored() >= amount && energyContainer.removeEnergy(amount) == amount) {
                 draw = amount;
+                // Recheck for players arriving at an already running installation.
+                if (getOffsetTimer() % 20 == 0 && commissioned(level)) {
+                    Milestones.nearby(level, getPos(), "vp_commission");
+                }
             } else {
                 paid.clear();
             }
@@ -167,13 +172,22 @@ public final class VpController extends CoilWorkableElectricMultiblockMachine im
         }
     }
 
-    boolean transmits(VpNetwork.Link link) {
-        if (!(getLevel() instanceof ServerLevel level) || !canSupply()) return false;
-        supply();
-        return draw > 0 && paid.contains(link) && link.enabled && link.target != null &&
+    boolean commissioned(ServerLevel level) {
+        // VpNetwork.bind gives each station a single relay. Unbound relays still cost EU.
+        return paid.stream().filter(link -> hasStation(level, link)).limit(2).count() == 2;
+    }
+
+    private boolean hasStation(ServerLevel level, VpNetwork.Link link) {
+        return link.enabled && link.target != null &&
                 level.shouldTickBlocksAt(link.relay) && !level.hasNeighborSignal(link.relay) &&
                 level.shouldTickBlocksAt(link.target) &&
                 VpNetwork.loaded(level, link.target) instanceof SkufTiltMachine;
+    }
+
+    boolean transmits(VpNetwork.Link link) {
+        if (!(getLevel() instanceof ServerLevel level) || !canSupply()) return false;
+        supply();
+        return draw > 0 && paid.contains(link) && hasStation(level, link);
     }
 
     @Override
