@@ -101,7 +101,7 @@ public final class ReportClient {
     @SubscribeEvent
     public static void renderWithoutMap(RenderGuiEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
-        if (HAS_MINIMAP || mc.options.hideGui || mc.player == null) return;
+        if (HAS_MINIMAP || mc.options.hideGui || mc.screen != null || mc.player == null) return;
         int y = 6;
         for (Component line : hudLines()) {
             int x = event.getWindow().getGuiScaledWidth() - 6 - mc.font.width(line);
