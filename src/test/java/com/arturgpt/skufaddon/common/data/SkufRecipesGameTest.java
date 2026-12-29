@@ -8,6 +8,7 @@ import com.gregtechceu.gtceu.api.capability.recipe.ItemRecipeCapability;
 import com.gregtechceu.gtceu.api.data.chemical.ChemicalHelper;
 import com.gregtechceu.gtceu.api.data.tag.TagPrefix;
 import com.gregtechceu.gtceu.api.recipe.GTRecipe;
+import com.gregtechceu.gtceu.api.recipe.RecipeHelper;
 import com.gregtechceu.gtceu.api.recipe.ingredient.FluidIngredient;
 import com.gregtechceu.gtceu.api.recipe.ingredient.SizedIngredient;
 import com.gregtechceu.gtceu.common.data.GTItems;
@@ -234,9 +235,9 @@ public final class SkufRecipesGameTest {
                     "pot_distillery", "vibe_stabilizer")) {
                 String recipe = model.equals("smoldering_pukan") ? model + "_hull_" + name :
                         model + (tier == GTValues.LV ? "" : "_" + name);
-                var gt = requireRecipe(helper, manager,
-                        model.equals("smoldering_pukan") ? tier : Math.min(tier, GTValues.UV),
-                        "assembler/craft_" + recipe);
+                boolean sealBatch = tier == GTValues.UHV && model.equals("smoldering_pukan");
+                var gt = requireRecipe(helper, manager, Math.min(tier, GTValues.UV),
+                        sealBatch ? "assembler/late_uhv_hulls" : "assembler/craft_" + recipe);
                 var outputs = gt.getOutputContents(ItemRecipeCapability.CAP);
                 var product = ((Ingredient) outputs.get(0).getContent()).getItems()[0];
                 if (!SkufAddon.id(name + "_" + model).equals(ForgeRegistries.ITEMS.getKey(product.getItem()))) {
@@ -326,6 +327,7 @@ public final class SkufRecipesGameTest {
                 "assembler/late_zpm_board",
                 "circuit_assembler/late_zpm_board_batch");
         checkLine(helper, manager, GTValues.UV,
+                "centrifuge/late_recycle_sediment",
                 "normis_filtration/late_cell_sludge",
                 "pot_distillery/late_ural_concentrate",
                 "vibe_stabilizer/late_strict_vibe",
@@ -348,6 +350,53 @@ public final class SkufRecipesGameTest {
                 "cnc_machine/late_settlement_crowbar",
                 "vibe_stabilizer/late_derevenskiy_pokoy");
         helper.succeed();
+    }
+
+    @GameTest(template = "empty_5x5")
+    public static void industrialProgression(GameTestHelper h) {
+        var db = h.getLevel().getServer().getRecipeManager();
+        checkLine(h, db, GTValues.ZPM, "autoclave/compress_vibe_singularity");
+        requireRecipe(h, db, GTValues.ZPM, "assembler/craft_factory_order_core");
+        var mill = requireRecipe(h, db, GTValues.EV, "cnc_machine/mill_pokhuit_frames");
+        var recycle = requireRecipe(h, db, GTValues.LV, "macerator/macerate_pokhuit_frame");
+        int frames = RecipeHelper.getOutputItems(mill).get(0).getCount();
+        int dust = RecipeHelper.getOutputItems(recycle).get(0).getCount();
+        if (frames != 4 || mill.getInputContents(ItemRecipeCapability.CAP).stream()
+                .noneMatch(input -> matches((Ingredient) input.getContent(),
+                        ChemicalHelper.get(TagPrefix.ingot, SkufMaterials.pokhuit,
+                                frames * dust))))
+            h.fail("CNC frame batch must conserve Pokhuit through GT recycling");
+        for (String id : List.of("assembler/late_uhv_hulls", "correct_manufacturing/plant_uhv_hulls")) {
+            var hulls = requireRecipe(h, db, GTValues.UV, id);
+            if (hulls.getInputContents(ItemRecipeCapability.CAP).stream()
+                    .noneMatch(input -> matches((Ingredient) input.getContent(), SkufItems.THIEVES_SEAL.asStack())))
+                h.fail("Missing seal in " + id);
+        }
+        var truss = requireRecipe(h, db, GTValues.UV, "assembler/late_factory_truss");
+        if (truss.getInputContents(ItemRecipeCapability.CAP).size() != 2)
+            h.fail("Trusses need a circuit to avoid consuming frames intended for the factory or barbed spans");
+        var sediment = requireRecipe(h, db, GTValues.UV, "centrifuge/late_recycle_sediment");
+        if (sediment.getInputContents(ItemRecipeCapability.CAP).stream()
+                .noneMatch(input -> matches((Ingredient) input.getContent(), SkufItems.LATRINE_SEDIMENT.asStack(2))) ||
+                !ItemStack.matches(RecipeHelper.getOutputItems(sediment).get(0),
+                        ChemicalHelper.get(TagPrefix.dust, SkufMaterials.slagIgnore)))
+            h.fail("Expected one slag from the two spare sediment");
+        var yields = Map.of("skufization/crystallize_dodik_sweat", 4,
+                "chelyabinsk_proval/craft_charred_developer_circuit", 2, "assembler/vp_casing_batch", 16);
+        for (var entry : yields.entrySet()) {
+            var recipe = requireRecipe(h, db, GTValues.IV, entry.getKey());
+            if (RecipeHelper.getOutputItems(recipe).get(0).getCount() != entry.getValue())
+                h.fail("Wrong batch size " + entry.getKey());
+        }
+        for (var bypass : List.of("chemical_reactor/crystallize_dodik_sweat",
+                "large_chemical_reactor/crystallize_dodik_sweat", "assembler/craft_charred_developer_circuit",
+                "chemical_reactor/late_memetic_neutron", "large_chemical_reactor/late_memetic_neutron",
+                "vibe_stabilizer/late_silence_imprint", "assembler/late_thieves_seal",
+                "assembler/craft_smoldering_pukan_hull_uhv")) {
+            if (db.byKey(ResourceLocation.fromNamespaceAndPath("gtceu", bypass)).isPresent())
+                h.fail("Multiblock bypass: " + bypass);
+        }
+        h.succeed();
     }
 
     @GameTest(template = "empty_5x5")

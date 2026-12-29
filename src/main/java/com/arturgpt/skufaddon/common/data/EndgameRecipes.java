@@ -65,7 +65,9 @@ final class EndgameRecipes {
                 .inputItems(ZONING_CASSETTE).inputFluids(balanda.getFluid(1000)).outputItems(SILENCE_IMPRINT, 2)
                 .duration(600).EUt(65536).save(out);
         int eu = VA[UV];
-        assembler.recipeBuilder("late_factory_truss").inputItems(FACTORY_FRAME).outputItems(SkufBlocks.FACTORY_TRUSS)
+        // An unprogrammed conversion also matches the controller and barbed span inputs.
+        assembler.recipeBuilder("late_factory_truss").inputItems(FACTORY_FRAME).circuitMeta(9)
+                .outputItems(SkufBlocks.FACTORY_TRUSS)
                 .duration(20).EUt(eu).save(out);
         assembler.recipeBuilder("late_ural_heart_block").inputItems(URAL_HEART).outputItems(SkufBlocks.URAL_HEART_BLOCK)
                 .duration(100).EUt(eu).save(out);

@@ -185,8 +185,8 @@ public final class SkufBalanceConfig {
                 .defineInRange("meaningStabilizerEUt", 32768, 1, 2097152);
 
         FACTORY_ORDER_CORE_EUT = builder
-                .comment("EU/t for Factory Order Core recipe (ZPM). Default: 131072")
-                .defineInRange("factoryOrderCoreEUt", 131072, 1, 8388608);
+                .comment("Base draw for the Factory Order Core, capped at working ZPM voltage (122880 EU/t).")
+                .defineInRange("factoryOrderCoreEUt", GTValues.VA[GTValues.ZPM], 1, GTValues.VA[GTValues.ZPM]);
 
         PROVAL_CONCRETE_MIXER_EUT = builder
                 .comment("EU/t for Proval Concrete recipe in Mixer (UV). Default: 524288")

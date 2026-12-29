@@ -163,6 +163,10 @@ final class LateGameRecipes {
                 .inputItems(dust, slagIgnore, 4).inputFluids(zhizhnyakLoss.getFluid(2000))
                 .outputItems(LATRINE_SEDIMENT, 4).outputFluids(cellSludge.getFluid(1000))
                 .duration(160).EUt(eu).save(provider);
+        // Each batch leaves two sediment after stabilizing the concentrate.
+        GTRecipeTypes.CENTRIFUGE_RECIPES.recipeBuilder("late_recycle_sediment")
+                .inputItems(LATRINE_SEDIMENT, 2).circuitMeta(6)
+                .outputItems(dust, slagIgnore).duration(100).EUt(eu).save(provider);
         SkufRecipeTypes.POT_DISTILLERY_RECIPES.recipeBuilder("late_ural_concentrate")
                 .inputItems(dust, defectiveMeaning, 2).inputFluids(cellSludge.getFluid(1000))
                 .outputItems(dust, normieDust, 2).outputFluids(uralConcentrate.getFluid(500))

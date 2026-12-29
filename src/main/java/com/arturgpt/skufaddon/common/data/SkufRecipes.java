@@ -1,5 +1,6 @@
 package com.arturgpt.skufaddon.common.data;
 
+import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
 import com.arturgpt.skufaddon.common.machine.multiblock.sauna.SaunaEgoraMachine;
 
 import com.gregtechceu.gtceu.api.GTValues;
@@ -121,7 +122,7 @@ public class SkufRecipes {
                 .outputFluids(SkufMaterials.stabilizedVibe.getFluid(4000))
                 .duration(120).EUt(GTValues.VA[GTValues.EV]).save(provider);
         SkufRecipeTypes.CNC_RECIPES.recipeBuilder("mill_pokhuit_frames")
-                .inputItems(ingot, SkufMaterials.pokhuit, 6).circuitMeta(4)
+                .inputItems(ingot, SkufMaterials.pokhuit, 8).circuitMeta(4)
                 .outputItems(frameGt, SkufMaterials.pokhuit, 4)
                 .duration(80).EUt(GTValues.VA[GTValues.EV]).save(provider);
     }
@@ -378,14 +379,8 @@ public class SkufRecipes {
                 .EUt(GTValues.VA[GTValues.UV])
                 .save(provider);
 
-        // UHV Smoldering Pukan
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_smoldering_pukan_hull_uhv")
-                .inputItems(plate, GTMaterials.Neutronium, 8)
-                .inputItems(cableGtSingle, GTMaterials.Europium, 1)
-                .outputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.UHV].asStack(1))
-                .duration(100)
-                .EUt(GTValues.VA[GTValues.UHV])
-                .save(provider);
+        // UHV hulls use the seal-based batches in LateGameRecipes and EndgameRecipes.
+        // A single-hull assembler recipe would also run in the GT large assembler.
 
         // LV uses the same working parts at the bench and in the assembler.
         starterMachine(provider, "normis_filtration_machine", "normis_filtration", "PCP", " DS",
@@ -872,7 +867,7 @@ public class SkufRecipes {
                 .inputFluids(SkufMaterials.stabilizedVibe.getFluid(16000))
                 .outputItems(SkufItems.VIBE_SINGULARITY)
                 .duration(800)
-                .EUt(GTValues.V[GTValues.ZPM])
+                .EUt(GTValues.VA[GTValues.ZPM])
                 .save(provider);
 
         // SKU-74: craft_factory_order_core
@@ -883,7 +878,7 @@ public class SkufRecipes {
                 .inputItems(SkufItems.DODIK_CIRCUIT_EXTREME, 1)
                 .outputItems(SkufItems.FACTORY_ORDER_CORE)
                 .duration(600)
-                .EUt(GTValues.V[GTValues.ZPM])
+                .EUt(SkufBalanceConfig.FACTORY_ORDER_CORE_EUT.get())
                 .save(provider);
     }
 
