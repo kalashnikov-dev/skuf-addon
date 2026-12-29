@@ -4,6 +4,7 @@ import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.api.machine.ISaunaProvider;
 import com.arturgpt.skufaddon.api.machine.ISaunaReceiver;
 import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
+import com.arturgpt.skufaddon.common.data.SkufItems;
 import com.arturgpt.skufaddon.common.machine.multiblock.endgame.VtykanieFields;
 import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpNetwork;
 import com.arturgpt.skufaddon.observer.ObserverHttpClient;
@@ -381,23 +382,22 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         if (getMachine().getOffsetTimer() % 10 != 0) {
             return;
         }
+        // Intercept the whole event before either effect, even when both thresholds were crossed at once.
+        boolean checkCables = canCheckCable || (canCheckGear && !hiddenCableDischarged);
+        if (getMachine() instanceof SkufTiltMachine machine && machine.absorbDischarge(checkCables, canCheckGear)) {
+            hiddenCableDischarged = hiddenGearDischarged = false;
+            hiddenHalf = false;
+            hiddenRemainder = 0;
+            reduceHiddenTilt(hiddenTilt);
+            return;
+        }
         int cablesMelted = 0;
         int gearExploded = 0;
-        if (canCheckCable) {
-            int melted = HiddenTiltDischarge.burnAttachedCables(getMachine());
-            if (melted > 0) {
-                cablesMelted += melted;
-                hiddenCableDischarged = true;
-            }
+        if (checkCables) {
+            cablesMelted = HiddenTiltDischarge.burnAttachedCables(getMachine());
+            if (cablesMelted > 0) hiddenCableDischarged = true;
         }
         if (canCheckGear) {
-            if (!hiddenCableDischarged) {
-                int melted = HiddenTiltDischarge.burnAttachedCables(getMachine());
-                if (melted > 0) {
-                    cablesMelted += melted;
-                    hiddenCableDischarged = true;
-                }
-            }
             int exploded = HiddenTiltDischarge.explodeAttachedEnergyGear(getMachine());
             if (exploded > 0) {
                 gearExploded += exploded;
@@ -628,6 +628,14 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
             }
         }
 
+        if (getMachine() instanceof SkufTiltMachine machine) {
+            var stack = machine.fuseSlot().getStackInSlot(0);
+            if (!stack.isEmpty()) {
+                boolean ready = stack.is(SkufItems.CAPACITOR.get());
+                tooltip.add(Component.translatable(ready ? "skufaddon.tilt.fuse_ready" : "skufaddon.tilt.fuse_spent")
+                        .withStyle(ready ? ChatFormatting.GREEN : ChatFormatting.GOLD));
+            }
+        }
         HiddenTiltJam jam = currentHiddenJam();
         tooltip.add(Component.translatable("skufaddon.tilt.hidden_debug", hiddenTilt, jam.debugKey())
                 .withStyle(ChatFormatting.DARK_PURPLE));

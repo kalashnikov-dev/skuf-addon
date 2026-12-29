@@ -11,6 +11,7 @@ import com.gregtechceu.gtceu.data.recipe.builder.GTRecipeBuilder;
 
 import net.minecraft.data.recipes.FinishedRecipe;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -104,7 +105,8 @@ final class LateGameRecipes {
                 .duration(300).EUt(eu).save(provider);
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("late_ugar_focus_module")
                 .inputItems(UGAR_FOCUSER).inputItems(SkufBlocks.CASING_POHUIT_REINFORCED)
-                .inputItems(plate, GTMaterials.RhodiumPlatedPalladium, 2).inputFluids(memeticResin.getFluid(250))
+                .inputItems(plate, GTMaterials.RhodiumPlatedPalladium).inputItems(Items.GLASS_PANE, 2)
+                .inputItems(wireFine, GTMaterials.Gold, 4).inputFluids(memeticResin.getFluid(250))
                 .outputItems(SkufBlocks.UGAR_FOCUS_MODULE).duration(200).EUt(eu).save(provider);
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("late_memetic_collider")
                 .inputItems(SkufComponentMachines.SMOLDERING_PUKAN[LuV].asStack())

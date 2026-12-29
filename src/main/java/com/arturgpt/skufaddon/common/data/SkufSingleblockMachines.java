@@ -31,6 +31,8 @@ public class SkufSingleblockMachines {
             String name = GTValues.VN[tier].toLowerCase() + "_" + baseName;
             target[tier] = SkufAddon.REGISTRATE
                     .machine(name, holder -> new SkufTiltMachine(holder, tier))
+                    // GTCEu sorts EMI workstations by the definition tier, independently of the block entity.
+                    .tier(tier)
                     .langValue(GTValues.VNF[tier] + langSuffix)
                     .recipeType(recipeType)
                     .editableUI(SimpleTieredMachine.EDITABLE_UI_CREATOR.apply(

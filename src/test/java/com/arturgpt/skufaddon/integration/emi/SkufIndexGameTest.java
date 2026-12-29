@@ -1,6 +1,9 @@
 package com.arturgpt.skufaddon.integration.emi;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.common.data.SkufSingleblockMachines;
+
+import com.gregtechceu.gtceu.api.GTValues;
 
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -17,6 +20,22 @@ import java.util.stream.Stream;
 public final class SkufIndexGameTest {
 
     private SkufIndexGameTest() {}
+
+    @GameTest(template = "empty_5x5")
+    public static void workstationTiers(GameTestHelper helper) {
+        // GTRecipeEMICategory sorts workstations by MachineDefinition.getTier(), not by the EMI index.
+        for (var family : List.of(SkufSingleblockMachines.NORMIS_FILTRATION_MACHINE,
+                SkufSingleblockMachines.CNC_MACHINE,
+                SkufSingleblockMachines.POT_DISTILLERY, SkufSingleblockMachines.VIBE_STABILIZER)) {
+            for (int tier = GTValues.LV; tier <= GTValues.UHV; tier++) {
+                var definition = family[tier];
+                if (definition.getTier() != tier ||
+                        definition.getRecipeTypes()[0] != family[GTValues.LV].getRecipeTypes()[0])
+                    helper.fail("Wrong workstation tier or category: " + definition.getId());
+            }
+        }
+        helper.succeed();
+    }
 
     @GameTest(template = "empty_5x5", timeoutTicks = 40)
     public static void allIndexEntriesRanked(GameTestHelper helper) {

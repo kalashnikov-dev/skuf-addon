@@ -29,6 +29,17 @@ public final class ReportLedger extends SavedData {
 
     private final Map<UUID, PlayerRow> players = new HashMap<>();
     private final ListTag reports = new ListTag();
+    // SavedData lives for the lifetime of the server. Reconnecting does not start a new shift.
+    private final ReportSummary.Counts shift = new ReportSummary.Counts();
+    private final ReportSummary.Counts lifetime = new ReportSummary.Counts();
+
+    public ReportSummary shiftSummary() {
+        return shift.snapshot(this::nameOf);
+    }
+
+    public ReportSummary lifetimeSummary() {
+        return lifetime.snapshot(this::nameOf);
+    }
 
     public static ReportLedger get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(ReportLedger::load, ReportLedger::new,
@@ -65,14 +76,7 @@ public final class ReportLedger extends SavedData {
     }
 
     public int receivedCount(UUID target) {
-        int count = 0;
-        for (Tag item : reports) {
-            if (item instanceof CompoundTag entry && entry.hasUUID("Target") &&
-                    target.equals(entry.getUUID("Target"))) {
-                count++;
-            }
-        }
-        return count;
+        return lifetime.receivedCount(target);
     }
 
     public String lastCustomReason(UUID target) {
@@ -110,6 +114,8 @@ public final class ReportLedger extends SavedData {
         }
         entry.putLong("GameTime", gameTime);
         reports.add(entry);
+        shift.add(sender, target, reasons, cleanCustom);
+        lifetime.add(sender, target, reasons, cleanCustom);
         players.put(sender, new PlayerRow(sender, row.name(), row.sent() + 1));
         setDirty();
         return true;
@@ -123,6 +129,12 @@ public final class ReportLedger extends SavedData {
             ledger.players.put(id, new PlayerRow(id, player.getString("Name"), player.getInt("Sent")));
         }
         ledger.reports.addAll(tag.getList("Reports", Tag.TAG_COMPOUND));
+        for (Tag item : ledger.reports) {
+            if (item instanceof CompoundTag entry && entry.hasUUID("Sender") && entry.hasUUID("Target")) {
+                ledger.lifetime.add(entry.getUUID("Sender"), entry.getUUID("Target"), entry.getInt("Reasons"),
+                        ReportReason.sanitizeCustomReason(entry.getString("CustomReason")));
+            }
+        }
         return ledger;
     }
 

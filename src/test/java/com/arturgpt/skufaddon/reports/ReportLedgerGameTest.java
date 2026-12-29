@@ -128,4 +128,51 @@ public final class ReportLedgerGameTest {
         }
         helper.succeed();
     }
+
+    @GameTest(template = "empty_5x5")
+    public static void shiftSummaryAndHistory(GameTestHelper h) {
+        var ledger = new ReportLedger();
+        var a = UUID.randomUUID();
+        var b = UUID.randomUUID();
+        ledger.register(a, "Arsen");
+        ledger.register(b, "Kostyan");
+        if (!ledger.shiftSummary().equals(ReportSummary.EMPTY) || !ledger.lifetimeSummary().equals(ReportSummary.EMPTY))
+            h.fail("Nonempty leaderboard without reports");
+        ledger.submit(b, ReportLedger.BOG_A_ID, ReportReason.SWEAT.bit, 1);
+        if (ledger.shiftSummary().player().count() != 0 || ledger.shiftSummary().selfReports() != 0)
+            h.fail("Bog A is neither a player nor a self-report");
+        ledger.submit(a, a, ReportReason.SWEAT.bit | ReportReason.REPLAY.bit, 2);
+        if (!ledger.shiftSummary().sender().label().equals("Arsen"))
+            h.fail("Tied leaders must be sorted by name");
+        ledger.submit(a, b, ReportReason.REPLAY.bit, "  опоздал   на смену ", 3);
+        ledger.submit(a, b, ReportReason.SWEAT.bit, "ОПОЗДАЛ НА СМЕНУ", 4);
+        ledger.register(b, "Arthur");
+        ledger.submit(a, UUID.randomUUID(), ReportReason.SWEAT.bit, 5);
+        var summary = ledger.shiftSummary();
+        if (!summary.equals(ledger.lifetimeSummary()) || summary.total() != 4 ||
+                !summary.sender().equals(new ReportSummary.Top("Arsen", 3)) ||
+                !summary.player().equals(new ReportSummary.Top("Arthur", 2)) ||
+                !summary.reason().equals(new ReportSummary.Top(ReportReason.SWEAT.ruLabel, 3)) ||
+                summary.selfReports() != 1 || summary.bogReports() != 1)
+            h.fail("Unexpected report summary: " + summary);
+        var restored = ReportLedger.load(ledger.save(new CompoundTag()));
+        if (!restored.shiftSummary().equals(ReportSummary.EMPTY) || !restored.lifetimeSummary().equals(summary))
+            h.fail("Only lifetime stats should survive server restart");
+        restored.submit(b, b, 0, "опоздал на смену", 6);
+        restored.submit(b, a, 0, "опоздал на смену", 7);
+        if (restored.shiftSummary().total() != 2 || restored.shiftSummary().selfReports() != 1 ||
+                restored.lifetimeSummary().selfReports() != 2 || restored.lifetimeSummary().total() != 6 ||
+                !restored.lifetimeSummary().reason().equals(new ReportSummary.Top("опоздал на смену", 4)))
+            h.fail("Custom reasons or independent shift counters failed");
+        var packet = new ReportNetwork.Roster(restored.roster(), restored.shiftSummary(), restored.lifetimeSummary());
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            packet.write(buf);
+            if (!packet.equals(ReportNetwork.Roster.read(buf)) || buf.isReadable())
+                h.fail("Roster summary wire format");
+        } finally {
+            buf.release();
+        }
+        h.succeed();
+    }
 }

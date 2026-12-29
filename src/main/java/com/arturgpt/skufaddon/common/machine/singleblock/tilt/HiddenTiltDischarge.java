@@ -37,6 +37,31 @@ final class HiddenTiltDischarge {
 
     private HiddenTiltDischarge() {}
 
+    // A disconnected machine must not spend its fuse merely for reaching a threshold.
+    static boolean hasTarget(MetaMachine source, boolean cable, boolean gear) {
+        var level = source.getLevel();
+        var cables = collectAttachedCables(level, source.getPos());
+        if (cable && !cables.isEmpty()) return true;
+        if (gear) {
+            for (var pos : gearCandidates(source, cables)) {
+                if (isEnergyInfrastructure(MetaMachine.getMachine(level, pos))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<BlockPos> gearCandidates(MetaMachine source, List<BlockPos> cables) {
+        Set<BlockPos> cableSet = new HashSet<>(cables);
+        Set<BlockPos> candidates = new HashSet<>();
+        addNeighbors(candidates, source.getPos());
+        for (BlockPos cablePos : cables) {
+            addNeighbors(candidates, cablePos);
+        }
+        candidates.remove(source.getPos());
+        candidates.removeAll(cableSet);
+        return candidates;
+    }
+
     static int burnAttachedCables(MetaMachine machine) {
         Level level = machine.getLevel();
         if (level == null || level.isClientSide) {
@@ -61,15 +86,7 @@ final class HiddenTiltDischarge {
         if (level == null || level.isClientSide) {
             return 0;
         }
-        List<BlockPos> cables = collectAttachedCables(level, source.getPos());
-        Set<BlockPos> cableSet = new HashSet<>(cables);
-        Set<BlockPos> candidates = new HashSet<>();
-        addNeighbors(candidates, source.getPos());
-        for (BlockPos cablePos : cables) {
-            addNeighbors(candidates, cablePos);
-        }
-        candidates.remove(source.getPos());
-        candidates.removeAll(cableSet);
+        var candidates = gearCandidates(source, collectAttachedCables(level, source.getPos()));
 
         long voltage = source instanceof ITieredMachine tiered ? GTValues.V[tiered.getTier()] : GTValues.V[GTValues.LV];
         float power = GTUtil.getExplosionPower(voltage);
