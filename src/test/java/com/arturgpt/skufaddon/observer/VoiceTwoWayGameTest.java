@@ -187,7 +187,7 @@ public final class VoiceTwoWayGameTest {
         }
     }
 
-    @GameTest(batch = "observer_voice_two_way", template = "empty_5x5", timeoutTicks = 160)
+    @GameTest(batch = "observer_voice_input_payload", template = "empty_5x5", timeoutTicks = 160)
     public static void voiceInputEndpointPayloadAndMicCommand(GameTestHelper helper) {
         CopyOnWriteArrayList<JsonObject> captured = new CopyOnWriteArrayList<>();
         HttpServer mock;
@@ -332,7 +332,7 @@ public final class VoiceTwoWayGameTest {
         helper.succeed();
     }
 
-    @GameTest(batch = "observer_voice_two_way", template = "empty_5x5", timeoutTicks = 120)
+    @GameTest(batch = "observer_voice_stream_vision", template = "empty_5x5", timeoutTicks = 120)
     public static void voiceStreamVisionRequestHandledCleanly(GameTestHelper helper) {
         CopyOnWriteArrayList<JsonObject> captured = new CopyOnWriteArrayList<>();
         HttpServer mock;

@@ -26,7 +26,7 @@ public final class PrivateDmGameTest {
 
     private PrivateDmGameTest() {}
 
-    @GameTest(batch = "observer_private_dm", template = "empty_5x5", timeoutTicks = 160)
+    @GameTest(batch = "observer_private_dm_routing", template = "empty_5x5", timeoutTicks = 160)
     public static void extractPrivateDmAndPayloadRouting(GameTestHelper helper) {
         if (!"привет бро".equals(ObserverEvents.extractPrivateDmMessage("@а привет бро")) ||
                 !"где скуфит?".equals(ObserverEvents.extractPrivateDmMessage("  @А   где скуфит? ")) ||
@@ -110,7 +110,7 @@ public final class PrivateDmGameTest {
         });
     }
 
-    @GameTest(batch = "observer_private_dm", template = "empty_5x5", timeoutTicks = 160)
+    @GameTest(batch = "observer_private_dm_stream", template = "empty_5x5", timeoutTicks = 160)
     public static void eventsStreamHandlesNdjsonAndFallsBackOn404(GameTestHelper helper) {
         CopyOnWriteArrayList<String> paths = new CopyOnWriteArrayList<>();
         HttpServer mock;
