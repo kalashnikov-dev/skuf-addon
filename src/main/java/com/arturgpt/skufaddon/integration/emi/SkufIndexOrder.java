@@ -50,7 +50,7 @@ final class SkufIndexOrder {
 
         ids.addAll(List.of("casing_proval_concrete", "block_broken_monitor", "egor_core", "casing_pohuit_reinforced",
                 "vp_transmitter", "vp_relay", "vp_synchronizer"));
-        ids.addAll(List.of("cnc_bit", "cnc_cutter", "capacitor", "burnt_capacitor", "burnt_cable_debris",
+        ids.addAll(List.of("iphone_13", "cnc_bit", "cnc_cutter", "capacitor", "burnt_capacitor", "burnt_cable_debris",
                 "myposhko_script", "pravilnaya_vesh", "charred_developer_circuit", "demo", "normis_singularity",
                 "correct_matter_microcapsule", "antizoomer_core", "absolute_pohuit",
                 "postirony_lens", "ugar_focuser", "ugar_focus_module", "collision_casing", "meaning_stabilizer",

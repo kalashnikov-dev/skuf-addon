@@ -41,6 +41,9 @@ public final class ObserverConfig {
     public static final ForgeConfigSpec.BooleanValue WORLD_INTERVENTIONS_ENABLED;
     public static final ForgeConfigSpec.IntValue WORLD_COOLDOWN_MINUTES;
 
+    /** Требовать наличие предмета «Айфон 13» для /boga call (по умолчанию выкл — мягкий режим). */
+    public static final ForgeConfigSpec.BooleanValue REQUIRE_PHONE_FOR_CALL;
+
     /**
      * Входящий HTTP (Claude/MCP → игровой чат). Только bind localhost.
      * Python sidecar шлёт сюда при SEND_CHAT_BACKEND=mod.
@@ -106,6 +109,10 @@ public final class ObserverConfig {
         WORLD_COOLDOWN_MINUTES = builder
                 .comment("Minimum minutes between non-forced SkyExecutor world actions per player.")
                 .defineInRange("worldCooldownMinutes", 25, 1, 180);
+
+        REQUIRE_PHONE_FOR_CALL = builder
+                .comment("Require iPhone 13 in inventory for /boga call (default false = soft companion mode).")
+                .define("requirePhoneForCall", false);
 
         INBOUND_HTTP_ENABLED = builder
                 .comment("Localhost HTTP for external agents (Claude MCP) to write to game chat.")

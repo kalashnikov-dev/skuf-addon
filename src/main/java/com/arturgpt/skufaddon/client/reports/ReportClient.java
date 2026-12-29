@@ -66,6 +66,13 @@ public final class ReportClient {
         if (Minecraft.getInstance().screen instanceof ReportScreen screen) screen.receipt(target, accepted);
     }
 
+    public static void openPrefilled(@org.jetbrains.annotations.Nullable UUID targetId, int reasonMask,
+                                     String customReason) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        mc.setScreen(new ReportScreen(targetId, reasonMask, customReason));
+    }
+
     @SubscribeEvent
     public static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;

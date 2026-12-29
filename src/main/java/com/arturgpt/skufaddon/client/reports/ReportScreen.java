@@ -31,7 +31,9 @@ final class ReportScreen extends Screen {
     private int firstPlayer;
     private Set<UUID> onlinePlayers = Set.of();
     private int mask;
+    private int prefillMask;
     private String customReason = "";
+    private String prefillCustomReason = "";
     private EditBox customReasonBox;
     private boolean sending;
     private boolean accepted;
@@ -43,6 +45,28 @@ final class ReportScreen extends Screen {
 
     ReportScreen() {
         super(label("title"));
+    }
+
+    ReportScreen(@org.jetbrains.annotations.Nullable UUID targetId, int reasonMask, String customReason) {
+        super(label("title"));
+        this.prefillMask = reasonMask;
+        this.prefillCustomReason = ReportReason.sanitizeCustomReason(customReason);
+        this.mask = reasonMask;
+        this.customReason = this.prefillCustomReason;
+        if (targetId != null) {
+            if (ReportLedger.isBogA(targetId)) {
+                this.target = new PlayerRow(ReportLedger.BOG_A_ID, ReportLedger.BOG_A_NAME, 0);
+                this.page = Page.REASONS;
+            } else {
+                for (PlayerRow row : ReportClient.players()) {
+                    if (row.id().equals(targetId)) {
+                        this.target = row;
+                        this.page = Page.REASONS;
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     private static Component label(String key, Object... args) {
@@ -80,8 +104,8 @@ final class ReportScreen extends Screen {
             button(left + 12, top + 44 + (i - firstPlayer) * 22, panelWidth - 24,
                     label("player", row.name(), status), () -> {
                         target = row;
-                        mask = 0;
-                        customReason = "";
+                        mask = prefillMask;
+                        customReason = prefillCustomReason;
                         page = Page.REASONS;
                         rebuildWidgets();
                     });

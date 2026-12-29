@@ -73,6 +73,7 @@ from app.storyteller import (  # noqa: E402
 from app.trajectories import TrajectoryLogger  # noqa: E402
 from app.voice_call import VoiceCallManager  # noqa: E402
 from app.voice_live import SAMPLE_RATE, ClauseBuffer, LiveVoiceService  # noqa: E402
+from app.voice_report import parse_voice_report  # noqa: E402
 from app.voice_stt import (  # noqa: E402
     VoiceSttService,
     should_request_voice_screenshot,
@@ -331,6 +332,24 @@ class VoiceInputRequest(BaseModel):
     dimension: str | None = None
     pos: list[int] | None = None
     guide_snapshot: dict[str, Any] | None = None
+
+
+class VoiceReportRequest(BaseModel):
+    player: str
+    wav_b64: str
+    candidates: list[str] = Field(default_factory=list)
+
+
+class VoiceReportResponse(BaseModel):
+    ok: bool = False
+    transcript: str = ""
+    target_name: str | None = None
+    reasons_mask: int = 0
+    custom_reason: str = ""
+    needs_picker: bool = True
+    reason: str | None = None
+    stt_model: str | None = None
+    stt_latency_ms: int = 0
 
 
 class VoiceInputResponse(BaseModel):
@@ -2672,6 +2691,46 @@ def _decode_valid_wav(raw_b64: str) -> bytes | None:
     if not (decoded.startswith(b"RIFF") and decoded[8:12] == b"WAVE"):
         return None
     return decoded
+
+
+@app.post("/voice/report", response_model=VoiceReportResponse, dependencies=[Depends(require_events_auth)])
+async def receive_voice_report(body: VoiceReportRequest):
+    """Receive 16 kHz mono WAV voice report from iPhone 13, transcribe via STT, and parse target/reasons."""
+    wav_bytes = _decode_valid_wav(body.wav_b64)
+    if wav_bytes is None:
+        return VoiceReportResponse(ok=False, reason="invalid_wav", needs_picker=True)
+
+    stt_res = await asyncio.to_thread(get_voice_stt().transcribe, wav_bytes)
+    if not stt_res.text:
+        return VoiceReportResponse(
+            ok=False,
+            reason=stt_res.error or "empty_transcript",
+            needs_picker=True,
+            stt_model=stt_res.model or None,
+            stt_latency_ms=stt_res.latency_ms,
+        )
+
+    nick_map: dict[str, str] | None = None
+    if bog_arthur is not None and getattr(bog_arthur, "corpus", None) is not None:
+        lb = getattr(bog_arthur.corpus, "lorebook", None)
+        if lb is not None:
+            nick_map = getattr(lb, "nickname_map", None)
+
+    parsed = parse_voice_report(
+        stt_res.text,
+        body.candidates,
+        nickname_map=nick_map,
+    )
+    return VoiceReportResponse(
+        ok=True,
+        transcript=stt_res.text,
+        target_name=parsed["target_name"],
+        reasons_mask=int(parsed["reasons_mask"]),
+        custom_reason=parsed["custom_reason"],
+        needs_picker=bool(parsed["needs_picker"]),
+        stt_model=stt_res.model or None,
+        stt_latency_ms=stt_res.latency_ms,
+    )
 
 
 @app.post("/voice/input", response_model=VoiceInputResponse, dependencies=[Depends(require_events_auth)])

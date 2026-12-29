@@ -1,0 +1,15 @@
+{
+  "loader": "forge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "skufaddon:item/iphone_13_3d_in_call"
+  },
+  "perspectives": {
+    "gui": {
+      "parent": "skufaddon:item/iphone_13_gui_in_call"
+    },
+    "fixed": {
+      "parent": "skufaddon:item/iphone_13_gui_in_call"
+    }
+  }
+}

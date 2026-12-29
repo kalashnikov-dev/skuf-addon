@@ -31,9 +31,52 @@ public final class SvcVoiceBridge {
         Set<UUID> deliveredPlayers();
     }
 
+    /**
+     * Generic mic interceptor hook allowing external packages (e.g., phone calls or voice reports)
+     * to consume Simple Voice Chat mic packets before Bog A STT/call routing runs.
+     */
+    @FunctionalInterface
+    public interface MicInterceptor {
+
+        /** Return true to consume this packet and skip Bog A STT/call routing. */
+        boolean onMicFrame(ServerPlayer speaker, @Nullable short[] pcm48k, boolean endOfTransmission);
+    }
+
+    /**
+     * Dedicated 48 kHz mono audio output channel for P2P calls (private earpiece or speakerphone).
+     */
+    public interface PhoneAudioChannel {
+
+        void sendPcm48k(short[] pcm48k, boolean speakerphone, ServerPlayer listener);
+
+        void close();
+    }
+
     private static final String SVC_MOD_ID = "voicechat";
 
     private SvcVoiceBridge() {}
+
+    public static void setMicInterceptor(@Nullable MicInterceptor interceptor) {
+        if (!isSvcLoaded()) {
+            return;
+        }
+        com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.setMicInterceptor(interceptor);
+    }
+
+    public static boolean isPlayerConnected(UUID playerUuid) {
+        if (!isSvcLoaded() || playerUuid == null) {
+            return false;
+        }
+        return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.isPlayerConnected(playerUuid);
+    }
+
+    @Nullable
+    public static PhoneAudioChannel openPhoneChannel(ServerPlayer listener) {
+        if (!isSvcLoaded() || listener == null) {
+            return null;
+        }
+        return com.arturgpt.skufaddon.observer.svc.SvcVoiceBridgeImpl.openPhoneChannel(listener);
+    }
 
     public static boolean isSvcLoaded() {
         return ModList.get().isLoaded(SVC_MOD_ID);

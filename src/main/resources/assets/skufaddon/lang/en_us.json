@@ -532,5 +532,14 @@
   "item.skufaddon.makhorka_smoke_bucket": "Shag Smoke Bucket",
   "material.skufaddon.village_silence": "Village Silence",
   "fluid.skufaddon.village_silence": "Village Silence",
-  "item.skufaddon.village_silence_bucket": "Village Silence Bucket"
+  "item.skufaddon.village_silence_bucket": "Village Silence Bucket",
+  "item.skufaddon.iphone_13": "iPhone 13",
+  "skufaddon.phone.tooltip.1": "§7RMB - screen (Bog A, calls, DM, camera) · Shift+RMB - voice report",
+  "skufaddon.phone.tooltip.2": "§8Stays connected in pocket. Ear pose while held in either hand.",
+  "skufaddon.phone.msg.offline": "[iPhone 13] Player is offline.",
+  "skufaddon.phone.msg.need_phone": "[iPhone 13] You need an iPhone 13 in your inventory.",
+  "skufaddon.phone.msg.no_phone_target": "[iPhone 13] %s is unreachable (no iPhone 13).",
+  "skufaddon.phone.msg.busy": "[iPhone 13] %s is busy.",
+  "skufaddon.phone.msg.no_answer": "[iPhone 13] %s did not answer.",
+  "skufaddon.phone.msg.missed": "[iPhone 13] Missed call from %s."
 }

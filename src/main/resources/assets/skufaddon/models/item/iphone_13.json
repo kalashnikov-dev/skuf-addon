@@ -1,0 +1,35 @@
+{
+  "loader": "forge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "skufaddon:item/iphone_13_3d_idle"
+  },
+  "perspectives": {
+    "gui": {
+      "parent": "skufaddon:item/iphone_13_gui_idle"
+    },
+    "fixed": {
+      "parent": "skufaddon:item/iphone_13_gui_idle"
+    }
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "skufaddon:phone_state": 0.25
+      },
+      "model": "skufaddon:item/iphone_13_state_1"
+    },
+    {
+      "predicate": {
+        "skufaddon:phone_state": 0.5
+      },
+      "model": "skufaddon:item/iphone_13_state_2"
+    },
+    {
+      "predicate": {
+        "skufaddon:phone_state": 0.75
+      },
+      "model": "skufaddon:item/iphone_13_state_3"
+    }
+  ]
+}

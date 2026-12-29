@@ -17,9 +17,11 @@ import net.minecraft.server.level.ServerPlayer;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
 import de.maxhenkel.voicechat.api.audiochannel.AudioPlayer;
+import de.maxhenkel.voicechat.api.audiochannel.LocationalAudioChannel;
 import de.maxhenkel.voicechat.api.audiochannel.StaticAudioChannel;
 import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import de.maxhenkel.voicechat.api.opus.OpusDecoder;
+import de.maxhenkel.voicechat.api.opus.OpusEncoder;
 
 import java.io.ByteArrayOutputStream;
 import java.util.Collections;
@@ -63,8 +65,111 @@ public final class SvcVoiceBridgeImpl {
     });
     @Nullable
     private static volatile ScheduledFuture<?> sweepTask;
+    @Nullable
+    private static volatile SvcVoiceBridge.MicInterceptor micInterceptor;
 
     private SvcVoiceBridgeImpl() {}
+
+    public static void setMicInterceptor(@Nullable SvcVoiceBridge.MicInterceptor interceptor) {
+        micInterceptor = interceptor;
+    }
+
+    public static boolean isPlayerConnected(UUID playerUuid) {
+        VoicechatServerApi api = SkufVoicechatPlugin.getServerApi();
+        if (api == null || playerUuid == null) {
+            return false;
+        }
+        VoicechatConnection conn = api.getConnectionOf(playerUuid);
+        return conn != null && conn.isInstalled() && conn.isConnected();
+    }
+
+    @Nullable
+    public static SvcVoiceBridge.PhoneAudioChannel openPhoneChannel(ServerPlayer listener) {
+        VoicechatServerApi api = SkufVoicechatPlugin.getServerApi();
+        if (api == null || listener == null || listener.hasDisconnected()) {
+            return null;
+        }
+        VoicechatConnection conn = api.getConnectionOf(listener.getUUID());
+        if (conn == null || !conn.isInstalled() || !conn.isConnected()) {
+            return null;
+        }
+        StaticAudioChannel staticChannel = api.createStaticAudioChannel(UUID.randomUUID());
+        if (staticChannel == null) {
+            return null;
+        }
+        staticChannel.setCategory(SkufVoicechatPlugin.PHONE_CATEGORY_ID);
+        staticChannel.addTarget(conn);
+        return new SvcPhoneAudioChannel(api, staticChannel, api.createEncoder());
+    }
+
+    private static final class SvcPhoneAudioChannel implements SvcVoiceBridge.PhoneAudioChannel {
+
+        private static final float SPEAKER_DISTANCE = 14.0F;
+
+        private final VoicechatServerApi api;
+        private final StaticAudioChannel staticChannel;
+        private final OpusEncoder encoder;
+        @Nullable
+        private LocationalAudioChannel locationalChannel;
+        @Nullable
+        private net.minecraft.server.level.ServerLevel locationalLevel;
+        private boolean closed;
+
+        SvcPhoneAudioChannel(VoicechatServerApi api, StaticAudioChannel staticChannel, OpusEncoder encoder) {
+            this.api = api;
+            this.staticChannel = staticChannel;
+            this.encoder = encoder;
+        }
+
+        @Override
+        public synchronized void sendPcm48k(short[] pcm48k, boolean speakerphone, ServerPlayer listener) {
+            if (closed || pcm48k == null || pcm48k.length == 0 || listener == null || listener.hasDisconnected()) {
+                return;
+            }
+            byte[] encoded;
+            try {
+                encoded = encoder.encode(pcm48k);
+            } catch (Exception e) {
+                return;
+            }
+            if (encoded == null || encoded.length == 0) {
+                return;
+            }
+            if (speakerphone) {
+                net.minecraft.server.level.ServerLevel level = listener.serverLevel();
+                var pos = api.createPosition(listener.getX(), listener.getEyeY(), listener.getZ());
+                if (locationalChannel == null || locationalLevel != level) {
+                    locationalChannel = api.createLocationalAudioChannel(UUID.randomUUID(),
+                            api.fromServerLevel(level), pos);
+                    locationalLevel = level;
+                    if (locationalChannel != null) {
+                        locationalChannel.setCategory(SkufVoicechatPlugin.PHONE_CATEGORY_ID);
+                        locationalChannel.setDistance(SPEAKER_DISTANCE);
+                    }
+                } else {
+                    locationalChannel.updateLocation(pos);
+                }
+                if (locationalChannel != null) {
+                    locationalChannel.send(encoded);
+                    return;
+                }
+            }
+            staticChannel.send(encoded);
+        }
+
+        @Override
+        public synchronized void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            try {
+                encoder.close();
+            } catch (Exception ignored) {}
+            locationalChannel = null;
+            locationalLevel = null;
+        }
+    }
 
     public static boolean isActive() {
         return SkufVoicechatPlugin.getServerApi() != null;
@@ -85,7 +190,7 @@ public final class SvcVoiceBridgeImpl {
     }
 
     public static void onMicrophonePacket(MicrophonePacketEvent event) {
-        if (!ObserverConfig.ENABLED.get() || !ObserverConfig.SVC_VOICE_INPUT_ENABLED.get()) {
+        if (!ObserverConfig.ENABLED.get() && micInterceptor == null) {
             return;
         }
         VoicechatConnection conn = event.getSenderConnection();
@@ -97,6 +202,37 @@ public final class SvcVoiceBridgeImpl {
             return;
         }
         UUID uuid = player.getUUID();
+        VoicechatServerApi api = event.getVoicechat();
+        byte[] opus = event.getPacket().getOpusEncodedData();
+        SvcVoiceBridge.MicInterceptor interceptor = micInterceptor;
+        short[] preDecoded48k = null;
+
+        if (interceptor != null) {
+            if (opus == null || opus.length == 0) {
+                PlayerMicState existing = MIC_STATES.get(uuid);
+                if (existing != null) {
+                    try {
+                        existing.decoder.resetState();
+                    } catch (Exception ignored) {}
+                }
+                if (interceptor.onMicFrame(player, null, true)) {
+                    return;
+                }
+            } else {
+                PlayerMicState state = MIC_STATES.computeIfAbsent(uuid,
+                        id -> new PlayerMicState(api.createDecoder(), player));
+                state.lastPlayer = player;
+                preDecoded48k = state.decoder.decode(opus);
+                if (preDecoded48k != null && preDecoded48k.length > 0 &&
+                        interceptor.onMicFrame(player, preDecoded48k, false)) {
+                    return;
+                }
+            }
+        }
+
+        if (!ObserverConfig.ENABLED.get() || !ObserverConfig.SVC_VOICE_INPUT_ENABLED.get()) {
+            return;
+        }
         VoiceMicManager.MicMode mode = VoiceMicManager.getMode(uuid);
         if (mode == VoiceMicManager.MicMode.OFF) {
             return;
@@ -107,14 +243,12 @@ public final class SvcVoiceBridgeImpl {
             return;
         }
 
-        VoicechatServerApi api = event.getVoicechat();
         PlayerMicState state = MIC_STATES.computeIfAbsent(uuid, id -> {
             OpusDecoder dec = api.createDecoder();
             return new PlayerMicState(dec, player);
         });
         state.lastPlayer = player;
 
-        byte[] opus = event.getPacket().getOpusEncodedData();
         if (opus == null || opus.length == 0) {
             try {
                 state.decoder.resetState();
@@ -130,7 +264,7 @@ public final class SvcVoiceBridgeImpl {
             return;
         }
 
-        short[] pcm48k = state.decoder.decode(opus);
+        short[] pcm48k = preDecoded48k != null ? preDecoded48k : state.decoder.decode(opus);
         if (pcm48k == null || pcm48k.length == 0) {
             return;
         }

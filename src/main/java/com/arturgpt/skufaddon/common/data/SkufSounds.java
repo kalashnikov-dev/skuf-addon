@@ -18,12 +18,21 @@ public final class SkufSounds {
             SkufAddon.MOD_ID);
     public static final RegistryObject<SoundEvent> BOGA_VOICE = SOUNDS.register("boga_voice",
             () -> SoundEvent.createVariableRangeEvent(SkufAddon.id("boga_voice")));
+    public static final RegistryObject<SoundEvent> PHONE_RINGTONE = register("phone_ringtone");
+    public static final RegistryObject<SoundEvent> PHONE_DIALTONE = register("phone_dialtone");
+    public static final RegistryObject<SoundEvent> PHONE_HANGUP = register("phone_hangup");
+    public static final RegistryObject<SoundEvent> PHONE_REC_START = register("phone_rec_start");
+    public static final RegistryObject<SoundEvent> PHONE_REPORT_SENT = register("phone_report_sent");
     public static final List<RegistryObject<SoundEvent>> MUSIC_TRACKS = registerMusicTracks();
 
     private SkufSounds() {}
 
     public static void init(IEventBus modEventBus) {
         SOUNDS.register(modEventBus);
+    }
+
+    private static RegistryObject<SoundEvent> register(String id) {
+        return SOUNDS.register(id, () -> SoundEvent.createVariableRangeEvent(SkufAddon.id(id)));
     }
 
     private static List<RegistryObject<SoundEvent>> registerMusicTracks() {

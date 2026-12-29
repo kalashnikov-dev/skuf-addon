@@ -961,6 +961,15 @@ public class SkufRecipes {
                 SkufItems.CNC_BIT.asStack(),
                 "fR",
                 'R', ChemicalHelper.get(rod, SkufMaterials.honestSteel));
+
+        // Hour-1 social gadget: vanilla-tier crafting, no EU requirement
+        VanillaRecipeHelper.addShapedRecipe(provider, true, "craft_iphone_13",
+                SkufItems.IPHONE_13.asStack(),
+                "IGI", "CRC", "IRI",
+                'I', Items.IRON_INGOT,
+                'G', Items.GLASS_PANE,
+                'C', Items.COPPER_INGOT,
+                'R', Items.REDSTONE);
     }
 
     // All bench layouts share the wired chassis. The assembler saves one cable.

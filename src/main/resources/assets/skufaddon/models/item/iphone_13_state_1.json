@@ -1,0 +1,15 @@
+{
+  "loader": "forge:separate_transforms",
+  "gui_light": "front",
+  "base": {
+    "parent": "skufaddon:item/iphone_13_3d_ringing"
+  },
+  "perspectives": {
+    "gui": {
+      "parent": "skufaddon:item/iphone_13_gui_ringing"
+    },
+    "fixed": {
+      "parent": "skufaddon:item/iphone_13_gui_ringing"
+    }
+  }
+}

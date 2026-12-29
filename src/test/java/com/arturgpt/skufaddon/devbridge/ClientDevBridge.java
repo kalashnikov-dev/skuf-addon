@@ -779,6 +779,132 @@ public final class ClientDevBridge {
         });
     }
 
+    static JsonObject useHeldItem(boolean shift, boolean release) throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.gameMode == null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Not in world");
+                return err;
+            }
+            if (release) {
+                mc.gameMode.releaseUsingItem(mc.player);
+                mc.player.setShiftKeyDown(false);
+            } else {
+                mc.player.setShiftKeyDown(shift);
+                mc.gameMode.useItem(mc.player, net.minecraft.world.InteractionHand.MAIN_HAND);
+            }
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("shift", shift);
+            res.addProperty("release", release);
+            res.addProperty("screen", mc.screen != null ? mc.screen.getClass().getSimpleName() : null);
+            return res;
+        });
+    }
+
+    static JsonObject getPhoneState() throws Exception {
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            JsonObject res = new JsonObject();
+            res.addProperty("selfState", com.arturgpt.skufaddon.client.phone.PhoneClientState.selfState());
+            res.addProperty("peerName", com.arturgpt.skufaddon.client.phone.PhoneClientState.peerName());
+            res.addProperty("bogaCall", com.arturgpt.skufaddon.client.phone.PhoneClientState.isBogACall());
+            res.addProperty("incoming", com.arturgpt.skufaddon.client.phone.PhoneClientState.isIncoming());
+            res.addProperty("outgoing", com.arturgpt.skufaddon.client.phone.PhoneClientState.isOutgoing());
+            res.addProperty("speakerphone", com.arturgpt.skufaddon.client.phone.PhoneClientState.isSpeakerphone());
+            res.addProperty("incomingBanner",
+                    com.arturgpt.skufaddon.client.phone.PhoneClientState.hasIncomingBanner());
+            res.addProperty("incomingCaller",
+                    com.arturgpt.skufaddon.client.phone.PhoneClientState.incomingCallerBanner());
+            var pending = com.arturgpt.skufaddon.client.phone.PhoneClientState.pendingReport();
+            res.addProperty("hasPendingReport", pending != null);
+            if (pending != null) {
+                res.addProperty("pendingTarget", pending.targetName());
+                res.addProperty("pendingReasonMask", pending.reasonMask());
+                res.addProperty("pendingCustomReason", pending.customReason());
+            }
+            res.addProperty("contactsCount", com.arturgpt.skufaddon.client.phone.PhoneClientState.contacts().size());
+            res.addProperty("screen", mc.screen != null ? mc.screen.getClass().getSimpleName() : null);
+            MinecraftServer server = mc.getSingleplayerServer();
+            if (server != null) {
+                JsonObject srv = new JsonObject();
+                for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
+                    srv.addProperty(sp.getGameProfile().getName(),
+                            com.arturgpt.skufaddon.phone.PhoneCallManager.getDebugStateSummary(sp.getUUID()));
+                }
+                res.add("server", srv);
+            }
+            return res;
+        });
+    }
+
+    static JsonObject injectPhonePcm(String wavPath, String playerName) throws Exception {
+        if (wavPath == null || wavPath.isBlank()) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "Missing wav_path");
+            return err;
+        }
+        Path p = Path.of(wavPath);
+        if (!Files.isRegularFile(p)) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "WAV not found: " + p);
+            return err;
+        }
+        byte[] raw = Files.readAllBytes(p);
+        int dataOffset = findWavDataOffset(raw);
+        if (dataOffset < 0 || dataOffset >= raw.length) {
+            JsonObject err = new JsonObject();
+            err.addProperty("ok", false);
+            err.addProperty("error", "Invalid WAV");
+            return err;
+        }
+        int sr = (raw[24] & 0xFF) | ((raw[25] & 0xFF) << 8) | ((raw[26] & 0xFF) << 16) | ((raw[27] & 0xFF) << 24);
+        byte[] pcm = java.util.Arrays.copyOfRange(raw, dataOffset, raw.length);
+        short[] samples48k = com.arturgpt.skufaddon.observer.VoicePcmCodec.toSvc48kPadded(pcm, sr > 0 ? sr : 16_000);
+
+        return onClientThread(() -> {
+            Minecraft mc = Minecraft.getInstance();
+            MinecraftServer server = mc.getSingleplayerServer();
+            if (server == null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Not LAN/singleplayer host");
+                return err;
+            }
+            ServerPlayer target = (playerName != null && !playerName.isBlank()) ?
+                    server.getPlayerList().getPlayerByName(playerName) :
+                    (mc.player != null ? server.getPlayerList().getPlayer(mc.player.getUUID()) : null);
+            if (target == null) {
+                JsonObject err = new JsonObject();
+                err.addProperty("ok", false);
+                err.addProperty("error", "Target player not found on server");
+                return err;
+            }
+            int frames = 0;
+            int consumed = 0;
+            int step = com.arturgpt.skufaddon.observer.VoicePcmCodec.SVC_FRAME_SAMPLES;
+            for (int off = 0; off + step <= samples48k.length; off += step) {
+                short[] frame = java.util.Arrays.copyOfRange(samples48k, off, off + step);
+                frames++;
+                if (com.arturgpt.skufaddon.phone.PhoneCallManager.onMicFrame(target, frame, false)) {
+                    consumed++;
+                }
+            }
+            boolean endConsumed = com.arturgpt.skufaddon.phone.PhoneCallManager.onMicFrame(target, null, true);
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("sampleRateIn", sr);
+            res.addProperty("frames", frames);
+            res.addProperty("consumed", consumed);
+            res.addProperty("endConsumed", endConsumed);
+            return res;
+        });
+    }
+
     private static int findWavDataOffset(byte[] wav) {
         if (wav.length < 44 || wav[0] != 'R' || wav[1] != 'I' || wav[2] != 'F' || wav[3] != 'F') {
             return -1;

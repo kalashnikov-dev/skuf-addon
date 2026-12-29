@@ -16,6 +16,8 @@ import com.arturgpt.skufaddon.observer.ObserverConfig;
 import com.arturgpt.skufaddon.observer.ObserverEvents;
 import com.arturgpt.skufaddon.observer.VisionNetwork;
 import com.arturgpt.skufaddon.observer.VoiceNetwork;
+import com.arturgpt.skufaddon.phone.PhoneCallManager;
+import com.arturgpt.skufaddon.phone.PhoneNetwork;
 import com.arturgpt.skufaddon.reports.ReportNetwork;
 
 import com.gregtechceu.gtceu.api.GTCEuAPI;
@@ -50,6 +52,7 @@ public class SkufAddon {
         VisionNetwork.init();
         VoiceNetwork.init();
         DmChatNetwork.init();
+        PhoneNetwork.init();
         ModLoadingContext.get().registerConfig(
                 ModConfig.Type.COMMON,
                 ObserverConfig.SPEC,
@@ -88,6 +91,7 @@ public class SkufAddon {
                     ObserverConfig.ENABLED.get(),
                     ObserverConfig.BASE_URL.get());
             ObserverEvents.init();
+            PhoneCallManager.init();
         });
     }
 
@@ -96,6 +100,7 @@ public class SkufAddon {
             SkufOverheatRenderer.init();
             OreRevealRenderer.init();
             DmChatScreen.registerHooks();
+            com.arturgpt.skufaddon.client.phone.PhoneClient.registerHooks();
         });
     }
 

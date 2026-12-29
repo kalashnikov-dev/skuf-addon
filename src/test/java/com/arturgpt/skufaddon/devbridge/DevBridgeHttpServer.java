@@ -100,6 +100,20 @@ final class DevBridgeHttpServer {
                 String wavPath = body.has("wav_path") ? body.get("wav_path").getAsString() : "";
                 return ClientDevBridge.injectCallWav(wavPath);
             }));
+            http.createContext("/use_item", ex -> handlePostWrite(ex, body -> {
+                boolean shift = body.has("shift") && !body.get("shift").isJsonNull() &&
+                        body.get("shift").getAsBoolean();
+                boolean release = body.has("release") && !body.get("release").isJsonNull() &&
+                        body.get("release").getAsBoolean();
+                return ClientDevBridge.useHeldItem(shift, release);
+            }));
+            http.createContext("/phone_state", ex -> handleGet(ex, ClientDevBridge::getPhoneState));
+            http.createContext("/phone_inject_pcm", ex -> handlePostWrite(ex, body -> {
+                String wavPath = body.has("wav_path") ? body.get("wav_path").getAsString() : "";
+                String playerName = body.has("player") && !body.get("player").isJsonNull() ?
+                        body.get("player").getAsString() : "";
+                return ClientDevBridge.injectPhonePcm(wavPath, playerName);
+            }));
 
             http.setExecutor(Executors.newCachedThreadPool(r -> {
                 Thread t = new Thread(r, "skuf-client-devbridge");

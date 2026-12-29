@@ -43,6 +43,7 @@ public class SkufItems {
 
     public static ItemEntry<Item> DEMO;
     public static ItemEntry<VpSynchronizer> VP_SYNCHRONIZER;
+    public static ItemEntry<com.arturgpt.skufaddon.phone.PhoneItem> IPHONE_13;
 
     public static ItemEntry<Item> MALYAVA_BOARD;
     public static ItemEntry<Item> POSTIRONY_LENS;
@@ -72,6 +73,8 @@ public class SkufItems {
 
     public static void init() {
         VP_SYNCHRONIZER = SkufAddon.REGISTRATE.item("vp_synchronizer", VpSynchronizer::new).register();
+        IPHONE_13 = SkufAddon.REGISTRATE.item("iphone_13", com.arturgpt.skufaddon.phone.PhoneItem::new)
+                .model((ctx, prov) -> {}).register();
         DODIK_CIRCUIT_BASIC = SkufAddon.REGISTRATE
                 .item("dodik_circuit_1", Item::new)
                 .register();

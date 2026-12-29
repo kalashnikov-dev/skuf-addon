@@ -1,0 +1,15 @@
+# Materials for procedural rounded iPhone 13 Midnight
+newmtl body
+map_Kd #body
+
+newmtl back
+map_Kd #back
+
+newmtl screen
+map_Kd #screen
+
+newmtl lens
+map_Kd #lens
+
+newmtl flash
+map_Kd #flash

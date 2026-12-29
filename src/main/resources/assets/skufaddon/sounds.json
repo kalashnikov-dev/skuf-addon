@@ -151,5 +151,30 @@
         "stream": true
       }
     ]
+  },
+  "phone_ringtone": {
+    "sounds": [
+      "skufaddon:phone/ringtone"
+    ]
+  },
+  "phone_dialtone": {
+    "sounds": [
+      "skufaddon:phone/dialtone"
+    ]
+  },
+  "phone_hangup": {
+    "sounds": [
+      "skufaddon:phone/hangup"
+    ]
+  },
+  "phone_rec_start": {
+    "sounds": [
+      "skufaddon:phone/rec_start"
+    ]
+  },
+  "phone_report_sent": {
+    "sounds": [
+      "skufaddon:phone/report_sent"
+    ]
   }
 }

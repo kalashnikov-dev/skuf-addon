@@ -22,6 +22,7 @@ public final class SkufVoicechatPlugin implements VoicechatPlugin {
 
     /** Must match SVC regex ^[a-z_]{1,16}$ so the "Бог А" volume slider registers properly. */
     public static final String CATEGORY_ID = "skuf_boga";
+    public static final String PHONE_CATEGORY_ID = "skuf_phone";
 
     @Nullable
     private static volatile VoicechatServerApi serverApi;
@@ -53,9 +54,16 @@ public final class SkufVoicechatPlugin implements VoicechatPlugin {
                         .setDescription("Голос ИИ-наблюдателя Бога А")
                         .build();
                 api.registerVolumeCategory(category);
-                SkufAddon.LOGGER.info("[SVC] Registered volume category '{}'", CATEGORY_ID);
+                VolumeCategory phoneCategory = api.volumeCategoryBuilder()
+                        .setId(PHONE_CATEGORY_ID)
+                        .setName("Айфон 13")
+                        .setDescription("Звонки между игроками по Айфону 13")
+                        .build();
+                api.registerVolumeCategory(phoneCategory);
+                SkufAddon.LOGGER.info("[SVC] Registered volume categories '{}' and '{}'", CATEGORY_ID,
+                        PHONE_CATEGORY_ID);
             } catch (Throwable t) {
-                SkufAddon.LOGGER.error("[SVC] Failed to register volume category '{}': {}", CATEGORY_ID, t.toString());
+                SkufAddon.LOGGER.error("[SVC] Failed to register volume categories: {}", t.toString());
             }
             SvcVoiceBridgeImpl.startSweepLoop();
         });
