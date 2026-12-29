@@ -761,7 +761,7 @@ def workshop(number, tier, board, name, ingredients, feed, batch, cable, hull, p
         "pot": ("pot_distillery", "Потогонный Аппарат", pump + " и 2 каркаса Скуфита", []),
         "stab": ("vibe_stabilizer", "Стабилизатор Вайба", sensor + " и Микродоза Правильной Материи", ["e_micro"]),
     }
-    for x, model in zip((-4.5, -1.5, 1.5, 4.5), order):
+    for x, model in zip((-4.5, -1.5, 1.5, 4.5), order, strict=True):
         block, label, parts, extra = models[model]
         add(prefix + "_" + model, label + " " + tier, "Сборка на " + assembly, x, 2.5,
             prefix + "_" + block, [prefix + "_board", prefix + "_hull", *extra],
