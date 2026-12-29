@@ -528,4 +528,16 @@ public final class EndgameGameTest {
         }
         h.succeed();
     }
+
+    @GameTest(template = "gameplay_screen")
+    public static void silenceTransmitterPersistsBoundary(GameTestHelper h) {
+        var c = (SilenceTransmitter) form(h, SINGULAR_VTYKATEL, Rotation.NONE);
+        c.setBoundary(true);
+        c = (SilenceTransmitter) reload(h, c);
+        if (!c.boundary()) {
+            h.fail("Expected SilenceTransmitter.boundary to persist across NBT reload");
+            return;
+        }
+        h.succeed();
+    }
 }

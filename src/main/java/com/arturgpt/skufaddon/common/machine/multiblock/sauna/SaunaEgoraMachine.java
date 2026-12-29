@@ -220,7 +220,19 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
 
     /** Water consumed per tick while the sauna is running (scales with steam output). */
     public int getWaterAmountPerTick() {
-        return Math.max(1, getWarmVibeSteamAmountPerCycle() / SaunaEgoraLogic.FLUID_PRODUCTION_INTERVAL);
+        int baseWater = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB != null ?
+                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB.get() :
+                STEAM_BASE_MB;
+        int tierBonusMB = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TIER_MB != null ?
+                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TIER_MB.get() :
+                STEAM_MB_PER_TIER;
+        int tiltBonusMB = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TILT_MACHINE_MB !=
+                null ? com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TILT_MACHINE_MB.get() : STEAM_MB_PER_TILT;
+
+        int tierBonus = Math.max(0, getTier() - GTValues.EV) * tierBonusMB;
+        int tiltBonus = getSaunaReceiverCount() * tiltBonusMB;
+        int waterPerCycle = baseWater + tierBonus + tiltBonus;
+        return Math.max(1, waterPerCycle / SaunaEgoraLogic.FLUID_PRODUCTION_INTERVAL);
     }
 
     /** mB of water per second at 20-tick production interval. */

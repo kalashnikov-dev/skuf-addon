@@ -308,11 +308,11 @@ public class SkufRecipes {
 
     private static void machineCrafting(Consumer<FinishedRecipe> provider) {
         // ── Hulls: SMOLDERING_PUKAN in Assembler (LV -> UHV) ───────────────────
-        // LV Smoldering Pukan (Assembler bonus: yields 2x compared to 1x on workbench)
+        // LV Smoldering Pukan (1x output to match MV..UHV and avoid GTCEu auto-recycle dupe)
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_smoldering_pukan_hull_lv")
                 .inputItems(plate, SkufMaterials.honestSteel, 8)
                 .inputItems(cableGtSingle, SkufMaterials.honestSteel, 1)
-                .outputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack(2))
+                .outputItems(SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LV].asStack(1))
                 .duration(100)
                 .EUt(GTValues.VA[GTValues.LV])
                 .save(provider);

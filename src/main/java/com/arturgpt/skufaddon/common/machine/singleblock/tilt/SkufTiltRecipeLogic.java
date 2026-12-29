@@ -225,7 +225,9 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
 
         if (isInActiveSauna()) {
             // An active sauna relaxes the machine: tilt cools down even while working.
-            if (tiltLevel > 0 && metaMachine.getOffsetTimer() % growInterval == 0) {
+            int saunaDrainInterval = SkufBalanceConfig.SAUNA_DRAIN_INTERVAL_TICKS != null ?
+                    SkufBalanceConfig.SAUNA_DRAIN_INTERVAL_TICKS.get() : growInterval;
+            if (tiltLevel > 0 && metaMachine.getOffsetTimer() % saunaDrainInterval == 0) {
                 tiltLevel--;
             }
             ticksAtMaxTilt = 0;
@@ -372,8 +374,12 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         if (hiddenTilt < explodeAt) {
             hiddenGearDischarged = false;
         }
-        boolean canCheckCable = hiddenTilt >= cableAt && !hiddenCableDischarged;
-        boolean canCheckGear = hiddenTilt >= explodeAt && !hiddenGearDischarged;
+        boolean enableCableBurn = SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN == null ||
+                SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.get();
+        boolean enableGearExplode = SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE == null ||
+                SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.get();
+        boolean canCheckCable = enableCableBurn && hiddenTilt >= cableAt && !hiddenCableDischarged;
+        boolean canCheckGear = enableGearExplode && hiddenTilt >= explodeAt && !hiddenGearDischarged;
         if (!canCheckCable && !canCheckGear) {
             return;
         }
@@ -535,6 +541,12 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
     /** Public test hook for Forge GameTests to drive real hidden-tilt behavior across packages. */
     public void setHiddenTiltForTest(int value) {
         this.hiddenTilt = Math.max(0, value);
+        updateTiltTickSubscription();
+    }
+
+    /** Public test hook for Forge GameTests to drive real sauna cooling behavior across packages. */
+    public void setTiltLevelForTest(int value) {
+        this.tiltLevel = Math.max(0, value);
         updateTiltTickSubscription();
     }
 

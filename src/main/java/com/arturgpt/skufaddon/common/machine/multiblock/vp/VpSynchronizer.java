@@ -98,7 +98,7 @@ public final class VpSynchronizer extends Item {
     public void appendHoverText(ItemStack stack, Level level, List<Component> lines, TooltipFlag flag) {
         lines.add(text("hint"));
         lines.add(text("hint2"));
-        lines.add(LinkedStation.tr("controls"));
+        lines.add(text("hint3"));
         var tag = stack.getTag();
         if (tag != null && tag.contains("source")) {
             lines.add(text("selected", tag.getString("dimension"), BlockPos.of(tag.getLong("source")).toShortString()));

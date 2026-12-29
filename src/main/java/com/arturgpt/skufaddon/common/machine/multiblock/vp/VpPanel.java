@@ -1,7 +1,5 @@
 package com.arturgpt.skufaddon.common.machine.multiblock.vp;
 
-import com.arturgpt.skufaddon.client.render.VpHighlight;
-
 import com.gregtechceu.gtceu.api.gui.GuiTextures;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 
@@ -27,6 +25,12 @@ final class VpPanel {
     private static final int WIDTH = 238;
     private static final int AQUA = 0xff116b70;
     private static final int STEEL = 0xff364656;
+    private static volatile Consumer<BlockPos> highlightHook = pos -> {};
+
+    static void setHighlightHook(Consumer<BlockPos> hook) {
+        highlightHook = hook != null ? hook : pos -> {};
+    }
+
     private final ModularUI ui;
     private final MetaMachine machine;
     private final Player player;
@@ -102,7 +106,8 @@ final class VpPanel {
             } else if (vp.capacity() == 0) {
                 lines.add(text("minimum"));
             } else {
-                lines.add(text(vp.getLevel().hasNeighborSignal(vp.getPos()) ? "signal" : "power"));
+                lines.add(text(
+                        vp.getLevel() != null && vp.getLevel().hasNeighborSignal(vp.getPos()) ? "signal" : "power"));
             }
         });
         return panel.ui;
@@ -117,7 +122,7 @@ final class VpPanel {
             network.toggle(network.at(relay.getPos()));
         });
         panel.ui.widget(new ButtonWidget(121, 101, 105, 18, click -> {
-            if (relay.isRemote() && relay.target() != null) VpHighlight.show(relay.target());
+            if (relay.isRemote() && relay.target() != null) highlightHook.accept(relay.target());
         }).setButtonTexture(new ColorRectTexture(STEEL), new TextTexture("skufaddon.vp.highlight"))
                 .setHoverBorderTexture(1, 0xffff625c));
         panel.button(12, 124, 105, "forget_target", STEEL, () -> {

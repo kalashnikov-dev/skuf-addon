@@ -3,9 +3,17 @@ package com.arturgpt.skufaddon.common.data;
 import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpSynchronizer;
 
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.Level;
 
 import com.tterrag.registrate.util.entry.ItemEntry;
+
+import java.util.List;
+import java.util.function.UnaryOperator;
 
 /**
  * Standalone items that are not tied to the GregTech material system.
@@ -71,120 +79,81 @@ public class SkufItems {
     public static ItemEntry<Item> END_STABILIZER;
     public static ItemEntry<Item> DEREVENSKIY_POKOY_SINGULARITY;
 
+    private static final class TippedItem extends Item {
+
+        private final String tooltipKey;
+
+        TippedItem(Properties props, String id) {
+            super(props);
+            this.tooltipKey = "tooltip.skufaddon." + id;
+        }
+
+        @Override
+        public void appendHoverText(ItemStack stack, Level level, List<Component> tooltip, TooltipFlag flag) {
+            tooltip.add(Component.translatable(tooltipKey).withStyle(ChatFormatting.GRAY));
+        }
+    }
+
+    private static ItemEntry<Item> tipped(String id) {
+        return tipped(id, UnaryOperator.identity());
+    }
+
+    private static ItemEntry<Item> tipped(String id, UnaryOperator<Item.Properties> configure) {
+        return SkufAddon.REGISTRATE
+                .<Item>item(id, props -> new TippedItem(props, id))
+                .properties(configure::apply)
+                .register();
+    }
+
     public static void init() {
         VP_SYNCHRONIZER = SkufAddon.REGISTRATE.item("vp_synchronizer", VpSynchronizer::new).register();
         IPHONE_13 = SkufAddon.REGISTRATE.item("iphone_13", com.arturgpt.skufaddon.phone.PhoneItem::new)
                 .model((ctx, prov) -> {}).register();
-        DODIK_CIRCUIT_BASIC = SkufAddon.REGISTRATE
-                .item("dodik_circuit_1", Item::new)
-                .register();
-
-        DODIK_CIRCUIT_ADVANCED = SkufAddon.REGISTRATE
-                .item("dodik_circuit_2", Item::new)
-                .register();
-
-        DODIK_CIRCUIT_EXTREME = SkufAddon.REGISTRATE
-                .item("dodik_circuit_3", Item::new)
-                .register();
-
-        PRAVILNAYA_VESH = SkufAddon.REGISTRATE
-                .item("pravilnaya_vesh", Item::new)
-                .register();
-
-        CNC_BIT = SkufAddon.REGISTRATE
-                .item("cnc_bit", Item::new)
-                .register();
-
-        CNC_CUTTER = SkufAddon.REGISTRATE
-                .item("cnc_cutter", Item::new)
-                .register();
-
-        CAPACITOR = SkufAddon.REGISTRATE
-                .item("capacitor", Item::new)
-                .register();
-
-        BURNT_CAPACITOR = SkufAddon.REGISTRATE
-                .item("burnt_capacitor", Item::new)
-                .register();
-
-        BURNT_CABLE_DEBRIS = SkufAddon.REGISTRATE
-                .item("burnt_cable_debris", Item::new)
-                .register();
-
-        CHARRED_DEVELOPER_CIRCUIT = SkufAddon.REGISTRATE
-                .item("charred_developer_circuit", Item::new)
-                .register();
-
-        MYPOSHKO_SCRIPT = SkufAddon.REGISTRATE
-                .item("myposhko_script", Item::new)
-                .register();
-
-        EGOR_CORE = SkufAddon.REGISTRATE
-                .item("egor_core", Item::new)
-                .register();
-
-        CORRECT_MATTER_MICROCAPSULE = SkufAddon.REGISTRATE
-                .item("correct_matter_microcapsule", Item::new)
-                .register();
-
-        ANTIZOOMER_CORE = SkufAddon.REGISTRATE
-                .item("antizoomer_core", Item::new)
-                .register();
-
-        CORRECT_DEVELOPER_SCHEMATIC = SkufAddon.REGISTRATE
-                .item("correct_developer_schematic", Item::new)
-                .register();
-
-        NORMIS_SINGULARITY = SkufAddon.REGISTRATE
-                .item("normis_singularity", Item::new)
-                .register();
-
-        ABSOLUTE_POHUIT = SkufAddon.REGISTRATE
-                .item("absolute_pohuit", Item::new)
-                .register();
-
-        ARTURIAN_MAINFRAME = SkufAddon.REGISTRATE
-                .item("arturian_mainframe", Item::new)
-                .register();
-
-        VIBE_SINGULARITY = SkufAddon.REGISTRATE
-                .item("vibe_singularity", Item::new)
-                .register();
-
-        FACTORY_ORDER_CORE = SkufAddon.REGISTRATE
-                .item("factory_order_core", Item::new)
-                .register();
-
-        DEMO = SkufAddon.REGISTRATE
-                .item("demo", Item::new)
-                .register();
-
-        MALYAVA_BOARD = SkufAddon.REGISTRATE.item("malyava_board", Item::new).register();
-        POSTIRONY_LENS = SkufAddon.REGISTRATE.item("postirony_lens", Item::new).register();
-        UGAR_FOCUSER = SkufAddon.REGISTRATE.item("ugar_focuser", Item::new).register();
-        MEANING_STABILIZER = SkufAddon.REGISTRATE.item("meaning_stabilizer", Item::new).register();
-        OBSHCHAK_BOARD = SkufAddon.REGISTRATE.item("obshchak_board", Item::new).register();
-        SHUKHER_DUST = SkufAddon.REGISTRATE.item("shukher_dust", Item::new).register();
-        PRIME_RING = SkufAddon.REGISTRATE.item("prime_ring", Item::new).register();
-        SILENCE_EMITTER = SkufAddon.REGISTRATE.item("silence_emitter", Item::new).register();
-        ZONING_CASSETTE = SkufAddon.REGISTRATE.item("zoning_cassette", Item::new).register();
-        SILENCE_IMPRINT = SkufAddon.REGISTRATE.item("silence_imprint", Item::new).register();
-        BLAT_CIRCUIT = SkufAddon.REGISTRATE.item("blat_circuit", Item::new).register();
-        LATRINE_SEDIMENT = SkufAddon.REGISTRATE.item("latrine_sediment", Item::new).register();
-        PRISON_BAR = SkufAddon.REGISTRATE.item("prison_bar", Item::new).register();
-        FACTORY_FRAME = SkufAddon.REGISTRATE.item("factory_frame", Item::new).register();
-        URAL_HEART = SkufAddon.REGISTRATE.item("ural_heart", Item::new).register();
-        SHIV_BLANK = SkufAddon.REGISTRATE.item("shiv_blank", Item::new).register();
-        THIEVES_SEAL = SkufAddon.REGISTRATE.item("thieves_seal", Item::new).register();
-        LAST_BUS_TICKET = SkufAddon.REGISTRATE.item("last_bus_ticket", Item::new).properties(p -> p.stacksTo(1))
-                .register();
-        LAST_SHIFT_BOARD = SkufAddon.REGISTRATE.item("last_shift_board", Item::new).register();
-        LAST_SHIFT_DUST = SkufAddon.REGISTRATE.item("last_shift_dust", Item::new).register();
-        PEACE_INGOT = SkufAddon.REGISTRATE.item("peace_ingot", Item::new).register();
-        SETTLEMENT_CROWBAR = SkufAddon.REGISTRATE.item("settlement_crowbar", Item::new).register();
-        BARBED_SPAN = SkufAddon.REGISTRATE.item("barbed_span", Item::new).register();
-        END_STABILIZER = SkufAddon.REGISTRATE.item("end_stabilizer", Item::new).register();
-        DEREVENSKIY_POKOY_SINGULARITY = SkufAddon.REGISTRATE.item("derevenskiy_pokoy_singularity", Item::new)
-                .register();
+        DODIK_CIRCUIT_BASIC = tipped("dodik_circuit_1");
+        DODIK_CIRCUIT_ADVANCED = tipped("dodik_circuit_2");
+        DODIK_CIRCUIT_EXTREME = tipped("dodik_circuit_3");
+        PRAVILNAYA_VESH = tipped("pravilnaya_vesh");
+        CNC_BIT = tipped("cnc_bit");
+        CNC_CUTTER = tipped("cnc_cutter");
+        CAPACITOR = tipped("capacitor");
+        BURNT_CAPACITOR = tipped("burnt_capacitor");
+        BURNT_CABLE_DEBRIS = tipped("burnt_cable_debris");
+        CHARRED_DEVELOPER_CIRCUIT = tipped("charred_developer_circuit");
+        MYPOSHKO_SCRIPT = tipped("myposhko_script");
+        EGOR_CORE = tipped("egor_core");
+        CORRECT_MATTER_MICROCAPSULE = tipped("correct_matter_microcapsule");
+        ANTIZOOMER_CORE = tipped("antizoomer_core");
+        CORRECT_DEVELOPER_SCHEMATIC = tipped("correct_developer_schematic");
+        NORMIS_SINGULARITY = tipped("normis_singularity");
+        ABSOLUTE_POHUIT = tipped("absolute_pohuit");
+        ARTURIAN_MAINFRAME = tipped("arturian_mainframe");
+        VIBE_SINGULARITY = tipped("vibe_singularity");
+        FACTORY_ORDER_CORE = tipped("factory_order_core");
+        DEMO = tipped("demo");
+        MALYAVA_BOARD = tipped("malyava_board");
+        POSTIRONY_LENS = tipped("postirony_lens");
+        UGAR_FOCUSER = tipped("ugar_focuser");
+        MEANING_STABILIZER = tipped("meaning_stabilizer");
+        OBSHCHAK_BOARD = tipped("obshchak_board");
+        SHUKHER_DUST = tipped("shukher_dust");
+        PRIME_RING = tipped("prime_ring");
+        SILENCE_EMITTER = tipped("silence_emitter");
+        ZONING_CASSETTE = tipped("zoning_cassette");
+        SILENCE_IMPRINT = tipped("silence_imprint");
+        BLAT_CIRCUIT = tipped("blat_circuit");
+        LATRINE_SEDIMENT = tipped("latrine_sediment");
+        PRISON_BAR = tipped("prison_bar");
+        FACTORY_FRAME = tipped("factory_frame");
+        URAL_HEART = tipped("ural_heart");
+        SHIV_BLANK = tipped("shiv_blank");
+        THIEVES_SEAL = tipped("thieves_seal");
+        LAST_BUS_TICKET = tipped("last_bus_ticket", p -> p.stacksTo(1));
+        LAST_SHIFT_BOARD = tipped("last_shift_board");
+        LAST_SHIFT_DUST = tipped("last_shift_dust");
+        PEACE_INGOT = tipped("peace_ingot");
+        SETTLEMENT_CROWBAR = tipped("settlement_crowbar");
+        BARBED_SPAN = tipped("barbed_span");
+        END_STABILIZER = tipped("end_stabilizer");
+        DEREVENSKIY_POKOY_SINGULARITY = tipped("derevenskiy_pokoy_singularity");
     }
 }

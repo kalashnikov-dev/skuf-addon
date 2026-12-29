@@ -96,6 +96,10 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
         }
 
         if (maintenanceMachine == null || maintenanceMachine.getNumMaintenanceProblems() < 6) {
+            if (getMachine().isHot() && !canOutputWarmVibeSteam()) {
+                setWaiting(Component.translatable("skufaddon.multiblock.sauna_egora.steam_output_full"));
+                return;
+            }
             if (!consumeWater()) {
                 if (progress > 0 && machine.regressWhenWaiting()) {
                     this.progress = 1;
@@ -143,6 +147,16 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
             setStatus(Status.IDLE);
             machine.afterWorking();
         }
+    }
+
+    private boolean canOutputWarmVibeSteam() {
+        if (outputFluidHandler == null) {
+            return true;
+        }
+        int amount = getMachine().getWarmVibeSteamAmountPerCycle();
+        FluidStack stack = SkufMaterials.warmVibeSteam.getFluid(amount);
+        return GTTransferUtils.fillFluidAccountNotifiableList(outputFluidHandler, stack, FluidAction.SIMULATE) >=
+                amount;
     }
 
     private void tryProduceWarmVibeSteam() {

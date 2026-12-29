@@ -36,6 +36,8 @@ public final class SkufBalanceConfig {
     public static final ForgeConfigSpec.IntValue HIDDEN_TILT_CABLE_BURN_THRESHOLD;
     public static final ForgeConfigSpec.IntValue HIDDEN_TILT_CABLE_BURN_COUNT;
     public static final ForgeConfigSpec.IntValue HIDDEN_TILT_GEAR_EXPLODE_THRESHOLD;
+    public static final ForgeConfigSpec.BooleanValue HIDDEN_TILT_ENABLE_CABLE_BURN;
+    public static final ForgeConfigSpec.BooleanValue HIDDEN_TILT_ENABLE_GEAR_EXPLODE;
 
     // --- SAUNA EGORA ---
     public static final ForgeConfigSpec.IntValue SAUNA_BASE_WATER_CONSUME_MB;
@@ -45,14 +47,11 @@ public final class SkufBalanceConfig {
     public static final ForgeConfigSpec.IntValue SAUNA_DRAIN_INTERVAL_TICKS;
 
     // --- ENDGAME (LuV -> UHV) ---
-    public static final ForgeConfigSpec.DoubleValue DEFECTIVE_MEANING_DECAY_CHANCE;
 
     // --- RECIPE EUt & DURATIONS ---
     public static final ForgeConfigSpec.IntValue MEMETIC_COLLISION_EUT;
     public static final ForgeConfigSpec.IntValue MEMETIC_COLLISION_DURATION;
-    public static final ForgeConfigSpec.IntValue MEANING_STABILIZER_EUT;
     public static final ForgeConfigSpec.IntValue FACTORY_ORDER_CORE_EUT;
-    public static final ForgeConfigSpec.IntValue PROVAL_CONCRETE_MIXER_EUT;
 
     // --- CHELYABINSK PROVAL ---
     public static final ForgeConfigSpec.DoubleValue PROVAL_HAZARD_STRENGTH_PER_PULSE;
@@ -123,6 +122,12 @@ public final class SkufBalanceConfig {
         HIDDEN_TILT_GEAR_EXPLODE_THRESHOLD = builder
                 .comment("Hidden UT at which attached transformers/diodes/batteries explode. Default: 90")
                 .defineInRange("gearExplodeThreshold", 90, 1, 1000);
+        HIDDEN_TILT_ENABLE_CABLE_BURN = builder
+                .comment("Allow hidden tilt discharge to melt attached cables. Default: true")
+                .define("enableCableBurn", true);
+        HIDDEN_TILT_ENABLE_GEAR_EXPLODE = builder
+                .comment("Allow hidden tilt discharge to explode attached transformers/diodes/batteries. Default: true")
+                .define("enableGearExplode", true);
         builder.pop();
 
         // ---------------- SAUNA EGORA ----------------
@@ -150,10 +155,6 @@ public final class SkufBalanceConfig {
 
         // ---------------- ENDGAME LUV -> UHV ----------------
         builder.push("endgame_luv_uhv");
-        DEFECTIVE_MEANING_DECAY_CHANCE = builder
-                .comment("Probability of defective_meaning byproduct decay into normie_dust. Default: 0.25 (25%)")
-                .defineInRange("defectiveMeaningDecayChance", 0.25, 0.0, 1.0);
-
         VT_RADIUS = builder.comment("Horizontal radius from controller, in blocks. No height limit.")
                 .defineInRange("vibeSingularityDrainRadius", 64, 1, 256);
         VT_FIELD_EUT = builder.comment("Paid before any production, even with no machines nearby.")
@@ -180,17 +181,9 @@ public final class SkufBalanceConfig {
                 .comment("Duration in ticks for Memetic Collision recipe. Default: 400")
                 .defineInRange("memeticCollisionDuration", 400, 1, 72000);
 
-        MEANING_STABILIZER_EUT = builder
-                .comment("EU/t for Meaning Stabilizer recipe (LuV). Default: 32768")
-                .defineInRange("meaningStabilizerEUt", 32768, 1, 2097152);
-
         FACTORY_ORDER_CORE_EUT = builder
                 .comment("Base draw for the Factory Order Core, capped at working ZPM voltage (122880 EU/t).")
                 .defineInRange("factoryOrderCoreEUt", GTValues.VA[GTValues.ZPM], 1, GTValues.VA[GTValues.ZPM]);
-
-        PROVAL_CONCRETE_MIXER_EUT = builder
-                .comment("EU/t for Proval Concrete recipe in Mixer (UV). Default: 524288")
-                .defineInRange("provalConcreteMixerEUt", 524288, 1, 33554432);
         builder.pop();
 
         // ---------------- CHELYABINSK PROVAL ----------------

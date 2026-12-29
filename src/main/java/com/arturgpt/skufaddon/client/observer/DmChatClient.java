@@ -261,8 +261,7 @@ public final class DmChatClient {
     @SubscribeEvent
     public static void onRenderGui(RenderGuiEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.options.hideGui || isScreenOpenHook.getAsBoolean() ||
-                mc.screen instanceof DmOverlayEditorScreen) {
+        if (mc.player == null || mc.options.hideGui || mc.screen != null || isScreenOpenHook.getAsBoolean()) {
             return;
         }
         DmUiConfig cfg = DmUiConfig.get();

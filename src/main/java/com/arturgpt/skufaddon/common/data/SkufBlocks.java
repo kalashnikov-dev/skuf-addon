@@ -7,8 +7,10 @@ import com.gregtechceu.gtceu.api.block.property.GTBlockStateProperties;
 import com.gregtechceu.gtceu.api.data.tag.TagPrefix;
 import com.gregtechceu.gtceu.common.data.GTMaterialBlocks;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
@@ -44,35 +46,45 @@ public final class SkufBlocks {
 
     private SkufBlocks() {}
 
+    private static BlockItem tippedItem(Block block, Item.Properties props, String id) {
+        return new BlockItem(block, props) {
+
+            @Override
+            public void appendHoverText(ItemStack stack, Level level, List<Component> tooltip, TooltipFlag flag) {
+                tooltip.add(Component.translatable("tooltip.skufaddon." + id).withStyle(ChatFormatting.GRAY));
+            }
+        };
+    }
+
     public static void init() {
         COLLISION_CASING = SkufAddon.REGISTRATE.block("collision_casing", Block::new)
                 .properties(props -> props.mapColor(MapColor.COLOR_GRAY).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops())
-                .simpleItem().register();
+                .item((b, p) -> tippedItem(b, p, "collision_casing")).build().register();
         SILENCE_CASING = SkufAddon.REGISTRATE.block("silence_casing", Block::new)
                 .properties(props -> props.mapColor(MapColor.COLOR_GRAY).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops())
-                .simpleItem().register();
+                .item((b, p) -> tippedItem(b, p, "silence_casing")).build().register();
         SILENCE_LATTICE = SkufAddon.REGISTRATE.block("silence_lattice", Block::new)
                 .properties(props -> props.noOcclusion().mapColor(MapColor.COLOR_GRAY).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops())
-                .simpleItem().register();
+                .item((b, p) -> tippedItem(b, p, "silence_lattice")).build().register();
         FACTORY_CASING = SkufAddon.REGISTRATE.block("factory_casing", Block::new)
                 .properties(props -> props.mapColor(MapColor.COLOR_GRAY).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops())
-                .simpleItem().register();
+                .item((b, p) -> tippedItem(b, p, "factory_casing")).build().register();
         HEART_CONDUIT = SkufAddon.REGISTRATE.block("heart_conduit", Block::new)
                 .properties(props -> props.noOcclusion().mapColor(MapColor.COLOR_GRAY).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops())
-                .simpleItem().register();
+                .item((b, p) -> tippedItem(b, p, "heart_conduit")).build().register();
         CHECKPOINT_CASING = SkufAddon.REGISTRATE.block("checkpoint_casing", Block::new)
                 .properties(props -> props.mapColor(MapColor.COLOR_GRAY).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops())
-                .simpleItem().register();
+                .item((b, p) -> tippedItem(b, p, "checkpoint_casing")).build().register();
         DUSK_LANTERN = SkufAddon.REGISTRATE.block("dusk_lantern", Block::new)
                 .properties(props -> props.lightLevel(state -> 14).mapColor(MapColor.COLOR_GRAY).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops())
-                .simpleItem().register();
+                .item((b, p) -> tippedItem(b, p, "dusk_lantern")).build().register();
         SILENCE_PROJECTOR = SkufAddon.REGISTRATE.block("silence_projector", Block::new)
                 .properties(props -> props.mapColor(MapColor.COLOR_GRAY).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops())
@@ -135,7 +147,7 @@ public final class SkufBlocks {
                 .properties(props -> props.mapColor(MapColor.COLOR_CYAN).sound(SoundType.METAL)
                         .strength(5.0f, 6.0f).requiresCorrectToolForDrops()
                         .lightLevel(state -> state.getValue(GTBlockStateProperties.ACTIVE) ? 14 : 0))
-                .simpleItem().register();
+                .item((b, p) -> tippedItem(b, p, "vp_transmitter")).build().register();
 
         BROKEN_MONITOR_BLOCK = SkufAddon.REGISTRATE
                 .block("block_broken_monitor", Block::new)
@@ -144,8 +156,7 @@ public final class SkufBlocks {
                         .sound(SoundType.GLASS)
                         .strength(0.8f, 0.8f)
                         .requiresCorrectToolForDrops())
-                .simpleItem()
-                .register();
+                .item((b, p) -> tippedItem(b, p, "block_broken_monitor")).build().register();
 
         CASING_POHUIT_REINFORCED = SkufAddon.REGISTRATE
                 .block("casing_pohuit_reinforced", Block::new)
@@ -154,8 +165,7 @@ public final class SkufBlocks {
                         .sound(SoundType.METAL)
                         .strength(5.0f, 6.0f)
                         .requiresCorrectToolForDrops())
-                .simpleItem()
-                .register();
+                .item((b, p) -> tippedItem(b, p, "casing_pohuit_reinforced")).build().register();
 
         CASING_PROVAL_CONCRETE = SkufAddon.REGISTRATE
                 .block("casing_proval_concrete", Block::new)
@@ -164,8 +174,7 @@ public final class SkufBlocks {
                         .sound(SoundType.STONE)
                         .strength(4.0f, 5.0f)
                         .requiresCorrectToolForDrops())
-                .simpleItem()
-                .register();
+                .item((b, p) -> tippedItem(b, p, "casing_proval_concrete")).build().register();
     }
 
     @SuppressWarnings("unchecked")

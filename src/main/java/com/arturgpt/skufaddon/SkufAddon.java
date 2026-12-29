@@ -3,6 +3,7 @@ package com.arturgpt.skufaddon;
 import com.arturgpt.skufaddon.client.observer.DmChatScreen;
 import com.arturgpt.skufaddon.client.render.OreRevealRenderer;
 import com.arturgpt.skufaddon.client.render.SkufOverheatRenderer;
+import com.arturgpt.skufaddon.client.render.VpHighlight;
 import com.arturgpt.skufaddon.common.data.SkufBlocks;
 import com.arturgpt.skufaddon.common.data.SkufComponentMachines;
 import com.arturgpt.skufaddon.common.data.SkufItems;
@@ -11,6 +12,8 @@ import com.arturgpt.skufaddon.common.data.SkufMultiblockMachines;
 import com.arturgpt.skufaddon.common.data.SkufRecipeTypes;
 import com.arturgpt.skufaddon.common.data.SkufSingleblockMachines;
 import com.arturgpt.skufaddon.common.data.SkufSounds;
+import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpController;
+import com.arturgpt.skufaddon.common.machine.singleblock.tilt.SkufTiltMachine;
 import com.arturgpt.skufaddon.observer.DmChatNetwork;
 import com.arturgpt.skufaddon.observer.ObserverConfig;
 import com.arturgpt.skufaddon.observer.ObserverEvents;
@@ -76,6 +79,7 @@ public class SkufAddon {
         SkufItems.init();
         SkufBlocks.init();
         SkufSounds.init(modEventBus);
+        com.arturgpt.skufaddon.common.audit.AuditDumpHook.register();
         REGISTRATE.registerRegistrate();
     }
 
@@ -99,6 +103,8 @@ public class SkufAddon {
         event.enqueueWork(() -> {
             SkufOverheatRenderer.init();
             OreRevealRenderer.init();
+            SkufTiltMachine.setOverheatHook(SkufOverheatRenderer::setActive);
+            VpController.setHighlightHook(VpHighlight::show);
             DmChatScreen.registerHooks();
             com.arturgpt.skufaddon.client.phone.PhoneClient.registerHooks();
         });

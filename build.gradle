@@ -158,6 +158,9 @@ legacyForge {
             sourceSet = sourceSets.test
             gameDirectory = project.file('run/gametest')
             systemProperty('forge.enabledGameTestNamespaces', project.mod_id)
+            if (System.getProperty('skufaddon.dumpAudit')) {
+                systemProperty('skufaddon.dumpAudit', System.getProperty('skufaddon.dumpAudit'))
+            }
         }
     }
 
@@ -307,6 +310,36 @@ tasks.register('checkObserverBoundary') {
 }
 
 tasks.named('check') { dependsOn 'checkObserverBoundary' }
+
+tasks.register('checkCommonClientBoundary') {
+    group = 'verification'
+    description = 'Forbid common/* Java files from importing client/* packages.'
+    doLast {
+        def javaRoot = file('src/main/java/com/arturgpt/skufaddon')
+        def commonDir = new File(javaRoot, 'common')
+        def importRe = ~/^\s*import\s+(?:static\s+)?(com\.arturgpt\.skufaddon\.client\.[^;\s]+);/
+        def violations = []
+        if (commonDir.exists()) {
+            commonDir.eachFileRecurse { f ->
+                if (!f.isFile() || !f.name.endsWith('.java')) return
+                def rel = javaRoot.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+                f.eachLine('UTF-8') { line ->
+                    def m = importRe.matcher(line)
+                    if (m.matches()) {
+                        violations << "${rel}: forbidden client import '${m.group(1)}'"
+                    }
+                }
+            }
+        }
+        if (!violations.isEmpty()) {
+            throw new GradleException(
+                    "common/* must not import client/* (use clientSetup hooks instead):\n" + violations.join('\n')
+            )
+        }
+    }
+}
+
+tasks.named('check') { dependsOn 'checkCommonClientBoundary' }
 
 tasks.withType(JavaCompile).configureEach {
     // ensure that the encoding is set to UTF-8, no matter what the system default is

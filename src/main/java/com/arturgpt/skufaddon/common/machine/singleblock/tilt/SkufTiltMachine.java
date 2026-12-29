@@ -2,7 +2,6 @@ package com.arturgpt.skufaddon.common.machine.singleblock.tilt;
 
 import com.arturgpt.skufaddon.api.machine.ISaunaProvider;
 import com.arturgpt.skufaddon.api.machine.ISaunaReceiver;
-import com.arturgpt.skufaddon.client.render.SkufOverheatRenderer;
 import com.arturgpt.skufaddon.common.data.SkufItems;
 import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpNetwork;
 
@@ -114,6 +113,12 @@ public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiv
 
     /** How quickly the glow follows a rising target (1 = instant, target itself ramps slowly). */
     private static final float GLOW_FADE_IN = 1.0f;
+    private static volatile java.util.function.BiConsumer<SkufTiltMachine, Boolean> overheatHook = (m, a) -> {};
+
+    public static void setOverheatHook(java.util.function.BiConsumer<SkufTiltMachine, Boolean> hook) {
+        overheatHook = hook != null ? hook : (m, a) -> {};
+    }
+
     /** How quickly the glow decays once the machine leaves peak tilt (per client tick). */
     private static final float GLOW_FADE_OUT = 0.04f;
 
@@ -195,7 +200,7 @@ public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiv
         super.onUnload();
         if (isRemote() && clientGlowActive) {
             clientGlowActive = false;
-            SkufOverheatRenderer.setActive(this, false);
+            overheatHook.accept(this, false);
         }
     }
 
@@ -214,7 +219,7 @@ public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiv
         boolean shouldBeActive = clientGlowIntensity > 0.01f;
         if (shouldBeActive != clientGlowActive) {
             clientGlowActive = shouldBeActive;
-            SkufOverheatRenderer.setActive(this, shouldBeActive);
+            overheatHook.accept(this, shouldBeActive);
         }
 
         if (shouldBeActive) {

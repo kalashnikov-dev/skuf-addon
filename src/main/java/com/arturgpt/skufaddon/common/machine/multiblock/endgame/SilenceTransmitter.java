@@ -8,6 +8,7 @@ import com.gregtechceu.gtceu.api.recipe.GTRecipe;
 import com.gregtechceu.gtceu.api.recipe.RecipeHelper;
 
 import com.lowdragmc.lowdraglib.syncdata.annotation.DescSynced;
+import com.lowdragmc.lowdraglib.syncdata.annotation.Persisted;
 import com.lowdragmc.lowdraglib.syncdata.field.ManagedFieldHolder;
 
 import net.minecraft.core.BlockPos;
@@ -24,6 +25,7 @@ public final class SilenceTransmitter extends PaidBatchMachine {
     private static final ManagedFieldHolder STORAGE = new ManagedFieldHolder(SilenceTransmitter.class, FIELDS);
     @DescSynced
     private boolean fieldActive;
+    @Persisted
     @DescSynced
     private boolean boundary;
     @DescSynced
@@ -45,6 +47,10 @@ public final class SilenceTransmitter extends PaidBatchMachine {
 
     public boolean boundary() {
         return boundary;
+    }
+
+    void setBoundary(boolean value) {
+        this.boundary = value;
     }
 
     public int radius() {

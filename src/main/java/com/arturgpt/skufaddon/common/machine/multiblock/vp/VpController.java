@@ -32,6 +32,11 @@ import java.util.stream.Stream;
 public final class VpController extends CoilWorkableElectricMultiblockMachine implements IMachineLife {
 
     private static final int[] CHANNELS = { 4, 8, 12, 20, 32 };
+
+    public static void setHighlightHook(java.util.function.Consumer<BlockPos> hook) {
+        VpPanel.setHighlightHook(hook);
+    }
+
     private final Set<VpNetwork.Link> paid = new HashSet<>();
     private long checkedTick = Long.MIN_VALUE;
     private int draw;

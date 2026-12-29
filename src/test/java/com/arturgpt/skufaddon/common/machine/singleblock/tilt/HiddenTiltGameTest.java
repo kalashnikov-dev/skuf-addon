@@ -197,4 +197,79 @@ public final class HiddenTiltGameTest {
         }
         h.succeed();
     }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 80, batch = "tilt_config_discharge")
+    public static void dischargeConfigTogglesSuppressBurnAndExplode(GameTestHelper h) {
+        var prevCable = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.get();
+        var prevGear = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.get();
+        com.arturgpt.skufaddon.common.config.SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.set(false);
+        com.arturgpt.skufaddon.common.config.SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.set(false);
+
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 5; z++) {
+                h.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+            }
+        }
+        BlockPos machineRel = new BlockPos(1, 1, 2);
+        BlockPos cableRel = new BlockPos(2, 1, 2);
+        BlockPos bufferRel = new BlockPos(3, 1, 2);
+        h.setBlock(machineRel, SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].getBlock());
+        var machine = (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(machineRel));
+        var logic = (SkufTiltRecipeLogic) machine.getRecipeLogic();
+        logic.setHiddenTiltForTest(95);
+        h.setBlock(cableRel, GTMaterialBlocks.CABLE_BLOCKS.get(TagPrefix.cableGtSingle, GTMaterials.Tin).get());
+        h.setBlock(bufferRel, GTMachines.BATTERY_BUFFER_4[GTValues.LV].getBlock());
+        if (h.getBlockEntity(cableRel) instanceof CableBlockEntity cable) {
+            cable.setConnection(Direction.WEST, true, false);
+            cable.setConnection(Direction.EAST, true, false);
+        }
+
+        h.runAtTickTime(30, () -> {
+            try {
+                boolean cableStillThere = h.getBlockEntity(cableRel) instanceof CableBlockEntity;
+                MetaMachine bufferStillThere = MetaMachine.getMachine(h.getLevel(), h.absolutePos(bufferRel));
+                if (!cableStillThere) {
+                    h.fail("Cable melted despite enableCableBurn=false");
+                    return;
+                }
+                if (!(bufferStillThere instanceof BatteryBufferMachine)) {
+                    h.fail("Battery buffer exploded despite enableGearExplode=false");
+                    return;
+                }
+                h.succeed();
+            } finally {
+                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.set(prevCable);
+                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.set(prevGear);
+            }
+        });
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 40, batch = "tilt_config_sauna")
+    public static void saunaCoolingUsesSaunaDrainIntervalConfig(GameTestHelper h) {
+        var prevGrow = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.TILT_GROW_INTERVAL_TICKS.get();
+        var prevDrain = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_DRAIN_INTERVAL_TICKS.get();
+        com.arturgpt.skufaddon.common.config.SkufBalanceConfig.TILT_GROW_INTERVAL_TICKS.set(200);
+        com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_DRAIN_INTERVAL_TICKS.set(5);
+
+        BlockPos pos = new BlockPos(2, 1, 2);
+        h.setBlock(pos, SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].getBlock());
+        var machine = (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos));
+        machine.setSauna(() -> true);
+        var logic = (SkufTiltRecipeLogic) machine.getRecipeLogic();
+        logic.setTiltLevelForTest(10);
+
+        h.runAtTickTime(12, () -> {
+            try {
+                if (logic.getTiltLevel() >= 10) {
+                    h.fail("Expected active sauna to cool tilt using tiltDrainIntervalTicks=5, tiltLevel=" +
+                            logic.getTiltLevel());
+                    return;
+                }
+                h.succeed();
+            } finally {
+                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.TILT_GROW_INTERVAL_TICKS.set(prevGrow);
+                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_DRAIN_INTERVAL_TICKS.set(prevDrain);
+            }
+        });
+    }
 }

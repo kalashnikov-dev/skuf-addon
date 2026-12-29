@@ -143,7 +143,9 @@ public abstract class PaidBatchMachine extends WorkableElectricMultiblockMachine
             }
             var paid = lastRecipe;
             super.onRecipeFinish();
-            machine.collisionTick = machine.getLevel().getGameTime();
+            if (machine.getLevel() != null) {
+                machine.collisionTick = machine.getLevel().getGameTime();
+            }
             machine.completed(paid);
         }
     }
