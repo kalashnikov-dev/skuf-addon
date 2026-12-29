@@ -1,8 +1,8 @@
 """Live API voice synthesis for Bog A (24 kHz mono PCM16 streaming via Gemini Live WebSocket).
 
 Primary chain (all Unlimited RPD on Free Tier):
-1. gemini-4-live
-2. gemini-3.8-live
+1. gemini-3.8-live
+2. gemini-4-live
 3. gemini-3.1-flash-live-preview
 4. gemini-2.5-flash-native-audio-preview-12-2025
 
@@ -35,8 +35,8 @@ from app.foundry import strip_quotes
 logger = logging.getLogger("observer.voice_live")
 
 DEFAULT_VOICE_MODELS: tuple[str, ...] = (
-    "gemini-4-live",
     "gemini-3.8-live",
+    "gemini-4-live",
     "gemini-3.1-flash-live-preview",
     "gemini-2.5-flash-native-audio-preview-12-2025",
 )
@@ -48,7 +48,7 @@ VOICE_BY_MOOD: dict[str, str] = {
 }
 DEFAULT_VOICE = "Fenrir"
 SAMPLE_RATE = 24000
-MAX_AUDIO_BYTES = 480_000  # 10s of 24 kHz 16-bit mono PCM
+MAX_AUDIO_BYTES = 1_440_000  # 30s of 24 kHz 16-bit mono PCM
 MIN_AUDIO_BYTES = 1600  # ~33ms
 
 _SKA_RE = re.compile(r"\bска\b", re.IGNORECASE | re.UNICODE)
@@ -175,8 +175,8 @@ class LiveVoiceService:
         api_key: str = "",
         enabled: bool = True,
         models: tuple[str, ...] = DEFAULT_VOICE_MODELS,
-        timeout_sec: float = 12.0,
-        total_budget_sec: float = 25.0,
+        timeout_sec: float = 15.0,
+        total_budget_sec: float = 45.0,
         cooldown_sec: float = 60.0,
         client_factory: Callable[[str], Any] | None = None,
     ) -> None:
@@ -217,13 +217,13 @@ class LiveVoiceService:
 
         models = _parse_models(os.getenv("VOICE_LIVE_MODELS"))
         try:
-            timeout_sec = float(strip_quotes(os.getenv("VOICE_TIMEOUT_SECONDS") or "") or "12.0")
+            timeout_sec = float(strip_quotes(os.getenv("VOICE_TIMEOUT_SECONDS") or "") or "15.0")
         except ValueError:
-            timeout_sec = 12.0
+            timeout_sec = 15.0
         try:
-            total_budget_sec = float(strip_quotes(os.getenv("VOICE_TOTAL_BUDGET_SECONDS") or "") or "25.0")
+            total_budget_sec = float(strip_quotes(os.getenv("VOICE_TOTAL_BUDGET_SECONDS") or "") or "45.0")
         except ValueError:
-            total_budget_sec = 25.0
+            total_budget_sec = 45.0
         try:
             cooldown_sec = float(strip_quotes(os.getenv("VOICE_COOLDOWN_SECONDS") or "") or "60.0")
         except ValueError:
@@ -277,22 +277,34 @@ class LiveVoiceService:
             self._cooldown_until.pop(model, None)
 
     @staticmethod
-    def _build_live_config(*, voice: str, mood_label: str) -> Any:
+    def _supports_thinking_level(model: str) -> bool:
+        return (model or "").strip().lower().startswith("gemini-4")
+
+    @classmethod
+    def _build_live_config(cls, *, model: str, voice: str, mood_label: str) -> Any:
         system_instruction = (
-            "Ты 22-летний пацан Артур в Discord. "
-            "Произнеси вслух дословно всю фразу целиком от первого до последнего слова, "
-            f"живым разговорным голосом, настроение: {mood_label}."
+            "Ты диктор озвучки (TTS). Прочитай вслух ДОСЛОВНО ровно ту фразу, которую дал пользователь, "
+            "без единого лишнего слова. Не добавляй приветствий, междометий, ответов, продолжений или комментариев "
+            f"ни до, ни после фразы. Голос живой разговорный, настроение: {mood_label}. "
+            "Если фраза из одного слова — произнеси ровно это одно слово и замолчи."
         )
-        return types.LiveConnectConfig(
-            response_modalities=[types.Modality.AUDIO],
-            speech_config=types.SpeechConfig(
+        kwargs: dict[str, Any] = {
+            "response_modalities": [types.Modality.AUDIO],
+            "speech_config": types.SpeechConfig(
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
                 )
             ),
-            system_instruction=types.Content(parts=[types.Part(text=system_instruction)]),
-            temperature=0.75,
-        )
+            "system_instruction": types.Content(parts=[types.Part(text=system_instruction)]),
+            "temperature": 0.0,
+        }
+        if (
+            cls._supports_thinking_level(model)
+            and hasattr(types, "ThinkingConfig")
+            and hasattr(types, "ThinkingLevel")
+        ):
+            kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL)
+        return types.LiveConnectConfig(**kwargs)
 
     async def synthesize(
         self,
@@ -316,7 +328,6 @@ class LiveVoiceService:
 
         voice = voice_override or self.voice_for_mood(mood_code)
         live_client = self._client_factory(self._api_key)
-        live_cfg = self._build_live_config(voice=voice, mood_label=mood_label)
         last_err = "no_models"
         t0_all = time.perf_counter()
         deadline = t0_all + self.total_budget_sec
@@ -328,11 +339,19 @@ class LiveVoiceService:
                 last_err = f"{last_err};budget_exhausted"
                 logger.warning("LiveVoice total budget %.1fs exhausted before trying %s", self.total_budget_sec, model)
                 break
+            live_cfg = self._build_live_config(model=model, voice=voice, mood_label=mood_label)
             t0 = time.perf_counter()
             try:
                 pcm, ttfa_ms = await asyncio.wait_for(
-                    self._fetch_model_pcm(live_client, model=model, cfg=live_cfg, spoken=spoken),
-                    timeout=min(self.timeout_sec, remaining),
+                    self._fetch_model_pcm(
+                        live_client,
+                        model=model,
+                        cfg=live_cfg,
+                        spoken=spoken,
+                        chunk_timeout=self.timeout_sec,
+                        deadline=deadline,
+                    ),
+                    timeout=remaining,
                 )
                 pcm_len = len(pcm) & ~1
                 pcm = pcm[:pcm_len]
@@ -394,7 +413,7 @@ class LiveVoiceService:
         model = candidates[0]
         voice = voice_override or self.voice_for_mood(mood_code)
         live_client = self._client_factory(self._api_key)
-        live_cfg = self._build_live_config(voice=voice, mood_label=mood_label)
+        live_cfg = self._build_live_config(model=model, voice=voice, mood_label=mood_label)
         t0 = time.perf_counter()
         ctx = live_client.aio.live.connect(model=model, config=live_cfg)
         try:
@@ -456,8 +475,14 @@ class LiveVoiceService:
             emitted_bytes = 0
             ttfa_ms = 0
             try:
-                async with asyncio.timeout(min(self.timeout_sec, self.total_budget_sec)):
-                    async for piece in self._stream_open_session_pcm(preconnected.session, spoken=spoken):
+                remaining = max(0.05, deadline - time.perf_counter())
+                async with asyncio.timeout(remaining):
+                    async for piece in self._stream_open_session_pcm(
+                        preconnected.session,
+                        spoken=spoken,
+                        chunk_timeout=self.timeout_sec,
+                        deadline=deadline,
+                    ):
                         if not ttfa_ms:
                             ttfa_ms = int((time.perf_counter() - t0) * 1000)
                         even_len = len(piece) & ~1
@@ -478,6 +503,7 @@ class LiveVoiceService:
                         self.last_error = None
                     return
                 last_err = f"{pre_model}:empty_audio({emitted_bytes}B)"
+                logger.warning("Preconnected LiveVoice %s yielded insufficient PCM (%d bytes)", pre_model, emitted_bytes)
                 self._mark_cooldown(pre_model)
             except Exception as exc:
                 last_err = f"{pre_model}:{type(exc).__name__}"
@@ -491,7 +517,6 @@ class LiveVoiceService:
             await preconnected.close()
 
         live_client = self._client_factory(self._api_key)
-        live_cfg = self._build_live_config(voice=voice, mood_label=mood_label)
 
         for model in self._ordered_candidates():
             if pre_model is not None and model == pre_model:
@@ -501,16 +526,19 @@ class LiveVoiceService:
                 last_err = f"{last_err};budget_exhausted"
                 break
 
+            live_cfg = self._build_live_config(model=model, voice=voice, mood_label=mood_label)
             t0 = time.perf_counter()
             emitted_bytes = 0
             ttfa_ms = 0
             try:
-                async with asyncio.timeout(min(self.timeout_sec, remaining)):
+                async with asyncio.timeout(remaining):
                     async for piece in self._iter_live_ws_pcm(
                         live_client,
                         model=model,
                         cfg=live_cfg,
                         spoken=spoken,
+                        chunk_timeout=self.timeout_sec,
+                        deadline=deadline,
                     ):
                         if not ttfa_ms:
                             ttfa_ms = int((time.perf_counter() - t0) * 1000)
@@ -533,6 +561,7 @@ class LiveVoiceService:
                         self.last_error = None
                     return
                 last_err = f"{model}:empty_audio({emitted_bytes}B)"
+                logger.warning("LiveVoice stream %s yielded insufficient PCM (%d bytes)", model, emitted_bytes)
                 self._mark_cooldown(model)
             except Exception as exc:
                 last_err = f"{model}:{type(exc).__name__}"
@@ -549,15 +578,42 @@ class LiveVoiceService:
             self.last_error = last_err
 
     @staticmethod
+    def _step_timeout(chunk_timeout: float | None, deadline: float | None) -> float | None:
+        limits: list[float] = []
+        if chunk_timeout is not None:
+            limits.append(max(0.05, float(chunk_timeout)))
+        if deadline is not None:
+            limits.append(max(0.05, deadline - time.perf_counter()))
+        return min(limits) if limits else None
+
+    @classmethod
     async def _stream_open_session_pcm(
+        cls,
         session: Any,
         *,
         spoken: str,
+        chunk_timeout: float | None = None,
+        deadline: float | None = None,
     ) -> AsyncIterator[bytes]:
         total_bytes = 0
         ending = "" if spoken and spoken[-1] in ".!?" else "."
-        await session.send_realtime_input(text=f"Озвучь: {spoken}{ending}")
-        async for response in session.receive():
+        send_coro = session.send_realtime_input(text=f"Произнеси дословно: {spoken}{ending}")
+        send_t = cls._step_timeout(chunk_timeout, deadline)
+        if send_t is not None:
+            await asyncio.wait_for(send_coro, timeout=send_t)
+        else:
+            await send_coro
+
+        recv_iter = session.receive().__aiter__()
+        while True:
+            step_t = cls._step_timeout(chunk_timeout, deadline)
+            try:
+                if step_t is not None:
+                    response = await asyncio.wait_for(recv_iter.__anext__(), timeout=step_t)
+                else:
+                    response = await recv_iter.__anext__()
+            except StopAsyncIteration:
+                break
             sc = getattr(response, "server_content", None)
             if not sc:
                 continue
@@ -574,7 +630,11 @@ class LiveVoiceService:
                         piece = data[:remaining] if len(data) > remaining else data
                         total_bytes += len(piece)
                         yield piece
-            if total_bytes >= MAX_AUDIO_BYTES or getattr(sc, "turn_complete", False):
+            if (
+                total_bytes >= MAX_AUDIO_BYTES
+                or getattr(sc, "generation_complete", False)
+                or getattr(sc, "turn_complete", False)
+            ):
                 break
 
     @classmethod
@@ -585,10 +645,25 @@ class LiveVoiceService:
         model: str,
         cfg: Any,
         spoken: str,
+        chunk_timeout: float | None = None,
+        deadline: float | None = None,
     ) -> AsyncIterator[bytes]:
-        async with client.aio.live.connect(model=model, config=cfg) as session:
-            async for piece in cls._stream_open_session_pcm(session, spoken=spoken):
+        ctx = client.aio.live.connect(model=model, config=cfg)
+        conn_t = cls._step_timeout(chunk_timeout, deadline)
+        if conn_t is not None:
+            session = await asyncio.wait_for(ctx.__aenter__(), timeout=conn_t)
+        else:
+            session = await ctx.__aenter__()
+        try:
+            async for piece in cls._stream_open_session_pcm(
+                session,
+                spoken=spoken,
+                chunk_timeout=chunk_timeout,
+                deadline=deadline,
+            ):
                 yield piece
+        finally:
+            await ctx.__aexit__(None, None, None)
 
     @classmethod
     async def _fetch_model_pcm(
@@ -598,11 +673,20 @@ class LiveVoiceService:
         model: str,
         cfg: Any,
         spoken: str,
+        chunk_timeout: float | None = None,
+        deadline: float | None = None,
     ) -> tuple[bytes, int]:
         t0 = time.perf_counter()
         ttfa_ms = 0
         chunks: list[bytes] = []
-        async for piece in cls._iter_live_ws_pcm(client, model=model, cfg=cfg, spoken=spoken):
+        async for piece in cls._iter_live_ws_pcm(
+            client,
+            model=model,
+            cfg=cfg,
+            spoken=spoken,
+            chunk_timeout=chunk_timeout,
+            deadline=deadline,
+        ):
             if not ttfa_ms:
                 ttfa_ms = int((time.perf_counter() - t0) * 1000)
             chunks.append(piece)

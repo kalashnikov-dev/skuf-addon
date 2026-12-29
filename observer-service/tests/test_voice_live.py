@@ -430,14 +430,82 @@ def test_preconnect_reuses_live_session_and_falls_back_on_error() -> None:
     asyncio.run(_run())
 
 
-def test_live_voice_tts_uses_positive_full_utterance_prompt_and_realtime_input() -> None:
-    cfg = LiveVoiceService._build_live_config(voice="Orus", mood_label="Угар")
-    assert getattr(cfg, "temperature", 0.0) == 0.75
+def test_live_voice_builds_per_model_config_minimal_thinking_for_gemini4_only() -> None:
+    from google.genai import types
+
+    seen_configs: list[tuple[str, Any]] = []
+    sent_texts: list[tuple[str, str]] = []
+    valid_pcm = b"\x01\x02" * 2400
+
+    class FakeSession:
+        def __init__(self, model: str) -> None:
+            self.model = model
+
+        async def __aenter__(self) -> FakeSession:
+            return self
+
+        async def __aexit__(self, *a: Any) -> None:
+            return None
+
+        async def send_realtime_input(self, *, text: str) -> None:
+            sent_texts.append((self.model, text))
+            if self.model == "gemini-4-live":
+                raise RuntimeError("transient 503")
+
+        async def receive(self):
+            yield SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=valid_pcm))]),
+                    turn_complete=True,
+                )
+            )
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(
+                live=SimpleNamespace(
+                    connect=lambda *, model, config: seen_configs.append((model, config)) or FakeSession(model)
+                )
+            )
+
+    svc = LiveVoiceService(
+        api_key="test-key",
+        enabled=True,
+        models=("gemini-4-live", "gemini-3.8-live"),
+        client_factory=lambda _k: FakeClient(),
+    )
+    res = asyncio.run(svc.synthesize("тут", mood_code="ugar", mood_label="Угар"))
+    assert res.error is None
+    assert res.model == "gemini-3.8-live"
+    assert [m for m, _ in seen_configs] == ["gemini-4-live", "gemini-3.8-live"]
+
+    cfg_g4 = seen_configs[0][1]
+    assert cfg_g4.temperature == 0.0
+    assert cfg_g4.thinking_config is not None
+    assert cfg_g4.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+    sys_parts_g4 = getattr(getattr(cfg_g4, "system_instruction", None), "parts", [])
+    sys_text_g4 = "".join(getattr(p, "text", "") or "" for p in sys_parts_g4).lower()
+    assert "дословно" in sys_text_g4
+    assert "22-летний пацан артур в discord" not in sys_text_g4
+
+    cfg_g38 = seen_configs[1][1]
+    assert cfg_g38.temperature == 0.0
+    assert getattr(cfg_g38, "thinking_config", None) is None
+
+    assert sent_texts == [
+        ("gemini-4-live", "Произнеси дословно: тут."),
+        ("gemini-3.8-live", "Произнеси дословно: тут."),
+    ]
+
+
+def test_live_voice_tts_uses_verbatim_prompt_and_realtime_input() -> None:
+    cfg = LiveVoiceService._build_live_config(model="gemini-4-live", voice="Orus", mood_label="Угар")
+    assert getattr(cfg, "temperature", None) == 0.0
     sys_parts = getattr(getattr(cfg, "system_instruction", None), "parts", [])
     sys_text = "".join(getattr(p, "text", "") or "" for p in sys_parts).lower()
-    assert "не добавляй" not in sys_text
-    assert "<speak>" not in sys_text
-    assert "от первого до последнего слова" in sys_text
+    assert "дословно" in sys_text
+    assert "22-летний пацан артур в discord" not in sys_text
+    assert "без единого лишнего слова" in sys_text
 
     sent_inputs: list[str] = []
     pcm = b"\x01\x02" * 900
@@ -461,5 +529,152 @@ def test_live_voice_tts_uses_positive_full_utterance_prompt_and_realtime_input()
 
     got1, got2 = asyncio.run(_collect())
     assert got1 == [pcm] and got2 == [pcm]
-    assert sent_inputs == ["Озвучь: ты один там.", "Озвучь: сервер пустой!"]
+    assert sent_inputs == ["Произнеси дословно: ты один там.", "Произнеси дословно: сервер пустой!"]
+
+
+def test_live_voice_streams_long_audio_beyond_10s_and_beyond_chunk_timeout() -> None:
+    chunk = b"\x05\x06" * 25_000  # 50_000 bytes per chunk
+
+    class LongSession:
+        async def __aenter__(self) -> LongSession:
+            return self
+
+        async def __aexit__(self, *a: Any) -> None:
+            return None
+
+        async def send_realtime_input(self, *, text: str) -> None:
+            return None
+
+        async def receive(self):
+            for i in range(12):  # 600_000 bytes = 12.5s @ 24kHz mono PCM16 (> old 480_000 cap)
+                await asyncio.sleep(0.04)  # 0.48s total > timeout_sec=0.15
+                yield SimpleNamespace(
+                    server_content=SimpleNamespace(
+                        model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=chunk))]),
+                        turn_complete=(i == 11),
+                    )
+                )
+
+    class LongClient:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(live=SimpleNamespace(connect=lambda *, model, config: LongSession()))
+
+    svc = LiveVoiceService(
+        api_key="test-key",
+        enabled=True,
+        models=("gemini-4-live",),
+        timeout_sec=0.15,
+        total_budget_sec=2.0,
+        client_factory=lambda _k: LongClient(),
+    )
+
+    async def _collect():
+        return [c[0] async for c in svc.synthesize_stream("длинная фраза", mood_code="ugar")]
+
+    pieces = asyncio.run(_collect())
+    assert sum(len(p) for p in pieces) == 600_000
+    assert svc.total_ok == 1
+
+
+def test_live_voice_aborts_stalled_chunk_at_timeout_sec() -> None:
+    chunk = b"\x07\x08" * 1000
+
+    class StallSession:
+        async def __aenter__(self) -> StallSession:
+            return self
+
+        async def __aexit__(self, *a: Any) -> None:
+            return None
+
+        async def send_realtime_input(self, *, text: str) -> None:
+            return None
+
+        async def receive(self):
+            yield SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=chunk))]),
+                    turn_complete=False,
+                )
+            )
+            await asyncio.sleep(1.0)
+
+    class StallClient:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(live=SimpleNamespace(connect=lambda *, model, config: StallSession()))
+
+    svc = LiveVoiceService(
+        api_key="test-key",
+        enabled=True,
+        models=("gemini-4-live",),
+        timeout_sec=0.12,
+        total_budget_sec=2.0,
+        client_factory=lambda _k: StallClient(),
+    )
+
+    async def _run():
+        t0 = asyncio.get_running_loop().time()
+        pieces = [c[0] async for c in svc.synthesize_stream("зависло", mood_code="ugar")]
+        return pieces, asyncio.get_running_loop().time() - t0
+
+    pieces, elapsed = asyncio.run(_run())
+    assert pieces == [chunk]
+    assert elapsed < 0.5
+    assert svc.total_errors == 1
+    assert "TimeoutError" in (svc.last_error or "")
+
+
+def test_live_voice_default_model_prefers_gemini_38_live() -> None:
+    from app.voice_live import DEFAULT_VOICE_MODELS
+
+    assert DEFAULT_VOICE_MODELS[0] == "gemini-3.8-live"
+    assert DEFAULT_VOICE_MODELS[1] == "gemini-4-live"
+
+
+def test_live_voice_finishes_on_generation_complete_without_waiting_for_paced_turn_complete() -> None:
+    chunk = b"\x09\x0a" * 1200
+
+    class PacedSession:
+        async def __aenter__(self) -> PacedSession:
+            return self
+
+        async def __aexit__(self, *a: Any) -> None:
+            return None
+
+        async def send_realtime_input(self, *, text: str) -> None:
+            return None
+
+        async def receive(self):
+            yield SimpleNamespace(
+                server_content=SimpleNamespace(
+                    model_turn=SimpleNamespace(parts=[SimpleNamespace(inline_data=SimpleNamespace(data=chunk))]),
+                    generation_complete=True,
+                    turn_complete=False,
+                )
+            )
+            await asyncio.sleep(2.0)
+            yield SimpleNamespace(server_content=SimpleNamespace(turn_complete=True))
+
+    class PacedClient:
+        def __init__(self) -> None:
+            self.aio = SimpleNamespace(live=SimpleNamespace(connect=lambda *, model, config: PacedSession()))
+
+    svc = LiveVoiceService(
+        api_key="test-key",
+        enabled=True,
+        models=("gemini-3.8-live",),
+        timeout_sec=0.25,
+        total_budget_sec=1.0,
+        client_factory=lambda _k: PacedClient(),
+    )
+
+    async def _run():
+        t0 = asyncio.get_running_loop().time()
+        pieces = [c[0] async for c in svc.synthesize_stream("норм слышу", mood_code="ugar")]
+        return pieces, asyncio.get_running_loop().time() - t0
+
+    pieces, elapsed = asyncio.run(_run())
+    assert pieces == [chunk]
+    assert elapsed < 0.2
+    assert svc.total_ok == 1
+    assert svc.last_error is None
 

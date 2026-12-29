@@ -130,7 +130,13 @@ public final class VoiceTwoWayGameTest {
                 return;
             }
 
-            // 5. VoicePcmStreamBuffer: cross-chunk 24k -> 48k, 960 frames, silence while open, null EOF on finish()
+            // 5. VoicePcmStreamBuffer: default idle abort >= 15s, cross-chunk 24k -> 48k, 960 frames, silence while
+            // open, null EOF on finish()
+            if (VoicePcmStreamBuffer.DEFAULT_IDLE_ABORT_MS < 15_000L) {
+                helper.fail("Expected DEFAULT_IDLE_ABORT_MS >= 15000ms to survive multi-clause TTS pauses, got " +
+                        VoicePcmStreamBuffer.DEFAULT_IDLE_ABORT_MS);
+                return;
+            }
             VoicePcmStreamBuffer sbuf = new VoicePcmStreamBuffer(2L);
             ByteBuffer c1 = ByteBuffer.allocate(960).order(ByteOrder.LITTLE_ENDIAN); // 480 samples @ 24k = 960 @ 48k
             for (int i = 0; i < 480; i++) {

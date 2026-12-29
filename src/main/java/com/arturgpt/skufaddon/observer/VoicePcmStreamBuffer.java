@@ -15,7 +15,7 @@ import javax.annotation.Nullable;
 public final class VoicePcmStreamBuffer implements Supplier<short[]> {
 
     private static final long POLL_TIMEOUT_MS = 18L;
-    private static final long IDLE_ABORT_MS = 6_000L;
+    public static final long DEFAULT_IDLE_ABORT_MS = 15_000L;
     private static final short[] SILENCE_FRAME = new short[VoicePcmCodec.SVC_FRAME_SAMPLES];
 
     private final BlockingQueue<short[]> frames = new LinkedBlockingQueue<>();
@@ -34,11 +34,11 @@ public final class VoicePcmStreamBuffer implements Supplier<short[]> {
     private final long idleAbortMs;
 
     public VoicePcmStreamBuffer() {
-        this(POLL_TIMEOUT_MS, IDLE_ABORT_MS);
+        this(POLL_TIMEOUT_MS, DEFAULT_IDLE_ABORT_MS);
     }
 
     VoicePcmStreamBuffer(long pollTimeoutMs) {
-        this(pollTimeoutMs, IDLE_ABORT_MS);
+        this(pollTimeoutMs, DEFAULT_IDLE_ABORT_MS);
     }
 
     public VoicePcmStreamBuffer(long pollTimeoutMs, long idleAbortMs) {

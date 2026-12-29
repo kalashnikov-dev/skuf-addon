@@ -277,7 +277,8 @@ public final class SvcVoiceBridgeImpl {
         if (delivered.isEmpty()) {
             return null;
         }
-        return new SvcStreamHandle(api, channel, delivered, true, 6_000L, "svc_stream_broadcast");
+        return new SvcStreamHandle(api, channel, delivered, true, VoicePcmStreamBuffer.DEFAULT_IDLE_ABORT_MS,
+                "svc_stream_broadcast");
     }
 
     @Nullable
@@ -296,8 +297,8 @@ public final class SvcVoiceBridgeImpl {
         }
         channel.setCategory(SkufVoicechatPlugin.CATEGORY_ID);
         channel.addTarget(conn);
-        return new SvcStreamHandle(api, channel, Collections.singleton(target.getUUID()), true, 6_000L,
-                "svc_stream_dm");
+        return new SvcStreamHandle(api, channel, Collections.singleton(target.getUUID()), true,
+                VoicePcmStreamBuffer.DEFAULT_IDLE_ABORT_MS, "svc_stream_dm");
     }
 
     @Nullable
