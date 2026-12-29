@@ -22,12 +22,12 @@ import java.util.UUID;
 
 public final class ReportNetwork {
 
-    private static final String VERSION = "2";
+    private static final String VERSION = "3";
     private static final long SELF_REPORT_COOLDOWN_MS = 3_000L;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(SkufAddon.id("reports"),
             () -> VERSION, VERSION::equals, VERSION::equals);
 
-    private record Roster(List<PlayerRow> players) {
+    record Roster(List<PlayerRow> players, ReportSummary shift, ReportSummary lifetime) {
 
         void write(FriendlyByteBuf buf) {
             buf.writeCollection(players, (out, row) -> {
@@ -35,10 +35,13 @@ public final class ReportNetwork {
                 out.writeUtf(row.name());
                 out.writeVarInt(row.sent());
             });
+            shift.write(buf);
+            lifetime.write(buf);
         }
 
         static Roster read(FriendlyByteBuf buf) {
-            return new Roster(buf.readList(in -> new PlayerRow(in.readUUID(), in.readUtf(64), in.readVarInt())));
+            return new Roster(buf.readList(in -> new PlayerRow(in.readUUID(), in.readUtf(64), in.readVarInt())),
+                    ReportSummary.read(buf), ReportSummary.read(buf));
         }
     }
 
@@ -60,7 +63,8 @@ public final class ReportNetwork {
     public static void init() {
         CHANNEL.messageBuilder(Roster.class, 0, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(Roster::write).decoder(Roster::read)
-                .consumerMainThread((msg, ctx) -> ReportClient.update(msg.players())).add();
+                .consumerMainThread((msg, ctx) -> ReportClient.update(msg.players(), msg.shift(), msg.lifetime()))
+                .add();
         CHANNEL.messageBuilder(Submit.class, 1, NetworkDirection.PLAY_TO_SERVER)
                 .encoder(Submit::write)
                 .decoder(Submit::read)
@@ -159,7 +163,8 @@ public final class ReportNetwork {
     }
 
     private static void broadcast(ReportLedger ledger) {
-        CHANNEL.send(PacketDistributor.ALL.noArg(), new Roster(ledger.roster()));
+        CHANNEL.send(PacketDistributor.ALL.noArg(),
+                new Roster(ledger.roster(), ledger.shiftSummary(), ledger.lifetimeSummary()));
     }
 
     private ReportNetwork() {}

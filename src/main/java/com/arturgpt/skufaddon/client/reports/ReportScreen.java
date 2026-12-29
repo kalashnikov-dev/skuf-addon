@@ -5,6 +5,7 @@ import com.arturgpt.skufaddon.reports.ReportLedger.PlayerRow;
 import com.arturgpt.skufaddon.reports.ReportNetwork;
 import com.arturgpt.skufaddon.reports.ReportReason;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Checkbox;
@@ -22,6 +23,7 @@ final class ReportScreen extends Screen {
 
     private enum Page {
         PLAYERS,
+        SUMMARY,
         REASONS,
         RECEIPT
     }
@@ -35,6 +37,7 @@ final class ReportScreen extends Screen {
     private EditBox customReasonBox;
     private boolean sending;
     private boolean accepted;
+    private boolean allTime;
     private int left;
     private int top;
     private int panelWidth;
@@ -58,8 +61,9 @@ final class ReportScreen extends Screen {
         customReasonBox = null;
         switch (page) {
             case PLAYERS -> initPlayers();
+            case SUMMARY -> initSummary();
             case REASONS -> initReasons();
-            case RECEIPT -> button(left + 12, bottom(), panelWidth - 24, CommonComponents.GUI_DONE, this::onClose);
+            case RECEIPT -> summaryAndDone(12);
         }
     }
 
@@ -96,7 +100,76 @@ final class ReportScreen extends Screen {
                 rebuildWidgets();
             }).active = firstPlayer + perPage < rows.size();
         }
-        button(left + panelWidth / 2 - 45, bottom(), 90, CommonComponents.GUI_DONE, this::onClose);
+        summaryAndDone(rows.size() > perPage ? 40 : 12);
+    }
+
+    private void summaryAndDone(int margin) {
+        button(left + margin, bottom(), panelWidth - margin * 2 - 76, label("summary"), () -> {
+            page = Page.SUMMARY;
+            allTime = false;
+            rebuildWidgets();
+        });
+        button(left + panelWidth - margin - 72, bottom(), 72, CommonComponents.GUI_DONE, this::onClose);
+    }
+
+    private void initSummary() {
+        int tab = (panelWidth - 28) / 2;
+        button(left + 12, top + 28, tab, label("shift"), () -> selectPeriod(false)).active = allTime;
+        button(left + 16 + tab, top + 28, tab, label("lifetime"), () -> selectPeriod(true)).active = !allTime;
+        button(left + 12, bottom(), panelWidth - 24, CommonComponents.GUI_BACK, this::back);
+    }
+
+    private void selectPeriod(boolean lifetime) {
+        allTime = lifetime;
+        rebuildWidgets();
+    }
+
+    private Component reasonName(String text) {
+        for (ReportReason reason : ReportReason.values()) {
+            if (reason.ruLabel.equalsIgnoreCase(text)) return Component.translatable(reason.key);
+        }
+        return Component.literal(ChatFormatting.stripFormatting(text));
+    }
+
+    private void renderSummary(GuiGraphics gui, int mouseX, int mouseY) {
+        var summary = ReportClient.summary(allTime);
+        int right = left + panelWidth - 12;
+        var total = label("total", summary.total());
+        gui.drawString(font, total, right - font.width(total), top + 11, 0xFFE1E6EB);
+        int half = (panelWidth - 28) / 2;
+        int activeX = left + 12 + (allTime ? half + 4 : 0);
+        gui.fill(activeX, top + 48, activeX + half, top + 50, 0xFFD8AA61);
+        int y = top + 55;
+        int step = (bottom() - y - 44) / 3;
+        var leaders = List.of(summary.sender(), summary.player(), summary.reason());
+        var titles = List.of(label("chief"), label("most_reported"), label("popular"));
+        Component hovered = null;
+        for (int i = 0; i < leaders.size(); i++, y += step) {
+            var leader = leaders.get(i);
+            gui.fill(left + 12, y, right, y + step - 3, 0xFF2C3439);
+            gui.drawString(font, titles.get(i), left + 18, y + 4, 0xFFBBC7CE);
+            boolean empty = leader.count() == 0;
+            Component value = empty ? label("quiet") :
+                    i == 2 ? reasonName(leader.label()) : Component.literal(leader.label());
+            String score = empty ? "" : "× " + leader.count();
+            int available = panelWidth - 44 - font.width(score);
+            boolean clipped = font.width(value) > available;
+            String name = clipped ? font.plainSubstrByWidth(value.getString(), available - font.width("…")) + "…" :
+                    value.getString();
+            gui.drawString(font, name, left + 18, y + 16, empty ? 0xFF8F9DA3 : 0xFFFFFFFF);
+            gui.drawString(font, score, right - 6 - font.width(score), y + 16, 0xFFFFCF84);
+            if (clipped && mouseX >= left + 12 && mouseX < right && mouseY >= y && mouseY < y + step - 3)
+                hovered = value;
+        }
+        counter(gui, left + 12, y, half, label("self_count"), summary.selfReports());
+        counter(gui, left + 16 + half, y, half, label("bog_count"), summary.bogReports());
+        if (hovered != null) gui.renderTooltip(font, font.split(hovered, panelWidth - 32), mouseX, mouseY);
+    }
+
+    private void counter(GuiGraphics gui, int x, int y, int w, Component title, int value) {
+        gui.fill(x, y, x + w, y + 36, 0xFF182024);
+        gui.drawCenteredString(font, title, x + w / 2, y + 6, 0xFFBBC7CE);
+        gui.drawCenteredString(font, Integer.toString(value), x + w / 2, y + 21, 0xFFFFCF84);
     }
 
     private void initReasons() {
@@ -173,7 +246,7 @@ final class ReportScreen extends Screen {
 
     @Override
     public void onClose() {
-        if (page == Page.REASONS && !sending) back();
+        if (page == Page.SUMMARY || (page == Page.REASONS && !sending)) back();
         else super.onClose();
     }
 
@@ -192,12 +265,14 @@ final class ReportScreen extends Screen {
         gui.fill(left, top, left + panelWidth, top + 2, 0xFFD8AA61);
         Component heading = switch (page) {
             case PLAYERS -> title;
+            case SUMMARY -> label("summary");
             case REASONS -> label("target", target.name());
             case RECEIPT -> label(accepted ? "thanks" : "rejected");
         };
         gui.drawString(font, heading, left + 12, top + 11, 0xFFFFCF84);
         Component description = switch (page) {
             case PLAYERS -> label("pick");
+            case SUMMARY -> CommonComponents.EMPTY;
             case REASONS -> label("choose");
             case RECEIPT -> label(accepted ? "filed" : "invalid");
         };
@@ -207,6 +282,7 @@ final class ReportScreen extends Screen {
             gui.drawString(font, label("custom_label"), left + 12, customReasonBox.getY() - 11, 0xFFB8C0C8);
         }
         super.render(gui, mouseX, mouseY, partialTick);
+        if (page == Page.SUMMARY) renderSummary(gui, mouseX, mouseY);
     }
 
     @Override

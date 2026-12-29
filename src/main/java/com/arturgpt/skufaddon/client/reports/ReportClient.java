@@ -2,6 +2,7 @@ package com.arturgpt.skufaddon.client.reports;
 
 import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.reports.ReportLedger.PlayerRow;
+import com.arturgpt.skufaddon.reports.ReportSummary;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -29,6 +30,13 @@ public final class ReportClient {
     private static final KeyMapping OPEN = new KeyMapping("key.skufaddon.reports", KeyConflictContext.IN_GAME,
             InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F8, "itemGroup.skufaddon");
     private static List<PlayerRow> players = List.of();
+    private static ReportSummary shift = ReportSummary.EMPTY;
+    private static ReportSummary lifetime = ReportSummary.EMPTY;
+
+    static ReportSummary summary(boolean allTime) {
+        return allTime ? lifetime : shift;
+    }
+
     private static final boolean HAS_MINIMAP = ModList.get().isLoaded("xaerominimap");
 
     @Mod.EventBusSubscriber(modid = SkufAddon.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
@@ -56,7 +64,9 @@ public final class ReportClient {
         return lines;
     }
 
-    public static void update(List<PlayerRow> rows) {
+    public static void update(List<PlayerRow> rows, ReportSummary current, ReportSummary allTime) {
+        shift = current;
+        lifetime = allTime;
         players = List.copyOf(rows);
         if (HAS_MINIMAP) XaeroReportDisplay.register();
         if (Minecraft.getInstance().screen instanceof ReportScreen screen) screen.rosterUpdated();
@@ -78,6 +88,7 @@ public final class ReportClient {
     @SubscribeEvent
     public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
         players = List.of();
+        shift = lifetime = ReportSummary.EMPTY;
     }
 
     @SubscribeEvent
