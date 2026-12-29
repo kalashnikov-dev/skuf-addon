@@ -1,4 +1,4 @@
-"""Refresh the embedded game data in docs/roadmap.html from the checked-in quest book."""
+"""Refresh the embedded game data in docs/skufopedia.html from the checked-in quest book."""
 import base64
 import json
 import re
@@ -9,7 +9,7 @@ from generate_ftbquests import CDIR, CHAPTERS, EVENT_LABELS, Q, emit_chapter
 from roadmap_assets import model_assets
 
 ROOT = Path(__file__).resolve().parents[1]
-HTML = ROOT / "docs/roadmap.html"
+HTML = ROOT / "docs/skufopedia.html"
 ASSETS = ROOT / "src/main/resources/assets/skufaddon"
 COMMON = ROOT / "src/main/java/com/arturgpt/skufaddon/common"
 
