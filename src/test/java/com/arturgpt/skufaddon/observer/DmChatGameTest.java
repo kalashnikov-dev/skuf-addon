@@ -79,10 +79,7 @@ public final class DmChatGameTest {
         });
         mock.start();
 
-        boolean prevEnabled = ObserverConfig.ENABLED.get();
-        String prevUrl = ObserverConfig.BASE_URL.get();
-        ObserverConfig.ENABLED.set(true);
-        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + mock.getAddress().getPort());
+        ObserverHttpClient.setTestEndpointOverride("http://127.0.0.1:" + mock.getAddress().getPort(), true);
 
         MinecraftServer server = helper.getLevel().getServer();
         ObserverHttpClient.fetchDmHistoryPayload(server, "Dev", 100, 50L, page -> {
@@ -97,8 +94,7 @@ public final class DmChatGameTest {
                 return;
             }
             mock.stop(0);
-            ObserverConfig.ENABLED.set(prevEnabled);
-            ObserverConfig.BASE_URL.set(prevUrl);
+            ObserverHttpClient.setTestEndpointOverride(null, null);
 
             if (queries.isEmpty() || !queries.get(0).contains("player=Dev") ||
                     !queries.get(0).contains("before_id=50")) {

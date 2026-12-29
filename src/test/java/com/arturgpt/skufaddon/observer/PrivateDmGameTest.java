@@ -71,10 +71,7 @@ public final class PrivateDmGameTest {
         });
         mock.start();
 
-        boolean prevEnabled = ObserverConfig.ENABLED.get();
-        String prevUrl = ObserverConfig.BASE_URL.get();
-        ObserverConfig.ENABLED.set(true);
-        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + mock.getAddress().getPort());
+        ObserverHttpClient.setTestEndpointOverride("http://127.0.0.1:" + mock.getAddress().getPort(), true);
 
         MinecraftServer server = helper.getLevel().getServer();
         ObserverHttpClient.sendPrivateChatEventPayload(
@@ -90,8 +87,7 @@ public final class PrivateDmGameTest {
                 return;
             }
             mock.stop(0);
-            ObserverConfig.ENABLED.set(prevEnabled);
-            ObserverConfig.BASE_URL.set(prevUrl);
+            ObserverHttpClient.setTestEndpointOverride(null, null);
 
             JsonObject req = captured.get(0);
             JsonArray events = req.getAsJsonArray("events");
@@ -139,10 +135,7 @@ public final class PrivateDmGameTest {
         });
         mock.start();
 
-        boolean prevEnabled = ObserverConfig.ENABLED.get();
-        String prevUrl = ObserverConfig.BASE_URL.get();
-        ObserverConfig.ENABLED.set(true);
-        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + mock.getAddress().getPort());
+        ObserverHttpClient.setTestEndpointOverride("http://127.0.0.1:" + mock.getAddress().getPort(), true);
 
         MinecraftServer server = helper.getLevel().getServer();
         ObserverHttpClient.sendPrivateChatEventPayload(
@@ -158,8 +151,7 @@ public final class PrivateDmGameTest {
                 return;
             }
             mock.stop(0);
-            ObserverConfig.ENABLED.set(prevEnabled);
-            ObserverConfig.BASE_URL.set(prevUrl);
+            ObserverHttpClient.setTestEndpointOverride(null, null);
 
             if (!"/events/stream".equals(paths.get(0)) || !"/events".equals(paths.get(1))) {
                 helper.fail("Expected [/events/stream, /events], got: " + paths);

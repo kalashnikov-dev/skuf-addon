@@ -57,14 +57,11 @@ public final class ObserverBatchingGameTest {
         });
         mockServer.start();
 
-        boolean prevEnabled = ObserverConfig.ENABLED.get();
-        String prevUrl = ObserverConfig.BASE_URL.get();
         int port = mockServer.getAddress().getPort();
 
         ObserverHttpClient.clearPendingOnShutdown();
         ObserverHttpClient.setBatchWindowMsForTest(150L);
-        ObserverConfig.ENABLED.set(true);
-        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + port);
+        ObserverHttpClient.setTestEndpointOverride("http://127.0.0.1:" + port, true);
 
         JsonObject reportPayload = new JsonObject();
         reportPayload.addProperty("reporter", "Dev");
@@ -96,8 +93,7 @@ public final class ObserverBatchingGameTest {
             }
             mockServer.stop(0);
             ObserverHttpClient.setBatchWindowMsForTest(0L);
-            ObserverConfig.ENABLED.set(prevEnabled);
-            ObserverConfig.BASE_URL.set(prevUrl);
+            ObserverHttpClient.setTestEndpointOverride(null, null);
             if (requestCount.get() != 1 || receivedEvents.get() != 2) {
                 helper.fail("Expected 1 batched POST with 2 events, got requests=" +
                         requestCount.get() + " events=" + receivedEvents.get());

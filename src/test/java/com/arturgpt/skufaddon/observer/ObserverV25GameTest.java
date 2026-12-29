@@ -94,10 +94,7 @@ public final class ObserverV25GameTest {
         });
         mock.start();
 
-        boolean prevEnabled = ObserverConfig.ENABLED.get();
-        String prevUrl = ObserverConfig.BASE_URL.get();
-        ObserverConfig.ENABLED.set(true);
-        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + mock.getAddress().getPort());
+        ObserverHttpClient.setTestEndpointOverride("http://127.0.0.1:" + mock.getAddress().getPort(), true);
 
         MinecraftServer server = helper.getLevel().getServer();
         var src = server.createCommandSourceStack();
@@ -114,8 +111,7 @@ public final class ObserverV25GameTest {
                 return;
             }
             mock.stop(0);
-            ObserverConfig.ENABLED.set(prevEnabled);
-            ObserverConfig.BASE_URL.set(prevUrl);
+            ObserverHttpClient.setTestEndpointOverride(null, null);
 
             if (!"pohui".equals(moodSet.get())) {
                 helper.fail("Expected /boga mood pohui, got: " + moodSet.get());

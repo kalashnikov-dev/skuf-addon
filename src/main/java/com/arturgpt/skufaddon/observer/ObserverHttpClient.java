@@ -53,6 +53,24 @@ import java.util.stream.Stream;
  */
 public final class ObserverHttpClient {
 
+    private static volatile @Nullable String testBaseUrlOverride;
+    private static volatile @Nullable Boolean testEnabledOverride;
+
+    static void setTestEndpointOverride(@Nullable String baseUrl, @Nullable Boolean enabled) {
+        testBaseUrlOverride = baseUrl;
+        testEnabledOverride = enabled;
+    }
+
+    private static String effectiveBaseUrl() {
+        String ov = testBaseUrlOverride;
+        return ov != null ? ov : ObserverConfig.BASE_URL.get();
+    }
+
+    private static boolean isObserverEnabled() {
+        Boolean ov = testEnabledOverride;
+        return ov != null ? ov : ObserverConfig.ENABLED.get();
+    }
+
     /**
      * HTTP/1.1 специально: с HTTP/2 Java HttpClient иногда доставляет
      * на локальный uvicorn пустое тело → FastAPI отвечает 422 Field required.
@@ -236,7 +254,7 @@ public final class ObserverHttpClient {
                                             JsonObject payload,
                                             boolean important,
                                             boolean alwaysAnalyze) {
-        if (!ObserverConfig.ENABLED.get() || server == null || player == null) {
+        if (!isObserverEnabled() || server == null || player == null) {
             return;
         }
         if (!alwaysAnalyze) {
@@ -274,7 +292,7 @@ public final class ObserverHttpClient {
                                             ServerPlayer player,
                                             String message,
                                             @Nullable JsonObject guideSnapshot) {
-        if (!ObserverConfig.ENABLED.get() || server == null || player == null || message == null || message.isBlank()) {
+        if (!isObserverEnabled() || server == null || player == null || message == null || message.isBlank()) {
             return;
         }
         sendPrivateChatEventPayload(server, player.getGameProfile().getName(), player.getUUID(), message,
@@ -287,7 +305,7 @@ public final class ObserverHttpClient {
                                             UUID playerUuid,
                                             String message,
                                             @Nullable JsonObject guideSnapshot) {
-        if (!ObserverConfig.ENABLED.get() || server == null || message == null || message.isBlank()) {
+        if (!isObserverEnabled() || server == null || message == null || message.isBlank()) {
             return;
         }
         JsonObject payload = new JsonObject();
@@ -324,7 +342,7 @@ public final class ObserverHttpClient {
                                            byte[] wavBytes,
                                            boolean whispering,
                                            VoiceMicManager.MicMode micMode) {
-        if (!ObserverConfig.ENABLED.get() || server == null || player == null ||
+        if (!isObserverEnabled() || server == null || player == null ||
                 wavBytes == null || wavBytes.length <= 44) {
             return;
         }
@@ -386,10 +404,10 @@ public final class ObserverHttpClient {
                                       String dimension,
                                       BlockPos pos,
                                       @Nullable JsonObject guideSnapshot) {
-        if (!ObserverConfig.ENABLED.get() || server == null || wavBytes == null || wavBytes.length <= 44) {
+        if (!isObserverEnabled() || server == null || wavBytes == null || wavBytes.length <= 44) {
             return;
         }
-        String baseUrl = ObserverConfig.BASE_URL.get();
+        String baseUrl = effectiveBaseUrl();
         String apiKey = ObserverConfig.API_KEY.get();
         int timeoutSec = ObserverConfig.REQUEST_TIMEOUT_SECONDS.get();
 
@@ -772,7 +790,7 @@ public final class ObserverHttpClient {
                                        @Nullable String caption,
                                        byte[] jpegBytes,
                                        @Nullable JsonObject guideSnapshot) {
-        if (!ObserverConfig.ENABLED.get() || server == null || player == null ||
+        if (!isObserverEnabled() || server == null || player == null ||
                 jpegBytes == null || jpegBytes.length == 0) {
             return;
         }
@@ -799,7 +817,7 @@ public final class ObserverHttpClient {
                                                boolean force,
                                                byte[] jpegBytes,
                                                @Nullable JsonObject guideSnapshot) {
-        if (!ObserverConfig.ENABLED.get() || server == null || player == null ||
+        if (!isObserverEnabled() || server == null || player == null ||
                 jpegBytes == null || jpegBytes.length == 0) {
             return;
         }
@@ -849,7 +867,7 @@ public final class ObserverHttpClient {
                                               @Nullable String caption,
                                               byte[] jpegBytes,
                                               @Nullable JsonObject guideSnapshot) {
-        if (!ObserverConfig.ENABLED.get() || server == null || player == null ||
+        if (!isObserverEnabled() || server == null || player == null ||
                 jpegBytes == null || jpegBytes.length == 0) {
             return;
         }
@@ -896,7 +914,7 @@ public final class ObserverHttpClient {
                                                long cooldownMs,
                                                @Nullable BlockPos pos,
                                                @Nullable String dimension) {
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             return;
         }
         long now = System.currentTimeMillis();
@@ -928,7 +946,7 @@ public final class ObserverHttpClient {
                                       EventPriority priority,
                                       @Nullable BlockPos pos,
                                       @Nullable String dimension) {
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             return;
         }
         String playerName = player != null ? player.getGameProfile().getName() : "кто-то";
@@ -1030,7 +1048,7 @@ public final class ObserverHttpClient {
                                         JsonArray online,
                                         String tag,
                                         @Nullable UUID privateRecipientUuid) {
-        String baseUrl = ObserverConfig.BASE_URL.get();
+        String baseUrl = effectiveBaseUrl();
         String apiKey = ObserverConfig.API_KEY.get();
 
         JsonObject body = new JsonObject();
@@ -1365,7 +1383,7 @@ public final class ObserverHttpClient {
                                       int limit,
                                       long beforeId,
                                       Consumer<@Nullable DmHistoryPage> onResult) {
-        if (!ObserverConfig.ENABLED.get() || server == null || playerName == null || playerName.isBlank()) {
+        if (!isObserverEnabled() || server == null || playerName == null || playerName.isBlank()) {
             onResult.accept(new DmHistoryPage(List.of(), false, 0L));
             return;
         }
@@ -1604,10 +1622,10 @@ public final class ObserverHttpClient {
                                              ServerPlayer carrier,
                                              String playerName,
                                              JsonObject payload) {
-        if (!ObserverConfig.ENABLED.get()) {
+        if (!isObserverEnabled()) {
             return;
         }
-        String baseUrl = ObserverConfig.BASE_URL.get();
+        String baseUrl = effectiveBaseUrl();
         String apiKey = ObserverConfig.API_KEY.get();
 
         JsonArray online = new JsonArray();
@@ -1669,7 +1687,7 @@ public final class ObserverHttpClient {
                                          @Nullable String idealRewrite,
                                          String ratedBy,
                                          Consumer<String> onResult) {
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             onResult.accept("[Бог А] Observer выключен в конфиге.");
             return;
         }
@@ -1701,7 +1719,7 @@ public final class ObserverHttpClient {
      * Запросить сводку настроения, памяти T1/T2 и досье игроков (/boga status).
      */
     public static void fetchBogaStatusAsync(MinecraftServer server, Consumer<String> onResult) {
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             onResult.accept("[Бог А] Observer выключен в конфиге.");
             return;
         }
@@ -1741,7 +1759,7 @@ public final class ObserverHttpClient {
                                                  MinecraftServer server,
                                                  String playerMode,
                                                  Consumer<String> onResult) {
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             onResult.accept("[Бог А] Observer выключен в конфиге.");
             return;
         }
@@ -1767,7 +1785,7 @@ public final class ObserverHttpClient {
      * Ручной запуск цикла DreamEngine (/boga dream).
      */
     public static void triggerDreamAsync(MinecraftServer server, boolean dryRun, Consumer<String> onResult) {
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             onResult.accept("[Бог А] Observer выключен в конфиге.");
             return;
         }
@@ -1812,7 +1830,7 @@ public final class ObserverHttpClient {
      * Ручное переключение каноничного режима Бога А (/boga mood ugar|pot|no_sweat|pohui).
      */
     public static void setMoodAsync(MinecraftServer server, String moodCode, Consumer<String> onResult) {
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             onResult.accept("[Бог А] Observer выключен в конфиге.");
             return;
         }
@@ -1840,7 +1858,7 @@ public final class ObserverHttpClient {
      */
     public static void setVoiceEnabledAsync(MinecraftServer server, boolean enabled, Consumer<String> onResult) {
         VoiceNetwork.setRuntimeVoiceEnabled(enabled);
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             onResult.accept("[Бог А] Локально голос " + (enabled ? "включён" : "выключен") + " (Observer выключен).");
             return;
         }
@@ -1866,7 +1884,7 @@ public final class ObserverHttpClient {
                                              MinecraftServer server,
                                              @Nullable String text,
                                              Consumer<String> onResult) {
-        if (!ObserverConfig.ENABLED.get() || server == null) {
+        if (!isObserverEnabled() || server == null) {
             onResult.accept("[Бог А] Observer выключен в конфиге.");
             return;
         }
@@ -1920,7 +1938,7 @@ public final class ObserverHttpClient {
                                               String path,
                                               @Nullable JsonObject body,
                                               Consumer<@Nullable JsonObject> onJson) {
-        String baseUrl = ObserverConfig.BASE_URL.get();
+        String baseUrl = effectiveBaseUrl();
         String apiKey = ObserverConfig.API_KEY.get();
         int timeoutSec = ObserverConfig.REQUEST_TIMEOUT_SECONDS.get();
         byte[] bytes = body != null ? body.toString().getBytes(StandardCharsets.UTF_8) : new byte[0];

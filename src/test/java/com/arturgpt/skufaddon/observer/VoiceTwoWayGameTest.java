@@ -213,10 +213,7 @@ public final class VoiceTwoWayGameTest {
         });
         mock.start();
 
-        boolean prevEnabled = ObserverConfig.ENABLED.get();
-        String prevUrl = ObserverConfig.BASE_URL.get();
-        ObserverConfig.ENABLED.set(true);
-        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + mock.getAddress().getPort());
+        ObserverHttpClient.setTestEndpointOverride("http://127.0.0.1:" + mock.getAddress().getPort(), true);
 
         // Exercise soft-optional SvcVoiceBridge and server commands safely
         boolean ignored = SvcVoiceBridge.isSvcLoaded();
@@ -244,8 +241,7 @@ public final class VoiceTwoWayGameTest {
                 return;
             }
             mock.stop(0);
-            ObserverConfig.ENABLED.set(prevEnabled);
-            ObserverConfig.BASE_URL.set(prevUrl);
+            ObserverHttpClient.setTestEndpointOverride(null, null);
 
             JsonObject obj = captured.get(0);
             if (!"Dev".equals(obj.get("player").getAsString()) ||
@@ -357,10 +353,7 @@ public final class VoiceTwoWayGameTest {
         });
         mock.start();
 
-        boolean prevEnabled = ObserverConfig.ENABLED.get();
-        String prevUrl = ObserverConfig.BASE_URL.get();
-        ObserverConfig.ENABLED.set(true);
-        ObserverConfig.BASE_URL.set("http://127.0.0.1:" + mock.getAddress().getPort());
+        ObserverHttpClient.setTestEndpointOverride("http://127.0.0.1:" + mock.getAddress().getPort(), true);
 
         MinecraftServer server = helper.getLevel().getServer();
         byte[] wav = VoicePcmCodec.encodeWav16k(new short[8000]);
@@ -383,8 +376,7 @@ public final class VoiceTwoWayGameTest {
                 return;
             }
             mock.stop(0);
-            ObserverConfig.ENABLED.set(prevEnabled);
-            ObserverConfig.BASE_URL.set(prevUrl);
+            ObserverHttpClient.setTestEndpointOverride(null, null);
             JsonObject sent = captured.get(0);
             if (!sent.has("guide_snapshot") ||
                     !"minecraft:plains".equals(sent.getAsJsonObject("guide_snapshot").get("biome").getAsString())) {
