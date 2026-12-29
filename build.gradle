@@ -260,6 +260,54 @@ tasks.register('checkEffectGeometry', JavaExec) {
 
 tasks.named('check') { dependsOn 'checkEffectGeometry' }
 
+tasks.register('checkObserverBoundary') {
+    group = 'verification'
+    description = 'Enforce skufaddon -> observer dependency direction on observer Java packages.'
+    doLast {
+        def javaRoot = file('src/main/java/com/arturgpt/skufaddon')
+        def importRe = ~/^\s*import\s+(?:static\s+)?(com\.arturgpt\.skufaddon\.[^;\s]+);/
+        def globalExact = [
+                'com.arturgpt.skufaddon.SkufAddon',
+                'com.arturgpt.skufaddon.client.render.OreRevealRenderer',
+        ] as Set
+        def globalPrefixes = [
+                'com.arturgpt.skufaddon.observer.',
+                'com.arturgpt.skufaddon.client.observer.',
+        ]
+        def legacyAllowlist = [
+                'observer/ObserverGuideContext.java': ['com.arturgpt.skufaddon.common.machine.singleblock.tilt.SkufTiltRecipeLogic'] as Set,
+                'observer/SkyExecutor.java'         : ['com.arturgpt.skufaddon.common.machine.singleblock.tilt.SkufTiltRecipeLogic'] as Set,
+                'client/observer/VoiceClient.java'  : ['com.arturgpt.skufaddon.common.data.SkufSounds'] as Set,
+        ]
+        def violations = []
+        ['observer', 'client/observer'].each { sub ->
+            def subDir = new File(javaRoot, sub)
+            if (!subDir.exists()) return
+            subDir.eachFileRecurse { f ->
+                if (!f.isFile() || !f.name.endsWith('.java')) return
+                def rel = javaRoot.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+                def legacyOk = legacyAllowlist.get(rel, [] as Set)
+                f.eachLine('UTF-8') { line ->
+                    def m = importRe.matcher(line)
+                    if (!m.matches()) return
+                    def imp = m.group(1)
+                    if (globalExact.contains(imp) || legacyOk.contains(imp)) return
+                    if (globalPrefixes.any { imp.startsWith(it) }) return
+                    violations << "${rel}: forbidden import '${imp}'"
+                }
+            }
+        }
+        if (!violations.isEmpty()) {
+            throw new GradleException(
+                    "Dependency direction must stay skufaddon -> observer (use events/hooks instead of importing common.*):\n"
+                            + violations.join('\n')
+            )
+        }
+    }
+}
+
+tasks.named('check') { dependsOn 'checkObserverBoundary' }
+
 tasks.withType(JavaCompile).configureEach {
     // ensure that the encoding is set to UTF-8, no matter what the system default is
     // this fixes some edge cases with special characters not displaying correctly
