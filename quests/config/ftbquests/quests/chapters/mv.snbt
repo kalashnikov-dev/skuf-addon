@@ -226,6 +226,8 @@
 		tasks: [
 		{
 			id: "1D3F17D23B91AD8D"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:stabilized_vibe_bucket"
 			type: "item"
 		}
@@ -282,14 +284,15 @@
 		y: 2.7d
 		shape: "circle"
 		size: 1.0d
-		description: ["&7Раздели Жижняк в центрифуге на схеме &e3&7. Выведи обе жидкости в разные баки."]
+		description: ["&7Раздели Жижняк в центрифуге на схеме &e3&7. Выведи обе жидкости в разные баки.", "&7Набери полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
 		dependencies: ["1BD92A9308B238F8"]
 		tasks: [
 		{
 			id: "77EDBAC19F3D845C"
-			amount: 1000L
-			fluid: "skufaddon:dense_jizhnyak"
-			type: "fluid"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:dense_jizhnyak_bucket"
+			type: "item"
 		}
 		]
 	},
@@ -306,6 +309,8 @@
 		tasks: [
 		{
 			id: "5469982F24AF4337"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:zhizhnyak_loss_bucket"
 			type: "item"
 		}
@@ -337,7 +342,7 @@
 		y: 5.85d
 		shape: "gear"
 		size: 2.0d
-		description: ["&7Собери контроллер на схеме &e6&7. В центре поставь колонну Правильной Материи.", "&7Скуфит и Пот теперь дают Похуит.", "&6&o«Я к бате в гараж зашёл — у него такой с девяностых стоит.» &r&7— Артур"]
+		description: ["&7Собери контроллер на схеме &e6&7. В центре поставь колонну Правильной Материи.", "&7Для проводки HV подай пыль Материи и Концентрат Пота. Для Похуита смени их на Скуфит и Пот.", "&6&o«Я к бате в гараж зашёл — у него такой с девяностых стоит.» &r&7— Артур"]
 		dependencies: ["6879F9BC196E4CFB", "511AB278B933C188", "11DFFF5661665670"]
 		tasks: [
 		{

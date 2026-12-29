@@ -44,7 +44,7 @@
 		y: 0.0d
 		shape: "square"
 		size: 1.5d
-		description: ["&7Выбери схему &e4&7 в сборщике UV или на Фабрике. Фабрика даст вдвое больше корпусов за Печать."]
+		description: ["&7На схеме &e4&7 за Воровскую Печать и те же материалы сборщик UV выдаст 4 корпуса, а Фабрика — &a8&7."]
 		dependencies: ["7800807745FE3413"]
 		tasks: [
 		{
@@ -178,14 +178,15 @@
 		y: 4.5d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Соедини Дым Махорки со Слепком в Стабилизаторе. Оставь запас Тишины на строительство и открытие Врат."]
+		description: ["&7Соедини Дым Махорки со Слепком в Стабилизаторе. Оставь запас Тишины на строительство и открытие Врат.", "&7Набери полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
 		dependencies: ["3D614DBEEB19A8D9", "7B590B1F54285CB6", "792394CF1927AFC5"]
 		tasks: [
 		{
 			id: "082F25072E11DF3D"
-			amount: 1000L
-			fluid: "skufaddon:village_silence"
-			type: "fluid"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:village_silence_bucket"
+			type: "item"
 		}
 		]
 		rewards: [

@@ -134,14 +134,15 @@
 		y: 4.5d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Перегони Тёплый Вайбовый Пар с Микродозой в Потогонном Аппарате."]
-		dependencies: ["57F68F3357D682E0", "3E9A997E1EC5ACAB"]
+		description: ["&7Перегони Тёплый Вайбовый Пар с Микродозой в Потогонном Аппарате.", "&7Набери полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
+		dependencies: ["57F68F3357D682E0", "3E9A997E1EC5ACAB", "001824B36B88564B"]
 		tasks: [
 		{
 			id: "1DF3DBC856DD30A0"
-			amount: 1000L
-			fluid: "skufaddon:cell_brew"
-			type: "fluid"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:cell_brew_bucket"
+			type: "item"
 		}
 		]
 		rewards: [
@@ -178,14 +179,15 @@
 		y: 4.5d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Смешай Пыль Шухера с Газом Падика в Стабилизаторе. Часть Прайма отведи к ЧПУ."]
+		description: ["&7Смешай Пыль Шухера с Газом Падика в Стабилизаторе. Часть Прайма отведи к ЧПУ.", "&7Два цикла по 500 мБ дадут полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
 		dependencies: ["1E8F11C99663B2C4", "0642A1272A86E920", "4A7984F65BA1B8D5"]
 		tasks: [
 		{
 			id: "42A8998E590E7941"
-			amount: 500L
-			fluid: "skufaddon:liquid_prime"
-			type: "fluid"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:liquid_prime_bucket"
+			type: "item"
 		}
 		]
 		rewards: [
@@ -269,7 +271,7 @@
 		y: 9.0d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Используй Сингулярность Вайба в сборщике. Оставь ещё пару ядер для Сердца и Печати."]
+		description: ["&7Используй Сингулярность Вайба в сборщике. Первое ядро уйдёт во Втыкатель. Ещё по одному нужно на Сердце и каждую Печать."]
 		dependencies: ["0B4BA88EEB9D346C"]
 		tasks: [
 		{
@@ -306,36 +308,10 @@
 		]
 	},
 	{
-		id: "792394CF1927AFC5"
-		title: "Слепок Тишины"
-		icon: "skufaddon:silence_imprint"
-		x: 3.15d
-		y: 9.0d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&7Кассета и ведро Баланды дают один Слепок в Стабилизаторе или два во Втыкателе. Первый отложи для Сердца."]
-		dependencies: ["6D188041431A5C86"]
-		tasks: [
-		{
-			id: "15BAAEC5028BF21E"
-			item: "skufaddon:silence_imprint"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "1AD5E373D018E432"
-			type: "item"
-			item: "skufaddon:prime_ring"
-			count: 2
-		}
-		]
-	},
-	{
 		id: "2C1A3BDCB80C5952"
 		title: "Панель Излучателя Тишины"
 		icon: "skufaddon:silence_projector"
-		x: 6.75d
+		x: 4.05d
 		y: 9.0d
 		shape: "circle"
 		size: 1.2d
@@ -362,8 +338,8 @@
 		id: "72E68AEA4FF7B106"
 		title: "Сингулярный Втыкатель"
 		icon: "skufaddon:singular_vtykatel"
-		x: -1.35d
-		y: 13.5d
+		x: 1.35d
+		y: 11.25d
 		shape: "gear"
 		size: 1.6d
 		description: ["&7Собери мачту по схеме EMI и подай питание. Поле вдвое снижает прибавки скрытого УТ и ускоряет спад вчетверо.", "&7Обычный УТ оставь Сауне. Границу поля можно показать кнопкой в контроллере.", "&6&o«Я в стену полчаса смотрел бесплатно. Эта хуйня за то же самое жрёт как весь цех.» &r&7— Артур"]
@@ -385,11 +361,37 @@
 		]
 	},
 	{
+		id: "792394CF1927AFC5"
+		title: "Слепок Тишины"
+		icon: "skufaddon:silence_imprint"
+		x: 0.0d
+		y: 13.5d
+		shape: "hexagon"
+		size: 1.8d
+		description: ["&7Кассета и ведро Баланды дают два Слепка во Втыкателе. Первый отложи для Сердца."]
+		dependencies: ["6D188041431A5C86", "72E68AEA4FF7B106"]
+		tasks: [
+		{
+			id: "15BAAEC5028BF21E"
+			item: "skufaddon:silence_imprint"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "1AD5E373D018E432"
+			type: "item"
+			item: "skufaddon:prime_ring"
+			count: 2
+		}
+		]
+	},
+	{
 		id: "0162A511162FE76F"
 		title: "Глубокое Втыкание"
 		icon: "skufaddon:singular_vtykatel"
-		x: -4.05d
-		y: 13.5d
+		x: 4.05d
+		y: 11.25d
 		shape: "circle"
 		size: 1.2d
 		description: ["&7Останься у мачты. Поле само найдёт станок с УТ в радиусе &b64 блоков&7 на любой высоте.", "&7Минута работы даёт &b30 с&7 без повторных штрафов за затор. Первый штраф остаётся. Запас виден в Jade."]
@@ -417,7 +419,7 @@
 		title: "Тишина в две смены"
 		icon: "skufaddon:silence_imprint"
 		x: -1.35d
-		y: 11.25d
+		y: 13.5d
 		shape: "hexagon"
 		size: 1.5d
 		description: ["&7Подай Кассету и ведро Баланды во Втыкатель. Освободи выход и дождись двух Слепков у мачты.", "&7Сначала энергия уходит на поле. Для рецепта нужен остаток."]

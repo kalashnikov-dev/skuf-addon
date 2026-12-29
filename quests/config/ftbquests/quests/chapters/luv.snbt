@@ -134,14 +134,15 @@
 		y: 4.5d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Перегони Демку с Газом Угара в Потогонном Аппарате. Часть Смолы направь на ЧПУ."]
+		description: ["&7Перегони Демку с Газом Угара в Потогонном Аппарате. Часть Смолы направь на ЧПУ.", "&7Набери полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
 		dependencies: ["3B3D2ED6E45E12B9", "4867E76C4925BEF9", "32ED2E0048D21E4D"]
 		tasks: [
 		{
 			id: "016D5E943D45AC05"
-			amount: 1000L
-			fluid: "skufaddon:memetic_resin"
-			type: "fluid"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:memetic_resin_bucket"
+			type: "item"
 		}
 		]
 		rewards: [
@@ -179,7 +180,7 @@
 		y: 6.75d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Реактор расходует Фокусатор каждый цикл. В Коллайдере четыре Фокусатора остаются в модулях."]
+		description: ["&7Собери четыре Фокусатора для модулей Коллайдера. Они остаются в кольце."]
 		dependencies: ["05CFAEBD22888D45", "2B03481F601A1409"]
 		tasks: [
 		{
@@ -198,125 +199,10 @@
 		]
 	},
 	{
-		id: "1827EB64F97DAA79"
-		title: "Меметический Нейтрон"
-		icon: "skufaddon:memetic_neutron_dust"
-		x: -2.7d
-		y: 9.0d
-		shape: "circle"
-		size: 1.2d
-		description: ["&7Начни с химреактора LuV. Подай Фокусатор, Мейнфрейм, Смолу и Вайб. Коллайдер удвоит выход обеих пылей."]
-		dependencies: ["5C1FB87F229EC131"]
-		tasks: [
-		{
-			id: "2A140E3D0CBA841E"
-			item: "skufaddon:memetic_neutron_dust"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "0C15CB21A5C598B4"
-			type: "item"
-			item: "skufaddon:postirony_lens"
-			count: 2
-		}
-		]
-	},
-	{
-		id: "726D9EE6D44512C7"
-		title: "Дефектный Смысл"
-		icon: "skufaddon:defective_meaning_dust"
-		x: 0.0d
-		y: 9.0d
-		shape: "circle"
-		size: 1.2d
-		description: ["&7При распаде всегда выпадает и Смысл. Реактор даёт одну порцию, Коллайдер — две. Первую отправь на отмывку."]
-		dependencies: ["5C1FB87F229EC131"]
-		tasks: [
-		{
-			id: "69B5EA08DC366777"
-			item: "skufaddon:defective_meaning_dust"
-			type: "item"
-		}
-		]
-	},
-	{
-		id: "5B9C26179056DA76"
-		title: "Отмытый Смысл"
-		icon: "skufaddon:washed_meaning_bucket"
-		x: 1.35d
-		y: 11.25d
-		shape: "circle"
-		size: 1.2d
-		description: ["&7Промой Дефектный Смысл Техническими Слезами в фильтре."]
-		dependencies: ["726D9EE6D44512C7", "328245FEBFE07BF6", "4EF3DC1D61E7E914"]
-		tasks: [
-		{
-			id: "27F0EC7F2A4B172C"
-			amount: 500L
-			fluid: "skufaddon:washed_meaning"
-			type: "fluid"
-		}
-		]
-		rewards: [
-		{
-			id: "5908259C5ECDDD48"
-			type: "item"
-			item: "skufaddon:myposhko_script"
-		}
-		]
-	},
-	{
-		id: "21F02F8D1B762BAF"
-		title: "Чифир"
-		icon: "skufaddon:chifir_bucket"
-		x: 4.05d
-		y: 11.25d
-		shape: "circle"
-		size: 1.2d
-		description: ["&7Завари Скрипт Мыпошко в Отмытом Смысле в Стабилизаторе. Оставь Чифир на платы ZPM."]
-		dependencies: ["5B9C26179056DA76", "064A18421BE1F2A9"]
-		tasks: [
-		{
-			id: "773CEC193CEFF31A"
-			amount: 500L
-			fluid: "skufaddon:chifir"
-			type: "fluid"
-		}
-		]
-	},
-	{
-		id: "6D5FB1C3D287B0F2"
-		title: "Стабилизатор Смысла"
-		icon: "skufaddon:meaning_stabilizer"
-		x: 0.0d
-		y: 13.5d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&7Собери Стабилизатор на Чифире. Нейтрона из одного цикла химреактора хватит."]
-		dependencies: ["21F02F8D1B762BAF", "1827EB64F97DAA79", "177500648274811D", "241688A1B1CF8C46"]
-		tasks: [
-		{
-			id: "23316BFA60496845"
-			item: "skufaddon:meaning_stabilizer"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "1D5D8B2303BBFF44"
-			type: "item"
-			item: "skufaddon:normis_singularity"
-			count: 2
-		}
-		]
-	},
-	{
 		id: "148135040EC1BBD5"
 		title: "Модуль Фокусировки Угара"
 		icon: "skufaddon:ugar_focus_module"
-		x: -5.4d
+		x: -4.05d
 		y: 6.75d
 		shape: "circle"
 		size: 1.2d
@@ -343,11 +229,11 @@
 		id: "569584363DD20C43"
 		title: "Меметический Коллайдер"
 		icon: "skufaddon:memetic_collider"
-		x: -5.4d
+		x: -2.7d
 		y: 9.0d
 		shape: "gear"
 		size: 1.6d
-		description: ["&7Собери кольцо из Обшивки Распада Смысла и катушек HSS-G. Оставь центр пустым.", "&7Выход вдвое выше, Фокусаторы не расходуются.", "&6&o«Я вам этот мем в мае скинул. До вас только сейчас дошло?» &r&7— Артур"]
+		description: ["&7Собери кольцо из Обшивки Распада Смысла и катушек HSS-G. Оставь центр пустым.", "&6&o«Я вам этот мем в мае скинул. До вас только сейчас дошло?» &r&7— Артур"]
 		dependencies: ["148135040EC1BBD5"]
 		tasks: [
 		{
@@ -370,7 +256,7 @@
 		title: "Первый запуск Коллайдера"
 		icon: "skufaddon:ugar_focus_module"
 		x: -5.4d
-		y: 11.25d
+		y: 9.0d
 		shape: "hexagon"
 		size: 1.5d
 		description: ["&7Подай Мейнфрейм, Смолу и Вайб. Освободи место под обе пыли и дождись вспышки в пределах 24 блоков от центра."]
@@ -390,6 +276,123 @@
 			type: "item"
 			item: "skufaddon:postirony_lens"
 			count: 4
+		}
+		]
+	},
+	{
+		id: "1827EB64F97DAA79"
+		title: "Меметический Нейтрон"
+		icon: "skufaddon:memetic_neutron_dust"
+		x: -2.7d
+		y: 11.25d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Подай в Коллайдер Мейнфрейм, Смолу и Вайб. Освободи выходы для обеих пылей."]
+		dependencies: ["569584363DD20C43"]
+		tasks: [
+		{
+			id: "2A140E3D0CBA841E"
+			item: "skufaddon:memetic_neutron_dust"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "0C15CB21A5C598B4"
+			type: "item"
+			item: "skufaddon:postirony_lens"
+			count: 2
+		}
+		]
+	},
+	{
+		id: "726D9EE6D44512C7"
+		title: "Дефектный Смысл"
+		icon: "skufaddon:defective_meaning_dust"
+		x: 0.0d
+		y: 9.0d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7При столкновении выпадают четыре порции Дефектного Смысла. Первую отправь на отмывку."]
+		dependencies: ["569584363DD20C43"]
+		tasks: [
+		{
+			id: "69B5EA08DC366777"
+			item: "skufaddon:defective_meaning_dust"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "5B9C26179056DA76"
+		title: "Отмытый Смысл"
+		icon: "skufaddon:washed_meaning_bucket"
+		x: 1.35d
+		y: 11.25d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Промой Дефектный Смысл Техническими Слезами в фильтре.", "&7Два цикла по 500 мБ дадут полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
+		dependencies: ["726D9EE6D44512C7", "328245FEBFE07BF6", "4EF3DC1D61E7E914"]
+		tasks: [
+		{
+			id: "27F0EC7F2A4B172C"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:washed_meaning_bucket"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "5908259C5ECDDD48"
+			type: "item"
+			item: "skufaddon:myposhko_script"
+		}
+		]
+	},
+	{
+		id: "21F02F8D1B762BAF"
+		title: "Чифир"
+		icon: "skufaddon:chifir_bucket"
+		x: 4.05d
+		y: 11.25d
+		shape: "circle"
+		size: 1.2d
+		description: ["&7Завари Скрипт Мыпошко в Отмытом Смысле в Стабилизаторе. Оставь Чифир на платы ZPM.", "&7Два цикла по 500 мБ дадут полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
+		dependencies: ["5B9C26179056DA76", "064A18421BE1F2A9"]
+		tasks: [
+		{
+			id: "773CEC193CEFF31A"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:chifir_bucket"
+			type: "item"
+		}
+		]
+	},
+	{
+		id: "6D5FB1C3D287B0F2"
+		title: "Стабилизатор Смысла"
+		icon: "skufaddon:meaning_stabilizer"
+		x: 0.0d
+		y: 13.5d
+		shape: "hexagon"
+		size: 1.8d
+		description: ["&7Собери Стабилизатор на Чифире. Нейтрона из одного столкновения хватит на два."]
+		dependencies: ["21F02F8D1B762BAF", "1827EB64F97DAA79", "177500648274811D", "241688A1B1CF8C46"]
+		tasks: [
+		{
+			id: "23316BFA60496845"
+			item: "skufaddon:meaning_stabilizer"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "1D5D8B2303BBFF44"
+			type: "item"
+			item: "skufaddon:normis_singularity"
+			count: 2
 		}
 		]
 	}

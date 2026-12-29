@@ -19,6 +19,10 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import dev.ftb.mods.ftblibrary.snbt.SNBT;
+import dev.ftb.mods.ftbquests.quest.Chapter;
+import dev.ftb.mods.ftbquests.quest.Quest;
+import dev.ftb.mods.ftbquests.quest.ServerQuestFile;
+import dev.ftb.mods.ftbquests.quest.task.ItemTask;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -139,6 +143,8 @@ public final class LateGameBookGameTest {
     private static void checkChapter(GameTestHelper helper, String chapter, Set<String> stock) throws Exception {
         var stream = LateGameBookGameTest.class.getResourceAsStream("/skufaddon-book/" + chapter + ".snbt");
         try (var reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            var file = ServerQuestFile.INSTANCE;
+            var testChapter = new Chapter(1L, file, file.getDefaultChapterGroup());
             var quests = SNBT.readLines(reader.lines().toList()).getList("quests", Tag.TAG_COMPOUND);
             if (quests.isEmpty()) helper.fail("Empty chapter " + chapter);
             for (var entry : quests) {
@@ -162,12 +168,25 @@ public final class LateGameBookGameTest {
                     }
                     String item = tag.contains("item", Tag.TAG_COMPOUND) ?
                             tag.getCompound("item").getString("id") : tag.getString("item");
-                    var target = ResourceLocation.parse(item.isEmpty() ? tag.getString("fluid") : item);
-                    if (stock != null &&
-                            (!target.getNamespace().equals(SkufAddon.MOD_ID) || !stock.contains(target.getPath())))
+                    if (!tag.getString("type").equals("item") || item.isEmpty())
+                        helper.fail("Use inventory items for collectibles: " + quest.getString("title"));
+                    var target = ResourceLocation.parse(item);
+                    var path = target.getPath();
+                    if (!ForgeRegistries.ITEMS.containsKey(target)) helper.fail("Missing " + target);
+                    if (path.endsWith("_bucket")) {
+                        path = path.substring(0, path.length() - "_bucket".length());
+                        var fluid = ForgeRegistries.FLUIDS.getValue(SkufAddon.id(path));
+                        if (fluid == null || fluid.getBucket() != ForgeRegistries.ITEMS.getValue(target))
+                            helper.fail("Wrong filled bucket for " + path);
+                        var check = new ItemTask(3L, new Quest(2L, testChapter));
+                        check.readData(tag);
+                        if (check.getMaxProgress() != 1 || !check.test(fluid.getBucket().getDefaultInstance()) ||
+                                !check.submitItemsOnInventoryChange() || check.consumesResources() ||
+                                check.isOnlyFromCrafting() || check.isTaskScreenOnly())
+                            helper.fail("Bucket must be detected in inventory and kept: " + target);
+                    }
+                    if (stock != null && (!target.getNamespace().equals(SkufAddon.MOD_ID) || !stock.contains(path)))
                         helper.fail("Unavailable in " + chapter + ": " + target);
-                    if (!(item.isEmpty() ? ForgeRegistries.FLUIDS : ForgeRegistries.ITEMS).containsKey(target))
-                        helper.fail("Missing " + target);
                 }
                 for (var reward : quest.getList("rewards", Tag.TAG_COMPOUND)) {
                     var id = ResourceLocation.parse(((CompoundTag) reward).getString("item"));

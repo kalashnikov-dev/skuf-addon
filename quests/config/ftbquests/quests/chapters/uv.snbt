@@ -134,7 +134,7 @@
 		y: 4.5d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Пропусти Жижняк Потерь со Шлаком через фильтр. Сохрани Осадок, а Мутняк отправь на перегонку."]
+		description: ["&7Пропусти Жижняк Потерь со Шлаком через фильтр. Мутняк отправь на перегонку.", "&7Из четырёх порций Осадка две оставь на Вайб. Две лишние верни в центрифугу UV на схеме &e6&7 за одну пыль Шлака Игнора."]
 		dependencies: ["696EF2F5774AEDBE", "11DFFF5661665670"]
 		tasks: [
 		{
@@ -161,14 +161,15 @@
 		y: 4.5d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Перегони Мутняк с Дефектным Смыслом. Отведи Концентрат в Стабилизатор."]
+		description: ["&7Перегони Мутняк с Дефектным Смыслом. Отведи Концентрат в Стабилизатор.", "&7Два цикла по 500 мБ дадут полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
 		dependencies: ["747FCA2984AC7308", "68E3727393A1D06A", "726D9EE6D44512C7"]
 		tasks: [
 		{
 			id: "0CBF2FC6260C597E"
-			amount: 500L
-			fluid: "skufaddon:ural_concentrate"
-			type: "fluid"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:ural_concentrate_bucket"
+			type: "item"
 		}
 		]
 	},
@@ -180,14 +181,15 @@
 		y: 4.5d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Смешай Осадок с Концентратом в Стабилизаторе. Запас Вайба понадобится для Сердца и Прутьев."]
+		description: ["&7Смешай Осадок с Концентратом в Стабилизаторе. Запас Вайба понадобится для Сердца и Прутьев.", "&7Набери полное ведро. Держи его в инвентаре до зачёта. Жидкость останется у тебя."]
 		dependencies: ["3F2DFD753339DB76", "21DB5170CA89D205"]
 		tasks: [
 		{
 			id: "0A8F6FD6D226C681"
-			amount: 1000L
-			fluid: "skufaddon:strict_vibe"
-			type: "fluid"
+			consume_items: false
+			only_from_crafting: false
+			item: "skufaddon:strict_vibe_bucket"
+			type: "item"
 		}
 		]
 		rewards: [
@@ -226,7 +228,7 @@
 		y: 9.0d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Первую партию Каркасов оставь на Печать. Остальные можно превратить в Несущие Фермы."]
+		description: ["&7На фермы и контроллер нужно 160 Каркасов. На каждую Печать оставь ещё восемь."]
 		dependencies: ["61F21C99E467CA95", "2A1C1B08287D62BF"]
 		tasks: [
 		{
@@ -253,7 +255,7 @@
 		y: 6.75d
 		shape: "gear"
 		size: 1.5d
-		description: ["&7Для Сердца нужны Слепок и Ядро. Сборщик потратит Сердце на Печать, а Фабрика сохранит."]
+		description: ["&7Для Сердца нужны Слепок и Ядро. Преврати Сердце в блок для центра Фабрики."]
 		dependencies: ["51FFB869F6795BD3", "170EA64FF478B040", "792394CF1927AFC5"]
 		tasks: [
 		{
@@ -310,32 +312,6 @@
 		]
 	},
 	{
-		id: "7800807745FE3413"
-		title: "Воровская Печать"
-		icon: "skufaddon:thieves_seal"
-		x: 1.35d
-		y: 9.0d
-		shape: "hexagon"
-		size: 1.8d
-		description: ["&7В сборщике выбери схему &e3&7. Если Фабрика уже готова, выпускай Печати там и сэкономишь Сердце."]
-		dependencies: ["6BA1EAF9004E1B75", "01161234189972F4", "71982E3184B1DB00", "6879F9BC196E4CFB"]
-		tasks: [
-		{
-			id: "71E92B9A5624BF68"
-			item: "skufaddon:thieves_seal"
-			type: "item"
-		}
-		]
-		rewards: [
-		{
-			id: "1CDBAF433F7424AB"
-			type: "item"
-			item: "skufaddon:shiv_blank"
-			count: 4
-		}
-		]
-	},
-	{
 		id: "48BF05A7F999010E"
 		title: "Несущая ферма"
 		icon: "skufaddon:factory_truss"
@@ -343,7 +319,7 @@
 		y: 11.25d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Преврати Каркасы в фермы в сборщике. Выложи ими рёбра куба, а углы закрой Бронёй Строгого Режима."]
+		description: ["&7В сборщике UV выбери схему &e9&7 для производства ферм из Каркасов. Выложи ими рёбра куба, а углы закрой Бронёй Строгого Режима."]
 		dependencies: ["71982E3184B1DB00"]
 		tasks: [
 		{
@@ -412,6 +388,32 @@
 			id: "4AFEBD8D3D5444EA"
 			type: "item"
 			item: "skufaddon:defective_meaning_dust"
+			count: 4
+		}
+		]
+	},
+	{
+		id: "7800807745FE3413"
+		title: "Воровская Печать"
+		icon: "skufaddon:thieves_seal"
+		x: 1.35d
+		y: 9.0d
+		shape: "hexagon"
+		size: 1.8d
+		description: ["&7На Фабрике выбери схему &e3&7. Одна Печать нужна для корпусов, ещё две оставь для финала."]
+		dependencies: ["6BA1EAF9004E1B75", "01161234189972F4", "71982E3184B1DB00", "6879F9BC196E4CFB"]
+		tasks: [
+		{
+			id: "71E92B9A5624BF68"
+			item: "skufaddon:thieves_seal"
+			type: "item"
+		}
+		]
+		rewards: [
+		{
+			id: "1CDBAF433F7424AB"
+			type: "item"
+			item: "skufaddon:shiv_blank"
 			count: 4
 		}
 		]

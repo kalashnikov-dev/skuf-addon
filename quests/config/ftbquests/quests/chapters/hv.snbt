@@ -23,6 +23,8 @@
 		tasks: [
 		{
 			id: "27D8BE80BA42F34B"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:condensed_sweat_bucket"
 			type: "item"
 		}
@@ -36,8 +38,8 @@
 		y: -2.25d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7В химреакторе на схеме &e2&7 смешай Концентрат с пылью Материи. Вырасти кристалл в автоклаве."]
-		dependencies: ["7281CA18CDFD560F", "13BECFAA81CE7B01"]
+		description: ["&7В Скуфизаторе смешай ведро Концентрата с пылью Материи. Из четырёх порций пыли вырасти кристаллы в автоклаве."]
+		dependencies: ["7281CA18CDFD560F", "13BECFAA81CE7B01", "5D3F2A111A11D6D6"]
 		tasks: [
 		{
 			id: "6384212A755601A5"
@@ -241,7 +243,7 @@
 		y: 4.5d
 		shape: "gear"
 		size: 2.0d
-		description: ["&7Собери чашу с дном из закалённого стекла. Подай сланец, Прах и Плотный Жижняк для получения изотопа.", "&6&o«Я просил под кабель один блок копнуть. Кто дал Егору бур?» &r&7— Артур"]
+		description: ["&7Собери чашу с дном из закалённого стекла. На Плотном Жижняке получай изотоп, на Вайбе обжигай Людские Платы.", "&6&o«Я просил под кабель один блок копнуть. Кто дал Егору бур?» &r&7— Артур"]
 		dependencies: ["2F5A2CE56ED82988", "2A1C1B08287D62BF", "00867FB74E28DC98", "250BBC055B9F3B53"]
 		tasks: [
 		{
@@ -312,8 +314,8 @@
 		y: 1.8d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7В сборщике на схеме &e5&7 покрой Людскую Плату Шлаком Игнора. Подай Вайб."]
-		dependencies: ["00867FB74E28DC98", "60B6A35F4C4846CB", "514F2455D9072ADE"]
+		description: ["&7Подай в Челябинский Провал Людскую Плату, Шлак Игнора и 100 мБ Вайба. Забери две обугленные платы."]
+		dependencies: ["00867FB74E28DC98", "60B6A35F4C4846CB", "514F2455D9072ADE", "1AC3F811F3C8E91D"]
 		tasks: [
 		{
 			id: "44FC9FBD1D1F2F2C"
@@ -413,6 +415,8 @@
 		tasks: [
 		{
 			id: "321BA0690DB62A9F"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:coolant_of_denial_bucket"
 			type: "item"
 		}
@@ -445,6 +449,8 @@
 		tasks: [
 		{
 			id: "38D0E3C1D97AF761"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:hidden_sweat_bucket"
 			type: "item"
 		}

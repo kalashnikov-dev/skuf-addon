@@ -88,11 +88,13 @@
 		y: 5.4d
 		shape: "circle"
 		size: 1.2d
-		description: ["&7Нагрей Сауну до &a95%&7. Пар пригодится для парных схем или Газа Угара."]
+		description: ["&7Нагрей Сауну до &a95%&7. Оставь запас пара на Камерную Бражку ZPM. Излишки пойдут на парные схемы или Газ Угара."]
 		dependencies: ["3220CD7516A48BB7"]
 		tasks: [
 		{
 			id: "11584F917D0108EA"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:warm_vibe_steam_bucket"
 			type: "item"
 		}
@@ -119,6 +121,8 @@
 		tasks: [
 		{
 			id: "1DB38D8651F6916B"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:diluted_sweat_bucket"
 			type: "item"
 		}
@@ -137,6 +141,8 @@
 		tasks: [
 		{
 			id: "0C938B7F7B709BCC"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:padik_noble_gas_bucket"
 			type: "item"
 		}
@@ -229,7 +235,7 @@
 		y: 5.4d
 		shape: "gear"
 		size: 1.4d
-		description: ["&7На схеме &e4&7 вытачивай рамы из слитков Похуита. Запас пригодится для ВП."]
+		description: ["&7На схеме &e4&7 из 8 слитков Похуита получишь 4 рамы. Запас пригодится для ВП."]
 		dependencies: ["76F3FBF59337E3C0", "32DD521CD60EBB86", "514F2455D9072ADE", "2902B7DEDFFF4531"]
 		tasks: [
 		{

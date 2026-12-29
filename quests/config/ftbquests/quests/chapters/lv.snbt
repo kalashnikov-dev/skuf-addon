@@ -99,6 +99,8 @@
 		tasks: [
 		{
 			id: "103EB56C6A560B11"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:sweat_bucket"
 			type: "item"
 		}
@@ -117,6 +119,8 @@
 		tasks: [
 		{
 			id: "5699BD5DDF9C6326"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:puff_smoke_bucket"
 			type: "item"
 		}
@@ -143,6 +147,8 @@
 		tasks: [
 		{
 			id: "618CFD335C189619"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:jizhnyak_bucket"
 			type: "item"
 		}
@@ -264,6 +270,8 @@
 		tasks: [
 		{
 			id: "39190FA1921D7DED"
+			consume_items: false
+			only_from_crafting: false
 			item: "skufaddon:ugar_gas_bucket"
 			type: "item"
 		}
