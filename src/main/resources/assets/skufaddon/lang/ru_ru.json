@@ -478,6 +478,10 @@
   "skufaddon.tilt.mode.ugor": "Режим: Угар (УТ: %s)",
   "skufaddon.tilt.mode.pot": "Режим: Пот (УТ: %s)",
   "skufaddon.tilt.mode.no_sweat": "Режим: Не потеем (УТ: %s)",
+  "skufaddon.tilt.fuse": "Конденсатор Терпения",
+  "skufaddon.tilt.fuse_hint": "Гасит один разряд и сбрасывает скрытый УТ.",
+  "skufaddon.tilt.fuse_ready": "Защита от разряда · заряжена",
+  "skufaddon.tilt.fuse_spent": "Конденсатор подгорел · замени его",
   "skufaddon.tilt.hidden_debug": "[debug] Скрытый УТ: %s (%s)",
 
   "skufaddon.tooltip.eut_with_tilt": "EU/t (с УТ): %sA %s EU/t (x%s)",

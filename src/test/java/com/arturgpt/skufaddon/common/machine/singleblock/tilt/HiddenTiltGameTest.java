@@ -1,10 +1,12 @@
 package com.arturgpt.skufaddon.common.machine.singleblock.tilt;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.common.data.SkufItems;
 import com.arturgpt.skufaddon.common.data.SkufSingleblockMachines;
 
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.data.tag.TagPrefix;
+import com.gregtechceu.gtceu.api.gui.widget.SlotWidget;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 import com.gregtechceu.gtceu.common.blockentity.CableBlockEntity;
 import com.gregtechceu.gtceu.common.data.GTMachines;
@@ -12,12 +14,15 @@ import com.gregtechceu.gtceu.common.data.GTMaterialBlocks;
 import com.gregtechceu.gtceu.common.data.GTMaterials;
 import com.gregtechceu.gtceu.common.machine.electric.BatteryBufferMachine;
 
+import com.lowdragmc.lowdraglib.gui.widget.TankWidget;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.common.util.FakePlayerFactory;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -84,5 +89,112 @@ public final class HiddenTiltGameTest {
                 helper.fail("Expected LV Battery Buffer at " + bufferRel + " to explode from hidden tilt discharge");
             }
         });
+    }
+
+    private static SkufTiltMachine reload(GameTestHelper h, BlockPos pos) {
+        var nbt = h.getBlockEntity(pos).saveWithFullMetadata();
+        var state = h.getBlockState(pos);
+        h.setBlock(pos, Blocks.AIR);
+        h.setBlock(pos, state);
+        h.getBlockEntity(pos).load(nbt);
+        return (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos));
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 100)
+    public static void capacitorAbsorbsOneRealDischarge(GameTestHelper h) {
+        var pos = new BlockPos(1, 1, 2);
+        var cable = pos.east();
+        var buffer = cable.east();
+        h.setBlock(pos, SkufSingleblockMachines.CNC_MACHINE[GTValues.MV].getBlock());
+        var initial = (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos));
+        var slot = initial.fuseSlot();
+        if (slot.insertItem(0, SkufItems.BURNT_CAPACITOR.asStack(), false).isEmpty() ||
+                slot.insertItem(0, SkufItems.CAPACITOR.asStack(3), false).getCount() != 2)
+            h.fail("Only one fresh capacitor should fit");
+        var machine = reload(h, pos);
+        var logic = (SkufTiltRecipeLogic) machine.getRecipeLogic();
+        logic.setHiddenTiltForTest(95);
+        h.runAtTickTime(15, () -> {
+            if (!machine.fuseSlot().getStackInSlot(0).is(SkufItems.CAPACITOR.get()))
+                h.fail("Lost a capacitor on load or without a target");
+            h.setBlock(cable, GTMaterialBlocks.CABLE_BLOCKS.get(TagPrefix.cableGtSingle, GTMaterials.Tin).get());
+            h.setBlock(buffer, GTMachines.BATTERY_BUFFER_4[GTValues.LV].getBlock());
+            var wire = (CableBlockEntity) h.getBlockEntity(cable);
+            wire.setConnection(Direction.WEST, true, false);
+            wire.setConnection(Direction.EAST, true, false);
+        });
+        h.runAtTickTime(35, () -> {
+            if (logic.getHiddenTilt() != 0 || !(h.getBlockEntity(cable) instanceof CableBlockEntity) ||
+                    !(MetaMachine.getMachine(h.getLevel(), h.absolutePos(buffer)) instanceof BatteryBufferMachine))
+                h.fail("Capacitor failed to absorb both effects");
+            var saved = reload(h, pos);
+            if (!saved.fuseSlot().getStackInSlot(0).is(SkufItems.BURNT_CAPACITOR.get()))
+                h.fail("Spent capacitor must survive NBT reload");
+            ((SkufTiltRecipeLogic) saved.getRecipeLogic()).setHiddenTiltForTest(65);
+        });
+        h.runAtTickTime(60, () -> {
+            if (h.getLevel().getBlockEntity(h.absolutePos(cable)) instanceof CableBlockEntity)
+                h.fail("Spent capacitor absorbed a second discharge");
+            var saved = (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos));
+            if (!saved.fuseSlot().extractItem(0, 1, false).is(SkufItems.BURNT_CAPACITOR.get()) ||
+                    !saved.fuseSlot().insertItem(0, SkufItems.CAPACITOR.asStack(), false).isEmpty())
+                h.fail("Spent capacitor cannot be replaced");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 80)
+    public static void capacitorProtectsDirectBuffer(GameTestHelper h) {
+        var pos = new BlockPos(2, 1, 2);
+        h.setBlock(pos, SkufSingleblockMachines.POT_DISTILLERY[GTValues.LV].getBlock());
+        var machine = (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos));
+        h.setBlock(pos.east(), GTMachines.BATTERY_BUFFER_4[GTValues.LV].getBlock());
+        var logic = (SkufTiltRecipeLogic) machine.getRecipeLogic();
+        machine.fuseSlot().insertItem(0, SkufItems.CAPACITOR.asStack(), false);
+        logic.setHiddenTiltForTest(65);
+        h.runAtTickTime(15, () -> {
+            if (!machine.fuseSlot().getStackInSlot(0).is(SkufItems.CAPACITOR.get()))
+                h.fail("No cable to protect at the first threshold");
+            logic.setHiddenTiltForTest(95);
+        });
+        h.runAtTickTime(35, () -> {
+            if (logic.getHiddenTilt() != 0 ||
+                    !machine.fuseSlot().getStackInSlot(0).is(SkufItems.BURNT_CAPACITOR.get()) ||
+                    !(MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos.east())) instanceof BatteryBufferMachine))
+                h.fail("Unprotected direct buffer at second threshold");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 100)
+    public static void capacitorSlots(GameTestHelper h) {
+        var pos = new BlockPos(2, 1, 2);
+        var player = FakePlayerFactory.getMinecraft(h.getLevel());
+        for (var family : java.util.List.of(SkufSingleblockMachines.CNC_MACHINE,
+                SkufSingleblockMachines.VIBE_STABILIZER,
+                SkufSingleblockMachines.NORMIS_FILTRATION_MACHINE, SkufSingleblockMachines.POT_DISTILLERY)) {
+            for (int tier = GTValues.LV; tier <= GTValues.UHV; tier++) {
+                h.setBlock(pos, family[tier].getBlock());
+                var machine = (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos));
+                machine.fuseSlot().setStackInSlot(0, SkufItems.CAPACITOR.asStack());
+                var ui = machine.createUI(player);
+                ui.initWidgets();
+                var slots = ui.getFlatWidgetCollection().stream().filter(SlotWidget.class::isInstance)
+                        .map(SlotWidget.class::cast).toList();
+                var fuse = slots.stream().filter(w -> w.getHandler().getItem().is(SkufItems.CAPACITOR.get()))
+                        .findFirst().orElseThrow();
+                if (fuse.getHandler().getMaxStackSize() != 1 || !fuse.getHandler().mayPickup(player) ||
+                        fuse.getHandler().mayPlace(SkufItems.BURNT_CAPACITOR.asStack()))
+                    h.fail("Invalid fuse slot");
+                for (var other : ui.getFlatWidgetCollection()) {
+                    if (!(other instanceof SlotWidget || other instanceof TankWidget)) continue;
+                    if (other != fuse && Math.abs(other.getPosition().x - fuse.getPosition().x) < 18 &&
+                            Math.abs(other.getPosition().y - fuse.getPosition().y) < 18)
+                        h.fail("Overlapping fuse in " + machine.getDefinition().getId());
+                }
+                machine.fuseSlot().extractItem(0, 1, false);
+            }
+        }
+        h.succeed();
     }
 }

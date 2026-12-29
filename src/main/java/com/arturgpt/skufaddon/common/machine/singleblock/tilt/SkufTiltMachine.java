@@ -3,19 +3,27 @@ package com.arturgpt.skufaddon.common.machine.singleblock.tilt;
 import com.arturgpt.skufaddon.api.machine.ISaunaProvider;
 import com.arturgpt.skufaddon.api.machine.ISaunaReceiver;
 import com.arturgpt.skufaddon.client.render.SkufOverheatRenderer;
+import com.arturgpt.skufaddon.common.data.SkufItems;
 import com.arturgpt.skufaddon.common.machine.multiblock.vp.VpNetwork;
 
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.gui.GuiTextures;
+import com.gregtechceu.gtceu.api.gui.fancy.FancyMachineUIWidget;
+import com.gregtechceu.gtceu.api.gui.widget.SlotWidget;
 import com.gregtechceu.gtceu.api.machine.IMachineBlockEntity;
 import com.gregtechceu.gtceu.api.machine.SimpleTieredMachine;
 import com.gregtechceu.gtceu.api.machine.trait.NotifiableEnergyContainer;
 import com.gregtechceu.gtceu.api.machine.trait.RecipeAmperageEnergyContainer;
 import com.gregtechceu.gtceu.api.machine.trait.RecipeLogic;
+import com.gregtechceu.gtceu.api.transfer.item.CustomItemStackHandler;
 import com.gregtechceu.gtceu.common.data.machines.GTMachineUtils;
 
 import com.lowdragmc.lowdraglib.gui.texture.IGuiTexture;
+import com.lowdragmc.lowdraglib.gui.texture.ResourceTexture;
+import com.lowdragmc.lowdraglib.gui.widget.Widget;
+import com.lowdragmc.lowdraglib.gui.widget.WidgetGroup;
 import com.lowdragmc.lowdraglib.syncdata.annotation.DescSynced;
+import com.lowdragmc.lowdraglib.syncdata.annotation.Persisted;
 import com.lowdragmc.lowdraglib.syncdata.field.ManagedFieldHolder;
 
 import net.minecraft.core.BlockPos;
@@ -23,6 +31,8 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
@@ -38,6 +48,46 @@ public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiv
             SimpleTieredMachine.MANAGED_FIELD_HOLDER);
     @DescSynced
     private boolean vpActive;
+
+    // Separate from the GT recipe handlers: pipes cannot feed or empty this slot.
+    @Persisted
+    @DescSynced
+    private final CustomItemStackHandler fuse = new CustomItemStackHandler(1) {
+
+        @Override
+        public int getSlotLimit(int slot) {
+            return 1;
+        }
+    };
+
+    CustomItemStackHandler fuseSlot() {
+        return fuse;
+    }
+
+    boolean absorbDischarge(boolean cable, boolean gear) {
+        if (!(getLevel() instanceof ServerLevel level) || !fuse.getStackInSlot(0).is(SkufItems.CAPACITOR.get()) ||
+                !HiddenTiltDischarge.hasTarget(this, cable, gear))
+            return false;
+        fuse.setStackInSlot(0, SkufItems.BURNT_CAPACITOR.asStack());
+        var pos = getPos();
+        level.playSound(null, pos, SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, 0.6F, 1.6F);
+        level.sendParticles(ParticleTypes.ELECTRIC_SPARK, pos.getX() + 0.5, pos.getY() + 1.05, pos.getZ() + 0.5,
+                8, 0.25, 0.1, 0.25, 0.05);
+        return true;
+    }
+
+    @Override
+    public Widget createMainPage(FancyMachineUIWidget widget) {
+        // Keep the editable GT recipe template and its charger intact.
+        var page = (WidgetGroup) super.createMainPage(widget);
+        var slot = new SlotWidget(fuse, 0, page.getSize().width / 2 + 12, page.getSize().height - 18, true, true);
+        slot.setBackground(GuiTextures.SLOT,
+                new ResourceTexture("skufaddon:textures/item/capacitor.png").setColor(0x66FFFFFF));
+        slot.setHoverTooltips(Component.translatable("skufaddon.tilt.fuse"),
+                Component.translatable("skufaddon.tilt.fuse_hint"));
+        page.addWidget(slot);
+        return page;
+    }
 
     @Override
     public ManagedFieldHolder getFieldHolder() {
@@ -58,6 +108,7 @@ public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiv
     @Override
     public void onMachineRemoved() {
         if (getLevel() instanceof ServerLevel level) VpNetwork.get(level).removeTarget(getPos());
+        clearInventory(fuse);
         super.onMachineRemoved();
     }
 
@@ -76,6 +127,8 @@ public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiv
 
     public SkufTiltMachine(IMachineBlockEntity holder, int tier) {
         super(holder, tier, GTMachineUtils.defaultTankSizeFunction);
+        fuse.setFilter(stack -> stack.is(SkufItems.CAPACITOR.get()));
+        fuse.setOnContentsChanged(this::markDirty);
     }
 
     @Override

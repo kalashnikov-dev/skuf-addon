@@ -476,6 +476,10 @@
   "skufaddon.tilt.mode.ugor": "Mode: Hype (Tilt: %s)",
   "skufaddon.tilt.mode.pot": "Mode: Sweat (Tilt: %s)",
   "skufaddon.tilt.mode.no_sweat": "Mode: No Sweat (Tilt: %s)",
+  "skufaddon.tilt.fuse": "Patience Capacitor",
+  "skufaddon.tilt.fuse_hint": "Absorbs one discharge and resets hidden tilt.",
+  "skufaddon.tilt.fuse_ready": "Discharge protection · ready",
+  "skufaddon.tilt.fuse_spent": "Capacitor burnt out · replace it",
   "skufaddon.tilt.hidden_debug": "[debug] Hidden UT: %s (%s)",
 
   "skufaddon.tooltip.eut_with_tilt": "EU/t (with Tilt): %sA %s EU/t (x%s)",
