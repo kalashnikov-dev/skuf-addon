@@ -144,7 +144,7 @@ public class SkufRecipes {
                 .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED, 2)
                 .inputFluids(SkufMaterials.stabilizedVibe.getFluid(1000))
                 .circuitMeta(16)
-                .outputItems(SkufBlocks.CASING_POHUIT_REINFORCED, 8)
+                .outputItems(SkufBlocks.CASING_POHUIT_REINFORCED, 16)
                 .duration(80).EUt(iv).save(provider);
 
         assembler.recipeBuilder("vp_transmitter")
@@ -734,12 +734,11 @@ public class SkufRecipes {
                 .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
 
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("craft_charred_developer_circuit")
+        SkufRecipeTypes.CHELYABINSK_PROVAL_RECIPES.recipeBuilder("craft_charred_developer_circuit")
                 .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED)
                 .inputItems(dust, SkufMaterials.slagIgnore)
                 .inputFluids(SkufMaterials.stabilizedVibe.getFluid(100))
-                .circuitMeta(5)
-                .outputItems(SkufItems.CHARRED_DEVELOPER_CIRCUIT)
+                .outputItems(SkufItems.CHARRED_DEVELOPER_CIRCUIT, 2)
                 .duration(200)
                 .EUt(GTValues.VA[GTValues.HV])
                 .save(provider);
@@ -901,11 +900,10 @@ public class SkufRecipes {
 
         // crystallized_dodik_sweat (HV conductor) source: crystallize condensed sweat
         // around a correct_matter seed. Gates the HV cable behind MV chemistry.
-        GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("crystallize_dodik_sweat")
+        SkufRecipeTypes.SKUFIZATION_RECIPES.recipeBuilder("crystallize_dodik_sweat")
                 .inputItems(dust, SkufMaterials.correctMatter)
                 .inputFluids(SkufMaterials.condensedSweat.getFluid(1000))
-                .circuitMeta(2)
-                .outputItems(dust, SkufMaterials.crystallizedDodikSweat, 2)
+                .outputItems(dust, SkufMaterials.crystallizedDodikSweat, 4)
                 .duration(200)
                 .EUt(GTValues.VA[GTValues.MV])
                 .save(provider);

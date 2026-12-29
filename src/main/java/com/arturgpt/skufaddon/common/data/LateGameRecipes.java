@@ -115,14 +115,9 @@ final class LateGameRecipes {
         SkufRecipeTypes.MEMETIC_COLLISION_RECIPES.recipeBuilder("late_memetic_collision")
                 .inputItems(ARTURIAN_MAINFRAME)
                 .inputFluids(memeticResin.getFluid(1000)).inputFluids(stabilizedVibe.getFluid(4000))
-                .outputItems(dust, memeticNeutron, 4).outputItems(dust, defectiveMeaning, 2)
+                .outputItems(dust, memeticNeutron, 4).outputItems(dust, defectiveMeaning, 4)
                 .duration(SkufBalanceConfig.MEMETIC_COLLISION_DURATION.get())
                 .EUt(SkufBalanceConfig.MEMETIC_COLLISION_EUT.get()).save(provider);
-        GTRecipeTypes.CHEMICAL_RECIPES.recipeBuilder("late_memetic_neutron")
-                .inputItems(UGAR_FOCUSER).inputItems(ARTURIAN_MAINFRAME)
-                .inputFluids(memeticResin.getFluid(1000)).inputFluids(stabilizedVibe.getFluid(4000))
-                .outputItems(dust, memeticNeutron, 2).outputItems(dust, defectiveMeaning)
-                .duration(400).EUt(eu).save(provider);
         SkufRecipeTypes.NORMIS_FILTRATION_RECIPES.recipeBuilder("late_washed_meaning")
                 .inputItems(dust, defectiveMeaning).inputFluids(technicalTears.getFluid(500))
                 .outputItems(dust, slagIgnore).outputFluids(washedMeaning.getFluid(500))
@@ -160,9 +155,6 @@ final class LateGameRecipes {
                 .inputItems(PRIME_RING).inputItems(SILENCE_EMITTER, 2).inputItems(VIBE_SINGULARITY)
                 .inputFluids(liquidPrime.getFluid(500)).outputItems(ZONING_CASSETTE)
                 .duration(240).EUt(eu).save(provider);
-        SkufRecipeTypes.VIBE_STABILIZER_RECIPES.recipeBuilder("late_silence_imprint")
-                .inputItems(ZONING_CASSETTE).inputFluids(balanda.getFluid(1000))
-                .outputItems(SILENCE_IMPRINT).duration(1200).EUt(eu).save(provider);
     }
 
     private static void factory(Consumer<FinishedRecipe> provider) {
@@ -198,10 +190,6 @@ final class LateGameRecipes {
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("late_matter_recovery")
                 .inputItems(SHIV_BLANK, 2).inputFluids(stabilizedVibe.getFluid(500)).circuitMeta(2)
                 .outputItems(dust, correctMatter, 8).duration(200).EUt(eu).save(provider);
-        GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("late_thieves_seal")
-                .inputItems(SHIV_BLANK, 8).inputItems(PRAVILNAYA_VESH).inputItems(FACTORY_ORDER_CORE)
-                .inputItems(URAL_HEART).inputItems(FACTORY_FRAME, 8).circuitMeta(3)
-                .outputItems(THIEVES_SEAL).duration(800).EUt(eu).save(provider);
         GTRecipeTypes.ASSEMBLER_RECIPES.recipeBuilder("late_uhv_hulls")
                 .inputItems(THIEVES_SEAL).inputItems(plate, GTMaterials.Neutronium, 32)
                 .inputItems(cableGtSingle, GTMaterials.Europium, 4).circuitMeta(4)

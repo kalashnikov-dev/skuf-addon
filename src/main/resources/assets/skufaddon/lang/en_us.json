@@ -97,7 +97,7 @@
   "gtceu.memetic_collision": "Memetic Collision",
   "gtceu.memetic_collision.description": "Two opposing beams of hilarity disintegrate meaning.",
   "skufaddon.collider.module": "§7Four permanent modules focus the beams of the Collider.",
-  "skufaddon.collider.yield": "§dLuV §7· Twice the reactor yield for both dusts. No focusers consumed.",
+  "skufaddon.collider.yield": "§dLuV §7· 4 Memetic Neutron Dust and 4 Defective Meaning Dust per collision. Focusers stay in the ring.",
   "skufaddon.collider.structure": "§711×11×5 ring · 12 HSS-G coils · 4 modules · 128+ Meaning Decay Casings",
   "skufaddon.collider.lore": "§8“One meme was enough for me to kill the point.” — Arthur",
   "skufaddon.collider.full": "Make room for both dusts",

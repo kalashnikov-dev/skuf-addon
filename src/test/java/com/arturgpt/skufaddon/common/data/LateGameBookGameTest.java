@@ -40,41 +40,35 @@ public final class LateGameBookGameTest {
     public static void lateQuestsReachable(GameTestHelper helper) throws Exception {
         for (var chapter : List.of("steam", "lv", "mv", "hv", "sauna", "endgame"))
             checkChapter(helper, chapter, null);
-        // Prove both routes independently. A missing reactor route must not be hidden by
-        // the collider, and building the ring must not require the reactor's dusts.
-        checkRoute(helper, false, "memetic_collision/late_memetic_collision");
-        checkRoute(helper, false, "chemical_reactor/late_memetic_neutron");
-        // First two checks deliberately exclude the tower recipes. Now prove the converse:
-        // both tower products must be reachable from an empty ZPM stock without the singles.
-        checkRoute(helper, true, "assembler/late_zoning_cassette", "vibe_stabilizer/late_silence_imprint");
+        var recipes = helper.getLevel().getServer().getRecipeManager().getRecipes().stream()
+                .filter(GTRecipe.class::isInstance).map(GTRecipe.class::cast)
+                .filter(r -> isWorkshopRecipe(r.getId().getPath())).toList();
+        checkRoute(helper, recipes, "");
+        for (String omitted : List.of("memetic_collision", "silence_field", "correct_manufacturing"))
+            checkRoute(helper, recipes, omitted);
         helper.succeed();
     }
 
-    private static void checkRoute(GameTestHelper helper, boolean useTower, String... excluded) throws Exception {
+    private static void checkRoute(GameTestHelper helper, List<GTRecipe> recipes, String omitted) throws Exception {
         var stock = new HashSet<>(List.of("arturian_mainframe", "normie_dust_dust", "cnc_cutter", "skufit_frame",
                 "correct_matter_microcapsule", "correct_matter_gem", "coolant_of_denial", "demo", "ugar_gas",
                 "casing_pohuit_reinforced", "stabilized_vibe", "technical_tears", "myposhko_script", "absolute_pohuit",
                 "normis_singularity", "slag_ignore_dust", "warm_vibe_steam", "padik_noble_gas", "dodik_circuit_3",
                 "honest_steel_plate", "charred_developer_circuit", "zhizhnyak_loss", "pokhuit_frame",
                 "casing_proval_concrete", "ural_isotope_dust", "pravilnaya_vesh"));
-        var recipes = helper.getLevel().getServer().getRecipeManager().getRecipes().stream()
-                .filter(GTRecipe.class::isInstance).map(GTRecipe.class::cast)
-                .filter(r -> !Arrays.asList(excluded).contains(r.getId().getPath()))
-                .filter(r -> isWorkshopRecipe(r.getId().getPath()) ||
-                        useTower && r.getId().getPath().startsWith("silence_field/tower_"))
-                .toList();
         for (int tier = GTValues.LuV; tier <= GTValues.UHV; tier++) {
             int before;
             do {
                 before = stock.size();
                 for (var recipe : recipes) {
-                    if (!canRun(recipe, tier, stock)) continue;
+                    if (recipe.getId().getPath().startsWith(omitted + "/") || !canRun(recipe, tier, stock)) continue;
                     RecipeHelper.getOutputItems(recipe)
                             .forEach(stack -> stock.add(ForgeRegistries.ITEMS.getKey(stack.getItem()).getPath()));
                     RecipeHelper.getOutputFluids(recipe)
                             .forEach(stack -> stock.add(ForgeRegistries.FLUIDS.getKey(stack.getFluid()).getPath()));
                 }
             } while (stock.size() > before);
+            if (!omitted.isEmpty()) continue;
             String chapter = GTValues.VN[tier].toLowerCase(Locale.ROOT);
             checkChapter(helper, chapter, stock);
             // Structure parts need to be reachable even if a quest only checks a formation event.
@@ -91,11 +85,14 @@ public final class LateGameBookGameTest {
                     "derevenskiy_pokoy_singularity", "village_silence", "stabilized_vibe")))
                 helper.fail("Missing gate activation ingredient");
         }
+        if (!omitted.isEmpty() && (stock.contains("pgt_gate") || stock.contains("derevenskiy_pokoy_singularity")))
+            helper.fail("Finale available without " + omitted);
     }
 
     private static boolean isWorkshopRecipe(String path) {
-        return path.startsWith("assembler/craft_") && path.matches(
-                "assembler/craft_(smoldering_pukan_hull|normis_filtration_machine|cnc_machine|pot_distillery|vibe_stabilizer)_(luv|zpm|uv|uhv)") ||
+        return path.startsWith("silence_field/tower_") || path.startsWith("correct_manufacturing/plant_") ||
+                path.startsWith("assembler/craft_") && path.matches(
+                        "assembler/craft_(smoldering_pukan_hull|normis_filtration_machine|cnc_machine|pot_distillery|vibe_stabilizer)_(luv|zpm|uv|uhv)") ||
                 path.contains("/late_") && !path.startsWith("large_chemical_reactor/") ||
                 path.equals("autoclave/compress_vibe_singularity") || path.equals("assembler/craft_factory_order_core");
     }
@@ -112,8 +109,11 @@ public final class LateGameBookGameTest {
         if (type.equals("silence_field") && !stock.containsAll(List.of("singular_vtykatel", "silence_projector",
                 "silence_casing", "silence_lattice")))
             return false;
+        if (type.equals("correct_manufacturing") && !stock.containsAll(List.of("correct_things_factory",
+                "factory_truss", "factory_casing", "heart_conduit", "ural_heart_block")))
+            return false;
         if (type.equals("memetic_collision") &&
-                (!stock.contains("memetic_collider") || !stock.contains("ugar_focus_module")))
+                !stock.containsAll(List.of("memetic_collider", "ugar_focus_module", "collision_casing")))
             return false;
         if (machine == null && voltage > GTValues.UV) return false;
         if (machine != null && !stock.contains(GTValues.VN[voltage].toLowerCase(Locale.ROOT) + "_" + machine)) {

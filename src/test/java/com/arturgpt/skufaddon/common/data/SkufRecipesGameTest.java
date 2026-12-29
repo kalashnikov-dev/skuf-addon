@@ -311,7 +311,6 @@ public final class SkufRecipesGameTest {
                 "assembler/late_ugar_focus_module",
                 "assembler/late_memetic_collider",
                 "memetic_collision/late_memetic_collision",
-                "chemical_reactor/late_memetic_neutron",
                 "normis_filtration/late_washed_meaning",
                 "vibe_stabilizer/late_chifir",
                 "assembler/late_meaning_stabilizer",
@@ -324,7 +323,6 @@ public final class SkufRecipesGameTest {
                 "cnc_machine/late_prime_ring",
                 "assembler/late_silence_emitter",
                 "assembler/late_zoning_cassette",
-                "vibe_stabilizer/late_silence_imprint",
                 "assembler/late_zpm_board",
                 "circuit_assembler/late_zpm_board_batch");
         checkLine(helper, manager, GTValues.UV,
@@ -336,7 +334,6 @@ public final class SkufRecipesGameTest {
                 "assembler/late_ural_heart",
                 "assembler/late_shiv_blank",
                 "assembler/late_matter_recovery",
-                "assembler/late_thieves_seal",
                 "assembler/late_uhv_hulls",
                 "assembler/late_uv_board",
                 "circuit_assembler/late_uv_board_batch",
@@ -356,6 +353,8 @@ public final class SkufRecipesGameTest {
     @GameTest(template = "empty_5x5")
     public static void endgameIndex(GameTestHelper h) {
         var db = h.getLevel().getServer().getRecipeManager();
+        checkLine(h, db, GTValues.MV, "skufization/crystallize_dodik_sweat");
+        checkLine(h, db, GTValues.HV, "chelyabinsk_proval/craft_charred_developer_circuit");
         checkLine(h, db, GTValues.LuV, "assembler/late_collision_casing");
         checkLine(h, db, GTValues.ZPM, "assembler/late_silence_casing");
         checkLine(h, db, GTValues.ZPM, "assembler/late_silence_lattice");

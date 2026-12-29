@@ -96,7 +96,7 @@ public final class ColliderGameTest {
     }
 
     @GameTest(template = "empty_5x5")
-    public static void chemicalStart(GameTestHelper h) {
+    public static void reactorCannotBypassCollider(GameTestHelper h) {
         var pos = new BlockPos(2, 1, 2);
         h.setBlock(pos, GTMachines.CHEMICAL_REACTOR[GTValues.LuV].getBlock());
         var reactor = (WorkableTieredMachine) at(h, pos);
@@ -109,10 +109,11 @@ public final class ColliderGameTest {
             reactor.energyContainer.setEnergyStored(eu);
             reactor.recipeLogic.serverTick();
         }
-        if (!reactor.importItems.isEmpty() || !reactor.importFluids.getFluidInTank(0).isEmpty() ||
-                !reactor.importFluids.getFluidInTank(1).isEmpty())
-            h.fail("Chemical inputs not consumed");
-        checkDust(h, reactor.exportItems.getStackInSlot(0), reactor.exportItems.getStackInSlot(1), 2, 1);
+        if (reactor.importItems.getStackInSlot(0).getCount() != 1 ||
+                reactor.importItems.getStackInSlot(1).getCount() != 1 ||
+                reactor.importFluids.getFluidInTank(0).getAmount() != 1000 ||
+                reactor.importFluids.getFluidInTank(1).getAmount() != 4000 || !reactor.exportItems.isEmpty())
+            h.fail("Legacy reactor route bypasses the collider");
         h.succeed();
     }
 
@@ -203,16 +204,11 @@ public final class ColliderGameTest {
         b.setStackInSlot(0, ItemStack.EMPTY);
         for (int i = 0; i < 10; i++) logic.serverTick();
         if (c.collisionTick() < 0 || !logic.isIdle()) h.fail("Did not finish");
-        checkDust(h, a.getStackInSlot(0), b.getStackInSlot(0), 4, 2);
+        checkDust(h, a.getStackInSlot(0), b.getStackInSlot(0), 4, 4);
         c = reload(h, c);
         for (int i = 0; i < 10; i++) c.getRecipeLogic().serverTick();
         if (c.collisionTick() != -1) h.fail("Repeated completion on restart");
-        checkDust(h, a.getStackInSlot(0), b.getStackInSlot(0), 4, 2);
-        var chemical = (GTRecipe) h.getLevel().getServer().getRecipeManager().byKey(
-                new ResourceLocation("gtceu", "chemical_reactor/late_memetic_neutron")).orElseThrow();
-        var products = RecipeHelper.getOutputItems(chemical);
-        if (chemical.duration != 400 || chemical.getInputEUt().getTotalEU() != eu) h.fail("Chemical cost");
-        checkDust(h, products.get(0), products.get(1), 2, 1);
+        checkDust(h, a.getStackInSlot(0), b.getStackInSlot(0), 4, 4);
         c.onStructureInvalid();
         h.setBlock(BACK, GTMachines.ENERGY_INPUT_HATCH[GTValues.ZPM].getBlock());
         if (!c.checkPatternWithLock()) h.fail("ZPM hatch");
