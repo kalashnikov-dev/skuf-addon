@@ -140,7 +140,8 @@ public class SkufRecipes {
                 .duration(40).EUt(iv).save(provider);
 
         assembler.recipeBuilder("vp_casing_batch")
-                .inputItems(plate, SkufMaterials.pokhuit, 20)
+                .inputItems(plate, SkufMaterials.pokhuit, 18)
+                .inputItems(bolt, GTMaterials.Steel, 8)
                 .inputItems(frameGt, SkufMaterials.pokhuit, 4)
                 .inputItems(SkufItems.DODIK_CIRCUIT_ADVANCED, 2)
                 .inputFluids(SkufMaterials.stabilizedVibe.getFluid(1000))

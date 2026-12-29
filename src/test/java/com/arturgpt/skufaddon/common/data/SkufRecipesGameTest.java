@@ -13,12 +13,14 @@ import com.gregtechceu.gtceu.api.recipe.ingredient.FluidIngredient;
 import com.gregtechceu.gtceu.api.recipe.ingredient.SizedIngredient;
 import com.gregtechceu.gtceu.common.data.GTItems;
 import com.gregtechceu.gtceu.common.data.GTMaterials;
+import com.gregtechceu.gtceu.common.item.IntCircuitBehaviour;
 import com.gregtechceu.gtceu.data.recipe.CustomTags;
 
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeManager;
@@ -299,7 +301,8 @@ public final class SkufRecipesGameTest {
         checkBoard(helper, manager, GTValues.LuV, "assembler/late_ugar_focus_module",
                 SkufBlocks.UGAR_FOCUS_MODULE.asStack(), SkufMaterials.memeticResin.getFluid(250),
                 SkufItems.UGAR_FOCUSER.asStack(), SkufBlocks.CASING_POHUIT_REINFORCED.asStack(),
-                ChemicalHelper.get(TagPrefix.plate, GTMaterials.RhodiumPlatedPalladium, 2));
+                ChemicalHelper.get(TagPrefix.plate, GTMaterials.RhodiumPlatedPalladium),
+                new ItemStack(Items.GLASS_PANE, 2), ChemicalHelper.get(TagPrefix.wireFine, GTMaterials.Gold, 4));
         checkBoard(helper, manager, GTValues.LuV, "assembler/late_memetic_collider",
                 SkufMultiblockMachines.MEMETIC_COLLIDER.asStack(), SkufMaterials.coolantOfDenial.getFluid(1000),
                 SkufComponentMachines.SMOLDERING_PUKAN[GTValues.LuV].asStack(), SkufItems.MALYAVA_BOARD.asStack(2),
@@ -373,7 +376,8 @@ public final class SkufRecipesGameTest {
                 h.fail("Missing seal in " + id);
         }
         var truss = requireRecipe(h, db, GTValues.UV, "assembler/late_factory_truss");
-        if (truss.getInputContents(ItemRecipeCapability.CAP).size() != 2)
+        if (truss.getInputContents(ItemRecipeCapability.CAP).stream()
+                .noneMatch(c -> ((Ingredient) c.getContent()).test(IntCircuitBehaviour.stack(9))))
             h.fail("Trusses need a circuit to avoid consuming frames intended for the factory or barbed spans");
         var sediment = requireRecipe(h, db, GTValues.UV, "centrifuge/late_recycle_sediment");
         if (sediment.getInputContents(ItemRecipeCapability.CAP).stream()
@@ -421,6 +425,42 @@ public final class SkufRecipesGameTest {
         checkLine(h, db, GTValues.UHV, "village_crossing/open_gate");
         requireRecipe(h, db, GTValues.ZPM, "silence_field/tower_imprint");
         requireRecipe(h, db, GTValues.ZPM, "silence_field/tower_cassettes");
+        h.succeed();
+    }
+
+    @GameTest(template = "empty_5x5")
+    public static void constructionBatches(GameTestHelper h) {
+        record Batch(String name, int tier, int program, int yieldCount, int seconds, int fluid, int slots) {}
+        var db = h.getLevel().getServer().getRecipeManager();
+        for (var b : List.of(
+                new Batch("vp_casing_batch", GTValues.IV, 16, 16, 4, 1000, 5),
+                new Batch("late_ugar_focus_module", GTValues.LuV, 0, 1, 10, 250, 5),
+                new Batch("late_collision_casing", GTValues.LuV, 11, 8, 8, 250, 5),
+                new Batch("late_silence_casing", GTValues.ZPM, 12, 8, 8, 250, 5),
+                new Batch("late_silence_lattice", GTValues.ZPM, 13, 8, 8, 250, 5),
+                new Batch("late_silence_projector", GTValues.ZPM, 0, 1, 8, 125, 4),
+                new Batch("late_factory_casing", GTValues.UV, 14, 8, 8, 250, 5),
+                new Batch("late_heart_conduit", GTValues.UV, 15, 8, 8, 250, 5),
+                new Batch("late_factory_truss", GTValues.UV, 9, 4, 4, 0, 3),
+                new Batch("late_ural_heart_block", GTValues.UV, 0, 1, 5, 0, 3),
+                new Batch("late_checkpoint_casing", GTValues.UV, 16, 16, 8, 250, 5),
+                new Batch("late_dusk_lantern", GTValues.UV, 17, 8, 8, 250, 5),
+                new Batch("late_gate_section", GTValues.UV, 0, 8, 10, 0, 3))) {
+            var id = "assembler/" + b.name();
+            checkLine(h, db, b.tier(), id);
+            var recipe = requireRecipe(h, db, b.tier(), id);
+            var inputs = recipe.getInputContents(ItemRecipeCapability.CAP);
+            if (inputs.size() != b.slots() ||
+                    inputs.stream().anyMatch(c -> ((Ingredient) c.getContent()).getItems().length == 0))
+                h.fail("Empty or missing construction ingredient: " + id);
+            if (b.program() > 0 && inputs.stream()
+                    .noneMatch(c -> ((Ingredient) c.getContent()).test(IntCircuitBehaviour.stack(b.program()))))
+                h.fail("Wrong construction program: " + id);
+            if (recipe.duration != b.seconds() * 20 ||
+                    RecipeHelper.getOutputItems(recipe).get(0).getCount() != b.yieldCount() ||
+                    RecipeHelper.getInputFluids(recipe).stream().mapToInt(FluidStack::getAmount).sum() != b.fluid())
+                h.fail("Wrong construction batch: " + id);
+        }
         h.succeed();
     }
 
