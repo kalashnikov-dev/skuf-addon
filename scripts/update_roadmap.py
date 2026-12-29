@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from generate_ftbquests import CDIR, CHAPTERS, Q, emit_chapter
+from generate_ftbquests import CDIR, CHAPTERS, EVENT_LABELS, Q, emit_chapter
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = ROOT / "docs/roadmap.html"
@@ -33,7 +33,9 @@ def book():
             q = Q[key]
             quests[refs[q["id"]]] = dict(
                 tier=order, title=plain(q["title"].split(" · ", 1)[1]), icon=q["icon"],
-                subtitle=plain(q.get("subtitle", "")), tasks=q["tasks"], rewards=q.get("rewards", []),
+                subtitle=plain(q.get("subtitle", "")), rewards=q.get("rewards", []),
+                tasks=[dict(t, label=EVENT_LABELS[t["advancement"]]) if t["k"] == "advancement" else t
+                       for t in q["tasks"]],
                 deps=[refs[i] for i in q.get("deps", [])], any=q.get("any_dependency", False),
                 desc=[plain(line) for line in q["desc"] if line and not line.startswith(
                     ("&bИз прошлых глав", "&bДостаточно одного задания"))],
