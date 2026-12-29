@@ -717,3 +717,15 @@ def test_events_endpoint_vision_hover_ask_caption_triggers_guide_mode_and_recipe
     assert "[ПОДСКАЗКА ПО ИГРЕ]" in user_text
     assert "Correct Thing x1" in user_text
     assert "EMI: под курсором Правильная Вещь" in user_text
+
+
+def test_game_guide_tier_progression_covers_through_uhv() -> None:
+    import json
+
+    guide_path = REPO_ROOT / "observer-service" / "knowledge" / "game_guide.json"
+    data = json.loads(guide_path.read_text(encoding="utf-8"))
+    voltage_topic = next(t for t in data["basics"] if t["id"] == "gtceu_voltage_explosions")
+    body = voltage_topic["body"]
+    for tier in ("Steam", "LV", "MV", "HV", "EV", "IV", "LuV", "ZPM", "UV", "UHV"):
+        assert tier in body, f"Missing tier {tier} in gtceu_voltage_explosions: {body}"
+
