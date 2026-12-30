@@ -345,38 +345,33 @@ def main() -> None:
     bom_early: dict[str, float] = defaultdict(float)
     bom_late: dict[str, float] = defaultdict(float)
     for b in BATCHES:
-        # Locate recipe by suffix
-        matches = [r for r in skuf_gt if r["recipeType"] == "gtceu:assembler" and r["outputs_item"] and primary_id(r["outputs_item"][0]["alternatives"]) == f"skufaddon:{b.id}" and (r.get("circuit") or 0) == b.circuit]
+        matches = [r for r in skuf_gt if r["recipeType"] == f"gtceu:{b.machine}" and r["outputs_item"]
+                   and primary_id(r["outputs_item"][0]["alternatives"]) == f"skufaddon:{b.id}"
+                   and (r.get("circuit") or 0) == b.circuit]
+        if len(matches) != 1:
+            raise ValueError(f"{b.id}: expected one {b.machine} recipe, found {len(matches)}")
+        r = matches[0]
+        if r["outputs_item"][0]["count"] != b.count or r["duration"] != 20 * b.seconds:
+            raise ValueError(f"{r['id']}: output or duration differs from construction.py")
         n_batches = (b.required + b.count - 1) // b.count
-        target_bom = bom_early if tier_idx.get(b.assembler, 0) <= 5 else bom_late
-        if matches:
-            r = matches[0]
-            eu_t = int(r["eu_t"])
-            dur_s = r["duration"] / 20.0
-            total_eu = eu_t * r["duration"] * n_batches
-            total_s = dur_s * n_batches
-            rec_id = r["id"]
-            for c in r.get("inputs_item", []):
-                if c.get("isCircuit"):
-                    continue
-                pid = primary_id(c.get("alternatives", []))
-                if pid:
-                    target_bom[pid] += float(c.get("count", 1)) * n_batches
-            for c in r.get("inputs_fluid", []):
-                pid = primary_id(c.get("alternatives", []))
-                if pid:
-                    target_bom[f"fluid:{pid}"] += float(c.get("amount", 0)) * n_batches
-        else:
-            eu_t = 0
-            dur_s = float(b.seconds)
-            total_eu = 0
-            total_s = dur_s * n_batches
-            rec_id = "NOT_FOUND"
-        row = (b.id, b.assembler, b.required, b.count, n_batches, eu_t, dur_s, total_s, total_s / 4.0, total_eu, rec_id)
-        if tier_idx.get(b.assembler, 0) <= 5:
-            batch_rows_early.append(row)
-        else:
-            batch_rows_late.append(row)
+        early = tier_idx[b.build_tier or b.tier] <= tier_idx["IV"]
+        target_bom = bom_early if early else bom_late
+        eu_t = int(r["eu_t"])
+        dur_s = r["duration"] / 20.0
+        total_eu = eu_t * r["duration"] * n_batches
+        total_s = dur_s * n_batches
+        for c in r.get("inputs_item", []):
+            if c.get("isCircuit"):
+                continue
+            pid = primary_id(c.get("alternatives", []))
+            if pid:
+                target_bom[pid] += float(c.get("count", 1)) * n_batches
+        for c in r.get("inputs_fluid", []):
+            pid = primary_id(c.get("alternatives", []))
+            if pid:
+                target_bom[f"fluid:{pid}"] += float(c.get("amount", 0)) * n_batches
+        row = (b.id, b.tier, b.required, b.count, n_batches, eu_t, dur_s, total_s, total_s / 4.0, total_eu, r["id"])
+        (batch_rows_early if early else batch_rows_late).append(row)
 
     # Per-tier recipe count, total EU, duration stats (Steam->IV vs LuV->UHV)
     tier_stats: dict[int, list[dict[str, Any]]] = defaultdict(list)

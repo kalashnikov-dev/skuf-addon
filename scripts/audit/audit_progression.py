@@ -74,6 +74,7 @@ MULTIBLOCK_REQS: dict[str, list[str]] = {
         "skufaddon:factory_casing",
         "skufaddon:heart_conduit",
         "skufaddon:factory_truss",
+        "skufaddon:casing_proval_concrete",
         "skufaddon:ural_heart_block",
     ],
     "gtceu:village_crossing": [
@@ -132,7 +133,7 @@ ADVANCEMENT_PREREQS: dict[str, list[str]] = {
     "skufaddon:first_collision": ["skufaddon:memetic_collider", "skufaddon:memetic_neutron_dust"],
     "skufaddon:tower_link": ["skufaddon:singular_vtykatel", "skufaddon:silence_projector"],
     "skufaddon:stable_minute": ["skufaddon:silence_imprint"],
-    "skufaddon:factory_built": ["skufaddon:correct_things_factory", "skufaddon:ural_heart_block"],
+    "skufaddon:factory_built": MULTIBLOCK_REQS["gtceu:correct_manufacturing"],
     "skufaddon:factory_cycle": ["skufaddon:correct_things_factory", "skufaddon:factory_truss"],
     "skufaddon:factory_seal": ["skufaddon:thieves_seal"],
     "skufaddon:factory_mass": ["skufaddon:pravilnaya_vesh", "skufaddon:correct_things_factory"],

@@ -102,7 +102,7 @@ def main():
              if k.startswith(("item.skufaddon.", "block.skufaddon.", "material.skufaddon."))}
     ids = {}
     for kind, file, pattern in [
-        ("items", "Items", r'\.item\("(\w+)"'),
+        ("items", "Items", r'(?:\.item|tipped)\("(\w+)"'),
         ("blocks", "Blocks", r'\.block\("(\w+)"'),
         ("materials", "Materials", r'new Material\.Builder\(SkufAddon.id\("(\w+)"'),
     ]:
@@ -119,7 +119,8 @@ def main():
     missing = {q["icon"] for q in quests.values()} - icons.keys() - pack["models"].keys()
     if missing:
         raise ValueError(f"Missing game models: {sorted(missing)}")
-    batches = {b.id: dict(b._asdict(), quest=Q[b.key]["title"].split()[0], summary=b.summary()) for b in BATCHES}
+    batches = {b.id: dict(b._asdict(), quest=Q[b.key]["title"].split()[0],
+                          station=b.station, summary=b.summary()) for b in BATCHES}
     data.update(icons=icons, pack=pack, batches=batches)
     raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', r'\u003c')
     HTML.write_text(before + start + raw + end + after, encoding="utf-8", newline="\n")

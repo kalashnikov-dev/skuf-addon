@@ -5,16 +5,23 @@ from typing import NamedTuple
 class Batch(NamedTuple):
     id: str
     key: str
-    assembler: str
+    tier: str
     circuit: int
     count: int
     seconds: int
     required: int  # standard EMI preview, with maintenance enabled
     ingredients: str
+    machine: str = "assembler"
+    build_tier: str = ""  # when a later build uses a lower-tier machine
+
+    @property
+    def station(self):
+        name = {"assembler": "Сборщик", "mixer": "Миксер"}[self.machine]
+        return f"{name} {self.tier}"
 
     def summary(self):
         program = f", схема {self.circuit}" if self.circuit else ""
-        return f"Сборщик {self.assembler}{program} · {self.ingredients}. Выход — {self.count} шт. за {self.seconds} с."
+        return f"{self.station}{program} · {self.ingredients}. Выход — {self.count} шт. за {self.seconds} с."
 
 
 BATCHES = [
@@ -37,7 +44,8 @@ BATCHES = [
     Batch("factory_truss", "uv_trusses", "UV", 9, 4, 4, 156,
           "4 Каркаса Генератора ПВ + 4 стальных болта"),
     Batch("casing_proval_concrete", "uv_controller", "HV", 0, 4, 5, 169,
-          "4 пыли Челябинского Сланца + пыль Честной Стали + стальной корпус GT (миксер HV)"),
+          "4 пыли Челябинского Сланца + пыль Честной Стали + стальной корпус GT",
+          machine="mixer", build_tier="UV"),
     Batch("ural_heart_block", "uv_install", "UV", 0, 1, 5, 1,
           "Уральское Сердце + компаратор + 4 тонких золотых провода"),
     Batch("checkpoint_casing", "uhv_gate", "UV", 16, 16, 8, 499,

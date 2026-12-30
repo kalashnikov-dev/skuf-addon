@@ -56,7 +56,7 @@ public final class FullProgressionAuditGameTest {
             "memetic_collision", List.of("memetic_collider", "collision_casing", "ugar_focus_module"),
             "silence_field", List.of("singular_vtykatel", "silence_casing", "silence_lattice", "silence_projector"),
             "correct_manufacturing", List.of("correct_things_factory", "factory_casing", "heart_conduit",
-                    "factory_truss", "ural_heart_block"),
+                    "factory_truss", "casing_proval_concrete", "ural_heart_block"),
             "village_crossing", List.of("pgt_gate", "gate_section", "checkpoint_casing", "dusk_lantern"));
 
     private static final Map<String, String> SINGLEBLOCK_MACHINES = Map.of(
