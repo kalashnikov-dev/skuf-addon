@@ -42,8 +42,7 @@ FORBIDDEN_PREFIXES = (
     "observer-service/data-local/",
 )
 
-# Existing minimal 10 KB built-in fallback committed before arthur_corpus/ split
-ALLOWED_TRACKED_PATHS = frozenset({"observer-service/app/chat_output.txt"})
+ALLOWED_TRACKED_PATHS: frozenset[str] = frozenset()
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Google AI Studio / Gemini key", re.compile(r"AIzaSy[A-Za-z0-9_-]{30,}")),

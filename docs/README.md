@@ -11,17 +11,17 @@
 | [skufopedia.html](skufopedia.html#road) | **Прохождение Steam → UHV** | Цели, постройки, ключевые крафты и лор |
 | [roadmap.md](roadmap.md) | План разработки | Предложения и проверки для совместной игры |
 | [season1-roadmap.md](season1-roadmap.md) | Предыдущий план Steam → IV | История задач и развития Бога А. В новом маршруте финал на UHV |
-| [philosophy.md](philosophy.md) | «Философия Артура в GregTech» | **Источник истины по тону.** Откуда взялись Похуит, Нормисная Энтропия, радиация Урала |
-| [concept.md](concept.md) | ArthurTech v3 | **Источник истины по механикам.** Дихотомия Пота и Угара, §17–21, режимы линии и термодинамика тильта. Концепцию ВП заменил [промышленный разгон](vp.md) |
-| [lore.md](lore.md) | «GregTech: Правильные Вещи Урала» | Лор-фон, флейвор-тексты |
 | [archive/roadmap.md](archive/roadmap.md) | Архивный роадмап (v2026-07-22) | Справочник: §13 геймплейный аудит (V1+V3+A+V4, два счётчика тильта) |
 | [archive/masterplan.md](archive/masterplan.md) | Мастер-план v4.5 (архив) | Первоначальная задумка десяти эр |
 | [archive/linear.md](archive/linear.md) | Исторический срез Linear (архив) | Срез от 2026-07-28. Актуальные тикеты ведутся в Linear |
 | [archive/endgame-ladder.md](archive/endgame-ladder.md) | Лестница IV→UHV (архив) | Дизайн Эр 6–9 |
+| [archive/philosophy.md](archive/philosophy.md) | «Философия Артура в GregTech» (архив) | Ранний дизайн-док по тону; активный справочник — [skufopedia.html](skufopedia.html) |
+| [archive/concept.md](archive/concept.md) | ArthurTech v3 (архив) | Ранний замысел механик (§17–21), написан до кода. Концепцию ВП заменил [промышленный разгон](vp.md) |
+| [archive/lore.md](archive/lore.md) | «GregTech: Правильные Вещи Урала» (архив) | Ранний лор-черновик, не обновляется |
+| [archive/quests.md](archive/quests.md) | Черновик квестбука (архив) | Устаревший черновик; реальная книга — `quests/` и [skufopedia.html](skufopedia.html) |
 | [vp.md](vp.md) | «Ваще похуй» от IV до UHV | Схема руки, расход сети и модернизация старых построек |
 | [logic.md](logic.md) | Описание логики проекта | **Источник истины по коду.** Пакеты, классы, механики, рецепты |
 | [craft-tree.md](craft-tree.md) | Дерево крафтов | Генерируется `scripts/generate_craft_tree.py` — **не править руками** |
-| [quests.md](quests.md) | Черновик квестбука | FTB Quests |
 | [newcomer.md](newcomer.md) | Объяснение для новичка | Введение в проект |
 | [idea-prompt.md](idea-prompt.md) | Промпт для генерации идей | Рамка проверки любой новой механики |
 | [playtest-prompt.md](playtest-prompt.md) | Промпт для геймплейного аудита | Проверка **реализованного** глазами новичка. Зеркало idea-prompt |
@@ -30,7 +30,7 @@
 
 ## Порядок чтения
 
-**Новому участнику:** newcomer.md → skufopedia.html → philosophy.md.
+**Новому участнику:** newcomer.md → skufopedia.html.
 
 **Перед новой механикой:** idea-prompt.md, затем [механики](skufopedia.html#mechanics), [план разработки](roadmap.md), archive/roadmap.md §13 (аудит тильта) и logic.md.
 
@@ -40,4 +40,4 @@
 
 Текущую реализацию проверяй по коду и книге FTB Quests. Для планирования используй roadmap.md. Числа для будущих рецептов требуют плейтеста.
 
-concept.md описывает замысел, не реализацию. Многое там помечено «Да, базово» / «Частично», хотя в коде отсутствует — archive/roadmap.md §1 и §13 фиксируют реальное состояние.
+archive/concept.md описывает ранний замысел, не реализацию. Многое там помечено «Да, базово» / «Частично», хотя в коде отсутствует — archive/roadmap.md §1 и §13 фиксируют реальное состояние.
