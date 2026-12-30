@@ -195,7 +195,7 @@ public final class EndgameRender extends DynamicRender<WorkableElectricMultibloc
             int load = f.load();
             double b = f.powered() ? 1 : .18;
             double beat = pow(.5 + .5 * cos(t * (.12 + load * .06)), 7);
-            double burst = f.collisionTick() < 0 ? 1 : min(1, (t - f.collisionTick()) / 16);
+            double burst = f.collisionTick() < 0 ? 1 : max(0, min(1, (t - f.collisionTick()) / 16));
             spark(0, 0, 0, 4.4 + beat, RED, 190 * b);
             // Faceted double cone with a bright equatorial seam.
             double width = 1.47 + .24 * beat;

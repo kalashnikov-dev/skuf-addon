@@ -20,6 +20,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.common.util.FakePlayerFactory;
@@ -271,5 +273,28 @@ public final class HiddenTiltGameTest {
                 com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_DRAIN_INTERVAL_TICKS.set(prevDrain);
             }
         });
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 40)
+    public static void hiddenTiltTooltipUsesLocalizedJamKey(GameTestHelper h) {
+        BlockPos pos = new BlockPos(2, 1, 2);
+        h.setBlock(pos, SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].getBlock());
+        var machine = (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos));
+        var logic = (SkufTiltRecipeLogic) machine.getRecipeLogic();
+        for (Component line : logic.getTiltStatusTooltip()) {
+            if (line.getContents() instanceof TranslatableContents tc &&
+                    "skufaddon.tilt.hidden_debug".equals(tc.getKey())) {
+                if (tc.getArgs().length < 2 || !(tc.getArgs()[1] instanceof Component jamComp) ||
+                        !(jamComp.getContents() instanceof TranslatableContents jamTc) ||
+                        !jamTc.getKey().startsWith("skufaddon.tilt.jam.")) {
+                    h.fail("Expected localized skufaddon.tilt.jam.* arg, got: " +
+                            (tc.getArgs().length >= 2 ? tc.getArgs()[1] : "<missing>"));
+                    return;
+                }
+                h.succeed();
+                return;
+            }
+        }
+        h.fail("skufaddon.tilt.hidden_debug line not found in tilt status tooltip");
     }
 }

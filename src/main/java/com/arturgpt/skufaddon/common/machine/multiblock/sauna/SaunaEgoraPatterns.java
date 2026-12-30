@@ -148,7 +148,7 @@ public final class SaunaEgoraPatterns {
                         .setMinGlobalLimited(1)
                         .setMaxGlobalLimited(1))
                 .or(abilities(PartAbility.PASSTHROUGH_HATCH)
-                        .setMinGlobalLimited(1)
+                        .setMinGlobalLimited(0)
                         .setMaxGlobalLimited(16));
     }
 

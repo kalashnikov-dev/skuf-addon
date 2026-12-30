@@ -1224,6 +1224,7 @@ flowchart TD
   uv_heart --> uv_install
   uv_seal["9.18 · Воровская Печать"]
   c3_vesh["3.12 · Правильная Вещь"]
+  uv_controller --> uv_seal
   uv_blank --> uv_seal
   uv_heart --> uv_seal
   uv_factory_frame --> uv_seal

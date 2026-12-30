@@ -649,7 +649,8 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
             }
         }
         HiddenTiltJam jam = currentHiddenJam();
-        tooltip.add(Component.translatable("skufaddon.tilt.hidden_debug", hiddenTilt, jam.debugKey())
+        tooltip.add(Component.translatable("skufaddon.tilt.hidden_debug", hiddenTilt,
+                Component.translatable("skufaddon.tilt.jam." + jam.debugKey()))
                 .withStyle(ChatFormatting.DARK_PURPLE));
         return tooltip;
     }

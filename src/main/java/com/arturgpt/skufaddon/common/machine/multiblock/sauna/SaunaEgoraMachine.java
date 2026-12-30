@@ -31,7 +31,6 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
 import net.minecraftforge.fluids.capability.IFluidHandler;
 
-import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
@@ -39,6 +38,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -67,7 +67,7 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
     private FluidHandlerList outputFluidHandlers;
 
     @Nullable
-    private Collection<ISaunaReceiver> saunaReceivers;
+    private Set<ISaunaReceiver> saunaReceivers;
 
     public SaunaEgoraMachine(IMachineBlockEntity holder) {
         super(holder);
@@ -102,6 +102,10 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
         this.inputEnergyContainers = null;
         this.inputFluidHandlers = null;
         this.outputFluidHandlers = null;
+        getRecipeLogic().setEnergyContainer(null);
+        getRecipeLogic().setInputFluidHandler(null);
+        getRecipeLogic().setOutputFluidHandler(null);
+        getRecipeLogic().setMaintenanceMachine(null);
         getRecipeLogic().resetHeatAmount();
         unbindReceivers();
     }
@@ -113,8 +117,15 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
         }
         Set<ISaunaReceiver> receivers = getMultiblockState().getMatchContext()
                 .getOrCreate("saunaReceiver", Sets::newHashSet);
-        this.saunaReceivers = ImmutableSet.copyOf(receivers);
+        this.saunaReceivers = new HashSet<>(receivers);
         this.saunaReceivers.forEach(receiver -> receiver.setSauna(this));
+    }
+
+    @Override
+    public void removeReceiver(ISaunaReceiver receiver) {
+        if (saunaReceivers != null && saunaReceivers.remove(receiver)) {
+            receiver.setSauna(null);
+        }
     }
 
     private void unbindReceivers() {
@@ -136,6 +147,7 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
     }
 
     protected void initializeAbilities() {
+        getRecipeLogic().setMaintenanceMachine(null);
         List<IEnergyContainer> energyContainers = new ArrayList<>();
         List<IFluidHandler> fluidInputHandlers = new ArrayList<>();
         List<IFluidHandler> fluidOutputHandlers = new ArrayList<>();
@@ -286,7 +298,7 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
 
     @Override
     public long getMaxVoltage() {
-        if (inputEnergyContainers == null) return GTValues.EV;
+        if (inputEnergyContainers == null) return GTValues.V[GTValues.EV];
         return inputEnergyContainers.getInputVoltage();
     }
 

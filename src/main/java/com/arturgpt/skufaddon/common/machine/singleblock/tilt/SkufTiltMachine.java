@@ -106,6 +106,10 @@ public class SkufTiltMachine extends SimpleTieredMachine implements ISaunaReceiv
 
     @Override
     public void onMachineRemoved() {
+        if (saunaProvider != null) {
+            saunaProvider.removeReceiver(this);
+            saunaProvider = null;
+        }
         if (getLevel() instanceof ServerLevel level) VpNetwork.get(level).removeTarget(getPos());
         clearInventory(fuse);
         super.onMachineRemoved();

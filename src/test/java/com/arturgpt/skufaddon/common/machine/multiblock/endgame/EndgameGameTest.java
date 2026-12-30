@@ -8,14 +8,20 @@ import com.gregtechceu.gtceu.api.machine.*;
 import com.gregtechceu.gtceu.api.machine.multiblock.WorkableElectricMultiblockMachine;
 import com.gregtechceu.gtceu.api.machine.trait.RecipeLogic;
 import com.gregtechceu.gtceu.api.recipe.*;
+import com.gregtechceu.gtceu.api.recipe.modifier.ModifierFunction;
 import com.gregtechceu.gtceu.common.item.IntCircuitBehaviour;
 import com.gregtechceu.gtceu.common.machine.multiblock.part.*;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.*;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.block.*;
 import net.minecraftforge.gametest.*;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static com.arturgpt.skufaddon.common.data.SkufItems.*;
 import static com.arturgpt.skufaddon.common.data.SkufMaterials.*;
@@ -481,6 +487,10 @@ public final class EndgameGameTest {
             logic.serverTick();
         }
         if (!logic.isWaiting()) h.fail("output not held");
+        var waitReason = logic.getWaitingReason();
+        if (waitReason == null || !(waitReason.getContents() instanceof TranslatableContents tc) ||
+                !"skufaddon.end.output".equals(tc.getKey()))
+            h.fail("wrong waitingReason: " + waitReason);
         out.setStackInSlot(0, ItemStack.EMPTY);
         logic.serverTick();
         logic.serverTick();
@@ -488,6 +498,45 @@ public final class EndgameGameTest {
                 !h.getBlockState(BASE.above(7)).is(SkufBlocks.URAL_HEART_BLOCK.get()))
             h.fail("heart or delivery");
         h.succeed();
+    }
+
+    @GameTest(template = "gameplay_screen", timeoutTicks = 40)
+    public static void factoryCancelReasonAndDisplayText(GameTestHelper h) {
+        var c = (CorrectThingsFactory) form(h, CORRECT_THINGS_FACTORY, Rotation.NONE);
+        var face = BASE.above().south(6);
+        var bus = (ItemBusPartMachine) at(h, face.west(3));
+        bus.getCircuitInventory().setStackInSlot(0, IntCircuitBehaviour.stack(2));
+        c.getEnergyContainer().addEnergy(1L);
+        var r = h.getLevel().getRecipeManager().getAllRecipesFor(c.getRecipeType()).stream()
+                .filter(x -> x.data.getInt("program") == 2).findFirst().orElseThrow();
+        ModifierFunction fn = CorrectThingsFactory.parallel(c, r);
+        if (fn == ModifierFunction.NULL || fn.apply(r) != null)
+            h.fail("expected cancel ModifierFunction with reason, got " + fn);
+        if (c.fullModifyRecipe(r) != null) h.fail("expected fullModifyRecipe to cancel");
+        h.runAfterDelay(10, () -> {
+            List<Component> lines = new ArrayList<>();
+            c.addDisplayText(lines);
+            boolean sawPower = false;
+            boolean sawHeart = false;
+            String circuitName = IntCircuitBehaviour.stack(2).getHoverName().getString();
+            for (var line : lines) {
+                if (line.getContents() instanceof TranslatableContents tc) {
+                    if ("skufaddon.end.power".equals(tc.getKey())) sawPower = true;
+                    if ("skufaddon.end.heart".equals(tc.getKey())) sawHeart = true;
+                    if ("skufaddon.end.missing".equals(tc.getKey()) && tc.getArgs().length > 0 &&
+                            tc.getArgs()[0] instanceof Component arg &&
+                            arg.getString().equals(circuitName)) {
+                        h.fail("integrated circuit shown as missing: " + line.getString());
+                        return;
+                    }
+                }
+            }
+            if (sawHeart || !sawPower) {
+                h.fail("expected skufaddon.end.power when energy=1L, sawPower=" + sawPower + " sawHeart=" + sawHeart);
+                return;
+            }
+            h.succeed();
+        });
     }
 
     @GameTest(template = "gameplay_screen")

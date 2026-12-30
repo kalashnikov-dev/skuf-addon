@@ -11,4 +11,9 @@ public interface ISaunaProvider {
      * @return whether the sauna is currently hot enough to affect its receivers
      */
     boolean isHot();
+
+    /**
+     * Called when a bound receiver is removed from the world so the provider drops stale references.
+     */
+    default void removeReceiver(ISaunaReceiver receiver) {}
 }

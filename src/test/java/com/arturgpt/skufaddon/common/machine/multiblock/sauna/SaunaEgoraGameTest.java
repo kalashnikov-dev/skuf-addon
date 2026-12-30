@@ -4,11 +4,15 @@ import com.arturgpt.skufaddon.SkufAddon;
 import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
 import com.arturgpt.skufaddon.common.data.SkufMaterials;
 import com.arturgpt.skufaddon.common.data.SkufMultiblockMachines;
+import com.arturgpt.skufaddon.common.data.SkufSingleblockMachines;
 
+import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.capability.recipe.IO;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 import com.gregtechceu.gtceu.api.machine.trait.RecipeLogic;
+import com.gregtechceu.gtceu.common.data.GTBlocks;
 import com.gregtechceu.gtceu.common.data.GTMaterials;
+import com.gregtechceu.gtceu.common.machine.multiblock.part.DiodePartMachine;
 import com.gregtechceu.gtceu.common.machine.multiblock.part.EnergyHatchPartMachine;
 import com.gregtechceu.gtceu.common.machine.multiblock.part.FluidHatchPartMachine;
 import com.gregtechceu.gtceu.common.machine.multiblock.part.MaintenanceHatchPartMachine;
@@ -16,6 +20,7 @@ import com.gregtechceu.gtceu.common.machine.multiblock.part.MaintenanceHatchPart
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -133,6 +138,157 @@ public final class SaunaEgoraGameTest {
         } finally {
             SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB.set(prev);
         }
+        h.succeed();
+    }
+
+    @GameTest(template = "gameplay_screen", timeoutTicks = 80)
+    public static void fiveMaintenanceProblemsOnEvStallsWithoutDrainingResources(GameTestHelper h) {
+        var sauna = formSauna(h);
+        if (sauna == null) return;
+
+        FluidHatchPartMachine inHatch = null;
+        EnergyHatchPartMachine energyHatch = null;
+        MaintenanceHatchPartMachine maint = null;
+        for (var part : sauna.getParts()) {
+            if (part instanceof FluidHatchPartMachine fh && fh.tank.getHandlerIO() == IO.IN) inHatch = fh;
+            else if (part instanceof EnergyHatchPartMachine eh) energyHatch = eh;
+            else if (part instanceof MaintenanceHatchPartMachine mh) maint = mh;
+        }
+        if (inHatch == null || energyHatch == null || maint == null) {
+            h.fail("Missing sauna hatches");
+            return;
+        }
+        // In GTCEu maintenance bitmask, 1 = fixed and 0 = problem (bit 0 fixed, bits 1..5 broken).
+        maint.setMaintenanceProblems((byte) 0b000001);
+        if (maint.getNumMaintenanceProblems() != 5) {
+            h.fail("Expected 5 maintenance problems, got " + maint.getNumMaintenanceProblems());
+            return;
+        }
+
+        int inCap = inHatch.tank.getTankCapacity(0);
+        inHatch.tank.setFluidInTank(0, GTMaterials.Water.getFluid(inCap));
+        long initialEnergy = energyHatch.energyContainer.getEnergyCapacity();
+        energyHatch.energyContainer.setEnergyStored(initialEnergy);
+
+        var logic = sauna.getRecipeLogic();
+        for (int t = 0; t < 25; t++) {
+            logic.serverTick();
+            if (logic.getStatus() == RecipeLogic.Status.WORKING) {
+                h.fail("Cold sauna with 5 problems entered WORKING at tick " + t);
+                return;
+            }
+        }
+        if (!logic.isWaiting()) {
+            h.fail("Expected waiting status at 5 problems, got " + logic.getStatus());
+            return;
+        }
+        if (inHatch.tank.getFluidInTank(0).getAmount() != inCap) {
+            h.fail("Expected no water drained at 5 problems");
+            return;
+        }
+        if (energyHatch.energyContainer.getEnergyStored() != initialEnergy) {
+            h.fail("Expected no EU drained at 5 problems");
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "gameplay_screen", timeoutTicks = 60)
+    public static void formsWithoutPassthroughHatch(GameTestHelper h) {
+        var def = SkufMultiblockMachines.SAUNA_EGORA;
+        var cells = def.getMatchingShapes().get(0).getBlocks();
+        BlockPos origin = new BlockPos(2, 1, 2);
+        BlockPos controllerRel = null;
+        for (int x = 0; x < cells.length; x++) {
+            for (int y = 0; y < cells[x].length; y++) {
+                for (int z = 0; z < cells[x][y].length; z++) {
+                    var state = cells[x][y][z].getBlockState();
+                    BlockPos pos = origin.offset(x, y, z);
+                    if (state.is(def.getBlock())) controllerRel = pos;
+                    if (!state.isAir()) {
+                        h.setBlock(pos, state);
+                        if (MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos)) instanceof DiodePartMachine) {
+                            h.setBlock(pos, GTBlocks.PLASTCRETE.getDefaultState());
+                        }
+                    }
+                }
+            }
+        }
+        if (controllerRel == null) {
+            h.fail("Sauna shape missing controller");
+            return;
+        }
+        var sauna = (SaunaEgoraMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(controllerRel));
+        if (sauna == null || !sauna.checkPatternWithLock()) {
+            h.fail("Expected sauna to form without PASSTHROUGH_HATCH");
+            return;
+        }
+        sauna.onStructureFormed();
+        if (!sauna.isFormed()) {
+            h.fail("Expected sauna.isFormed() == true without PASSTHROUGH_HATCH");
+            return;
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "gameplay_screen", timeoutTicks = 80)
+    public static void removingTiltReceiverDropsSteamRateAndUnformedVoltageIsEv(GameTestHelper h) {
+        var def = SkufMultiblockMachines.SAUNA_EGORA;
+        var cells = def.getMatchingShapes().get(0).getBlocks();
+        BlockPos origin = new BlockPos(2, 1, 2);
+        BlockPos controllerRel = null;
+        BlockPos cavityAirRel = null;
+        for (int x = 0; x < cells.length; x++) {
+            for (int y = 0; y < cells[x].length; y++) {
+                for (int z = 0; z < cells[x][y].length; z++) {
+                    var state = cells[x][y][z].getBlockState();
+                    BlockPos pos = origin.offset(x, y, z);
+                    if (state.is(def.getBlock())) controllerRel = pos;
+                    if (!state.isAir()) {
+                        h.setBlock(pos, state);
+                    } else if (y == 1 && cavityAirRel == null && x > 2 && z > 2) {
+                        cavityAirRel = pos;
+                    }
+                }
+            }
+        }
+        if (controllerRel == null || cavityAirRel == null) {
+            h.fail("Missing controller or cavity cell");
+            return;
+        }
+        var sauna = (SaunaEgoraMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(controllerRel));
+        if (sauna == null) {
+            h.fail("Missing sauna controller");
+            return;
+        }
+        if (sauna.getMaxVoltage() != GTValues.V[GTValues.EV]) {
+            h.fail("Expected unformed getMaxVoltage() == " + GTValues.V[GTValues.EV] + ", got " +
+                    sauna.getMaxVoltage());
+            return;
+        }
+        h.setBlock(cavityAirRel, SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].getBlock());
+        if (!sauna.checkPatternWithLock()) {
+            h.fail("Failed to form sauna with tilt machine inside");
+            return;
+        }
+        sauna.onStructureFormed();
+        if (sauna.getSaunaReceiverCount() != 1) {
+            h.fail("Expected 1 bound receiver, got " + sauna.getSaunaReceiverCount());
+            return;
+        }
+        int rateWithMachine = sauna.getWarmVibeSteamRatePerSecond();
+        h.setBlock(cavityAirRel, Blocks.AIR);
+        if (sauna.getSaunaReceiverCount() != 0) {
+            h.fail("Expected 0 receivers after breaking tilt machine, got " + sauna.getSaunaReceiverCount());
+            return;
+        }
+        if (sauna.getWarmVibeSteamRatePerSecond() >= rateWithMachine) {
+            h.fail("Expected steam rate to drop after removing tilt machine, before=" + rateWithMachine + " after=" +
+                    sauna.getWarmVibeSteamRatePerSecond());
+            return;
+        }
+        sauna.onStructureInvalid();
+        sauna.getRecipeLogic().serverTick();
         h.succeed();
     }
 }

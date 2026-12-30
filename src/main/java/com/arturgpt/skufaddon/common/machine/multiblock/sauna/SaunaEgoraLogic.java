@@ -100,6 +100,10 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
                 setWaiting(Component.translatable("skufaddon.multiblock.sauna_egora.steam_output_full"));
                 return;
             }
+            if (!getMachine().isHot() && heatDelta(false) <= 0) {
+                setWaiting(Component.translatable("skufaddon.multiblock.sauna_egora.maintenance_stall"));
+                return;
+            }
             if (!consumeWater()) {
                 if (progress > 0 && machine.regressWhenWaiting()) {
                     this.progress = 1;
@@ -175,7 +179,7 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
         }
     }
 
-    private void adjustHeat(boolean declined) {
+    private int heatDelta(boolean declined) {
         int amount = BASE_HEAT_AMOUNT + (3 * (getTierDifference() + 1));
         if (declined) {
             amount *= -1;
@@ -183,7 +187,11 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
         if (maintenanceMachine != null) {
             amount -= maintenanceMachine.getNumMaintenanceProblems();
         }
-        getMachine().applyHeatDelta(amount);
+        return amount;
+    }
+
+    private void adjustHeat(boolean declined) {
+        getMachine().applyHeatDelta(heatDelta(declined));
     }
 
     private boolean consumeEnergy() {

@@ -98,6 +98,10 @@ public abstract class PaidBatchMachine extends WorkableElectricMultiblockMachine
         return true;
     }
 
+    protected String outputFullKey() {
+        return "skufaddon.end.output";
+    }
+
     protected abstract void completed(com.gregtechceu.gtceu.api.recipe.GTRecipe recipe);
 
     private static final class BatchLogic extends RecipeLogic {
@@ -138,7 +142,7 @@ public abstract class PaidBatchMachine extends WorkableElectricMultiblockMachine
             var result = RecipeHelper.handleRecipe(machine, lastRecipe, IO.OUT, lastRecipe.outputs,
                     Collections.emptyMap(), false, true);
             if (!result.isSuccess()) {
-                setWaiting(Component.translatable("skufaddon.collider.full"));
+                setWaiting(Component.translatable(machine.outputFullKey()));
                 return;
             }
             var paid = lastRecipe;

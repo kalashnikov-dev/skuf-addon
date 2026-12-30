@@ -1,5 +1,6 @@
 package com.arturgpt.skufaddon.common.machine.multiblock.endgame;
 
+import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.capability.recipe.*;
 import com.gregtechceu.gtceu.api.machine.*;
 import com.gregtechceu.gtceu.api.recipe.*;
@@ -51,7 +52,8 @@ public final class CorrectThingsFactory extends PaidBatchMachine {
             if (getOffsetTimer() % 5 != 0) return;
             if (isFormed() && getOffsetTimer() % 40 == 0 && getLevel() instanceof ServerLevel level)
                 Milestones.nearby(level, getPos(), "factory_built");
-            powered = isFormed() && energyContainer != null && energyContainer.getEnergyStored() > 0;
+            powered = isFormed() && energyContainer != null &&
+                    energyContainer.getEnergyStored() >= GTValues.VA[GTValues.UV];
             load = isFormed() && recipeLogic.isWorking() && recipeLogic.getLastRecipe() != null ?
                     recipeLogic.getLastRecipe().parallels : 0;
         });
@@ -65,7 +67,7 @@ public final class CorrectThingsFactory extends PaidBatchMachine {
 
     public static ModifierFunction parallel(MetaMachine machine, GTRecipe recipe) {
         int n = ParallelLogic.getParallelAmount(machine, recipe, FACTORY_PARALLELS.get());
-        if (n < 1) return ModifierFunction.NULL;
+        if (n < 1) return ModifierFunction.cancel(Component.translatable("skufaddon.end.parallel_fail"));
         if (n == 1) return ModifierFunction.IDENTITY;
         return ModifierFunction.builder().modifyAllContents(ContentModifier.multiplier(n)).eutMultiplier(n).parallels(n)
                 .build();
@@ -123,7 +125,8 @@ public final class CorrectThingsFactory extends PaidBatchMachine {
                     continue;
                 if (cap == ItemRecipeCapability.CAP) {
                     var items = ItemRecipeCapability.CAP.of(c.content).getItems();
-                    if (items.length > 0) lines.add(tr("missing", items[0].getHoverName(), items[0].getCount()));
+                    if (items.length > 0 && !IntCircuitBehaviour.isIntegratedCircuit(items[0]))
+                        lines.add(tr("missing", items[0].getHoverName(), items[0].getCount()));
                 } else if (cap == FluidRecipeCapability.CAP) {
                     var fluids = FluidRecipeCapability.CAP.of(c.content).getStacks();
                     if (fluids.length > 0) lines.add(tr("missing", fluids[0].getDisplayName(), fluids[0].getAmount()));
