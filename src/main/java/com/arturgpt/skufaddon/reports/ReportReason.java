@@ -11,7 +11,10 @@ public enum ReportReason {
     REPLAY("replay", 2, "Пересматривал демку втихаря"),
     VIBE("vibe", 4, "Испортил вайб в сауне"),
     RADIATION("radiation", 8, "Списал фид на радиацию"),
-    DENIAL("denial", 16, "Сказал «ваще похуй» и сжёг кабель");
+    DENIAL("denial", 16, "Сказал «ваще похуй» и сжёг кабель"),
+    NO_REG("no_reg", 32, "Нет реги"),
+    BRAIN_ROT("brain_rot", 64, "Мозг гниёт"),
+    FELL_ASLEEP("fell_asleep", 128, "Спать лёг вместо катки");
 
     public static final int MAX_CUSTOM_REASON_LEN = 120;
 

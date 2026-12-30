@@ -2,7 +2,7 @@
 
 Extracts:
 - target_name: online/roster player name or "Бог А" (handles Russian case inflections & nicknames)
-- reasons_mask: bitmask mirroring Java ReportReason enum (1, 2, 4, 8, 16)
+- reasons_mask: bitmask mirroring Java ReportReason enum (1, 2, 4, 8, 16, 32, 64, 128)
 - custom_reason: sanitized transcript snippet (<= 120 chars)
 - needs_picker: True when target is missing or ambiguous (client opens prefilled ReportScreen)
 """
@@ -26,6 +26,9 @@ REPORT_REASONS: dict[int, str] = {
     4: "Испортил вайб в сауне",
     8: "Списал фид на радиацию",
     16: "Сказал «ваще похуй» и сжёг кабель",
+    32: "Нет реги",
+    64: "Мозг гниёт",
+    128: "Спать лёг вместо катки",
 }
 
 _BOG_A_ALIASES: tuple[str, ...] = (
@@ -72,6 +75,9 @@ _REASON_PATTERNS: tuple[tuple[int, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
+    (32, re.compile(r"\b(?:нет\s+реги|не\s+летит|реги\s+нет|пинг[а-я]*)\b", re.IGNORECASE)),
+    (64, re.compile(r"\b(?:мозг[а-я]*\s+гни[её]т|гни[её]т\s+мозг|брейнрот|тупит|затупил[а-я]*)\b", re.IGNORECASE)),
+    (128, re.compile(r"\b(?:спать\s+л[её]г|л[её]г\s+спать|уснул[а-я]*|заснул[а-я]*|проспал[а-я]*)\b", re.IGNORECASE)),
 )
 
 _RU_ENDINGS = (

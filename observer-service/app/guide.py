@@ -29,7 +29,7 @@ _GUIDE_QUERY_RE = re.compile(
     r"|че\s+(?:делат|тут|с\s+этим|с\s+этой|дальше|за\s+блок|за\s+штук)"
     r"|в\s+сундук\w*|зачем\s+нуж|из\s+чего|рецепт|крафт|квест\w*|прогресс\w*|глав[аыеу]?|тир[аы]?"
     r"|скуфит\w*|похуит\w*|жижняк\w*|нормис|честн\w*\s+стал|чпу|jei|emi|грегтех|gtceu|вольтаж|напряжен"
-    r"|помоги\b|steam\b|стим\w*|паров\w*|грязн\w*\s+двор\w*|lv\b|mv\b|hv\b|ev\b|iv\b|luv\b|zpm\b|uhv\b))",
+    r"|помоги\b|steam\b|стим\w*|паров\w*|перв\w*\s+смен\w*|lv\b|mv\b|hv\b|ev\b|iv\b|luv\b|zpm\b|uhv\b))",
     re.IGNORECASE,
 )
 
@@ -48,15 +48,15 @@ _BOOK_OPEN_ASK_RE = re.compile(
 )
 
 _CHAPTER_ALIAS_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("steam", re.compile(r"\b(?:steam|стим\w*|паров\w*|грязн\w*\s+двор\w*)\b", re.IGNORECASE)),
-    ("lv", re.compile(r"\b(?:lv|лв|чпу[-\s]?станк\w*)\b", re.IGNORECASE)),
-    ("mv", re.compile(r"\b(?:mv|мв|разрабск\w*\s+неоднознач\w*)\b", re.IGNORECASE)),
+    ("steam", re.compile(r"\b(?:steam|стим\w*|паров\w*|перв\w*\s+смен\w*)\b", re.IGNORECASE)),
+    ("lv", re.compile(r"\b(?:lv|лв|пот\s+пош[её]л)\b", re.IGNORECASE)),
+    ("mv", re.compile(r"\b(?:mv|мв|людск\w*\s+сборк\w*)\b", re.IGNORECASE)),
     ("hv", re.compile(r"\b(?:hv|хв|челябинск\w*\s+провал\w*)\b", re.IGNORECASE)),
     ("ev", re.compile(r"\b(?:ev|ев|саун\w*\s+егора)\b", re.IGNORECASE)),
     ("iv", re.compile(r"\b(?:iv|ив|абсолютн\w*\s+похуизм\w*)\b", re.IGNORECASE)),
-    ("luv", re.compile(r"\b(?:luv|лув|распаден\w*\s+смысла)\b", re.IGNORECASE)),
-    ("zpm", re.compile(r"\b(?:zpm|зпм|сингулярн\w*\s+поряд\w*)\b", re.IGNORECASE)),
-    ("uv", re.compile(r"\b(?:uv|ув|обращен\w*\s+энтроп\w*)\b", re.IGNORECASE)),
+    ("luv", re.compile(r"\b(?:luv|лув|ровн\w*\s+базар\w*)\b", re.IGNORECASE)),
+    ("zpm", re.compile(r"\b(?:zpm|зпм|тих\w*\s+час\w*)\b", re.IGNORECASE)),
+    ("uv", re.compile(r"\b(?:uv|ув|строг\w*\s+режим\w*)\b", re.IGNORECASE)),
     ("uhv", re.compile(r"\b(?:uhv|ухв|деревенск\w*\s+поко\w*)\b", re.IGNORECASE)),
 )
 

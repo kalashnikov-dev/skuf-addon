@@ -94,10 +94,10 @@ def test_game_guide_builds_grounded_context_from_snapshot_and_quests() -> None:
         "ftb_quests": {
             "completed_count": 1,
             "total_count": 51,
-            "current_chapter": "Steam - Грязный двор",
+            "current_chapter": "Steam - Первая смена",
             "frontier": [
-                {"id": "664BF6490CB41688", "chapter": "Steam - Грязный двор", "title": "Прах Нормиса"},
-                {"id": "4B5F2702876AE320", "chapter": "Steam - Грязный двор", "title": "Слитки Скуфита"},
+                {"id": "664BF6490CB41688", "chapter": "Steam - Первая смена", "title": "Прах Нормиса"},
+                {"id": "4B5F2702876AE320", "chapter": "Steam - Первая смена", "title": "Слитки Скуфита"},
             ],
         },
     }
@@ -248,19 +248,19 @@ def test_game_guide_progression_includes_chapters_beyond_steam() -> None:
     guide = GameGuide()
     steam_snap = {
         "ftb_quests": {
-            "current_chapter": "Steam - Грязный двор",
+            "current_chapter": "Steam - Первая смена",
             "completed_count": 0,
             "total_count": 51,
-            "frontier": [{"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Грязный двор"}],
+            "frontier": [{"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Первая смена"}],
         }
     }
     ctx_prog = guide.build_guide_context(
         "подскажи с каких квестов начинать и какая по ним прогрессия",
         steam_snap,
     )
-    assert "Steam - Грязный двор" in ctx_prog
-    assert "LV - ЧПУ-станкчанин" in ctx_prog
-    assert "MV - Разрабская неоднозначность" in ctx_prog
+    assert "Steam - Первая смена" in ctx_prog
+    assert "LV - Пот Пошел" in ctx_prog
+    assert "MV - Людская сборка" in ctx_prog
     assert "HV - Челябинский Провал" in ctx_prog
     assert "EV - Сауна Егора" in ctx_prog
     assert "IV - Абсолютный Похуизм" in ctx_prog
@@ -269,7 +269,7 @@ def test_game_guide_progression_includes_chapters_beyond_steam() -> None:
 
     # Follow-up without explicit keywords like 'прогрессия' still surfaces next chapters
     ctx_followup = guide.build_guide_context("посерчи какие еще квесты после этго", steam_snap)
-    assert "LV - ЧПУ-станкчанин" in ctx_followup
+    assert "LV - Пот Пошел" in ctx_followup
     assert "Тлеющий Пукан" in ctx_followup
 
     # Specific tier lookup works even without FTB snapshot
@@ -296,16 +296,16 @@ def test_game_guide_chapter_steam_cyrillic_returns_all_chapter_quests() -> None:
 
     assert is_guide_query("че там в стиме") is True
     assert is_guide_query("назови квесты в главе стим") is True
-    assert is_guide_query("что в грязном дворе по заданиям") is True
+    assert is_guide_query("что в первой смене по заданиям") is True
 
     guide = GameGuide()
     steam_snap = {
         "ftb_quests": {
-            "current_chapter": "Steam - Грязный двор",
+            "current_chapter": "Steam - Первая смена",
             "completed_count": 0,
             "total_count": 51,
             "frontier": [
-                {"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Грязный двор"}
+                {"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Первая смена"}
             ],
         }
     }
@@ -318,7 +318,7 @@ def test_game_guide_chapter_steam_cyrillic_returns_all_chapter_quests() -> None:
         assert "Честная Сталь" in ctx, q
         # Specific chapter listing must NOT push the "press ~ (yo)" dodge or unrelated MV/LV/ZPM quests
         assert "Как открыть книгу квестов" not in ctx, q
-        assert "Жижняк" not in ctx and "Стабилизатор Смысла" not in ctx, q
+        assert "Жижняк" not in ctx and "Держатель Базара" not in ctx, q
 
     # Even larger chapters (LV=12) list all their quests when explicitly asked about that chapter
     ctx_lv = guide.build_guide_context("назови квесты в главе лв")
@@ -345,11 +345,11 @@ def test_game_guide_scene_only_and_anti_spoiler_prevents_random_mv_leaks() -> No
         "pos": [10, 64, -20],
         "biome": "minecraft:plains",
         "ftb_quests": {
-            "current_chapter": "Steam - Грязный двор",
+            "current_chapter": "Steam - Первая смена",
             "completed_count": 0,
             "total_count": 51,
             "frontier": [
-                {"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Грязный двор"}
+                {"id": "49C5E0626E9485DA", "title": "Скуфит из земли", "chapter": "Steam - Первая смена"}
             ],
         },
     }
@@ -434,14 +434,14 @@ def test_events_endpoint_banter_with_scene_telemetry_does_not_leak_mv_or_guide_n
                             "pos": [0, 64, 0],
                             "biome": "minecraft:plains",
                             "ftb_quests": {
-                                "current_chapter": "Steam - Грязный двор",
+                                "current_chapter": "Steam - Первая смена",
                                 "completed_count": 0,
                                 "total_count": 51,
                                 "frontier": [
                                     {
                                         "id": "49C5E0626E9485DA",
                                         "title": "Скуфит из земли",
-                                        "chapter": "Steam - Грязный двор",
+                                        "chapter": "Steam - Первая смена",
                                     }
                                 ],
                             },

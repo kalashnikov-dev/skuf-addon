@@ -56,6 +56,18 @@ public final class ReportLedgerGameTest {
             return;
         }
 
+        int extendedMask = ReportReason.NO_REG.bit | ReportReason.BRAIN_ROT.bit | ReportReason.FELL_ASLEEP.bit;
+        if (!ReportReason.valid(extendedMask)) {
+            helper.fail("ReportReason.valid rejected new bits: " + extendedMask);
+            return;
+        }
+        List<String> extendedRu = ReportReason.describeMaskRu(extendedMask);
+        if (extendedRu.size() != 3 || !extendedRu.contains("Нет реги") ||
+                !extendedRu.contains("Мозг гниёт") || !extendedRu.contains("Спать лёг вместо катки")) {
+            helper.fail("Unexpected extended Russian reason labels: " + extendedRu);
+            return;
+        }
+
         // NBT save -> load round-trip must preserve counts and target history
         CompoundTag saved = ledger.save(new CompoundTag());
         ReportLedger reloaded = ReportLedger.load(saved);

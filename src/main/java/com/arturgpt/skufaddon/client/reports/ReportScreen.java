@@ -79,7 +79,7 @@ final class ReportScreen extends Screen {
     @Override
     protected void init() {
         panelWidth = Math.min(290, width - 12);
-        panelHeight = Math.min(234, height - 8);
+        panelHeight = Math.min(page == Page.REASONS ? 286 : 234, height - 8);
         left = (width - panelWidth) / 2;
         top = (height - panelHeight) / 2;
         customReasonBox = null;
@@ -197,10 +197,16 @@ final class ReportScreen extends Screen {
     }
 
     private void initReasons() {
-        int y = top + 40;
-        for (ReportReason reason : ReportReason.values()) {
-            Checkbox check = new Checkbox(left + 12, y, panelWidth - 24, 20, Component.translatable(reason.key),
-                    (mask & reason.bit) != 0) {
+        ReportReason[] reasons = ReportReason.values();
+        int y = top + 36;
+        int bottomY = bottom();
+        int editY = bottomY - 24;
+        int maxListHeight = (editY - 14) - y;
+        int step = Math.max(16, Math.min(21, maxListHeight / Math.max(1, reasons.length)));
+        int checkHeight = Math.min(20, step);
+        for (ReportReason reason : reasons) {
+            Checkbox check = new Checkbox(left + 12, y, panelWidth - 24, checkHeight,
+                    Component.translatable(reason.key), (mask & reason.bit) != 0) {
 
                 @Override
                 public void onPress() {
@@ -208,15 +214,30 @@ final class ReportScreen extends Screen {
                     mask = selected() ? mask | reason.bit : mask & ~reason.bit;
                     refreshSubmitActive();
                 }
+
+                @Override
+                public void renderWidget(GuiGraphics gui, int mouseX, int mouseY, float partialTick) {
+                    int box = Math.min(14, Math.max(10, getHeight() - 4));
+                    int bx = getX();
+                    int by = getY() + (getHeight() - box) / 2;
+                    int border = isHoveredOrFocused() || selected() ? 0xFFD8AA61 : 0xFF5A656C;
+                    gui.fill(bx, by, bx + box, by + box, border);
+                    gui.fill(bx + 1, by + 1, bx + box - 1, by + box - 1, 0xFF182024);
+                    if (selected()) {
+                        gui.fill(bx + 3, by + 3, bx + box - 3, by + box - 3, 0xFFD8AA61);
+                    }
+                    int textColor = active ? 0xFFE1E6EB : 0xFF8F9DA3;
+                    gui.drawString(font, getMessage(), bx + box + 6, getY() + (getHeight() - 8) / 2, textColor);
+                }
             };
             check.active = !sending;
             addRenderableWidget(check);
-            y += 21;
+            y += step;
         }
         customReasonBox = addRenderableWidget(new EditBox(
                 font,
                 left + 12,
-                y + 15,
+                editY,
                 panelWidth - 24,
                 18,
                 label("custom_label")));

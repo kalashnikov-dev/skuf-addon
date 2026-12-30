@@ -60,6 +60,9 @@ def test_infer_reason_mask_and_clamp() -> None:
     assert infer_reason_mask("пересматривал демку втихаря") == 2
     assert infer_reason_mask("испортил вайб в сауне") == 4
     assert infer_reason_mask("списал фид на радиацию") == 8
+    assert infer_reason_mask("нет реги не летит вообще") == 32
+    assert infer_reason_mask("мозг гниёт уже второй час") == 64
+    assert infer_reason_mask("спать лёг вместо катки") == 128
     assert infer_reason_mask("просто бегает по базе") == 0
 
     long_text = "  привет\n\t" + "а" * 160
