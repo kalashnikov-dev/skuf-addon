@@ -53,6 +53,8 @@ public final class ReportClient {
     }
 
     static List<Component> hudLines() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.options.hideGui || mc.screen != null || mc.player == null) return List.of();
         List<Component> lines = new ArrayList<>();
         if (!players.isEmpty()) {
             lines.add(OPEN.isUnbound() ? Component.translatable("skufaddon.reports.hud_unbound") :
@@ -100,8 +102,8 @@ public final class ReportClient {
 
     @SubscribeEvent
     public static void renderWithoutMap(RenderGuiEvent.Post event) {
+        if (HAS_MINIMAP) return;
         Minecraft mc = Minecraft.getInstance();
-        if (HAS_MINIMAP || mc.options.hideGui || mc.screen != null || mc.player == null) return;
         int y = 6;
         for (Component line : hudLines()) {
             int x = event.getWindow().getGuiScaledWidth() - 6 - mc.font.width(line);
