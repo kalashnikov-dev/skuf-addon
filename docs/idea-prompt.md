@@ -8,12 +8,12 @@
 
 Перед генерацией прочитать:
 
-1. **[archive/philosophy.md](archive/philosophy.md)** — тон и смысл. Мир деградирует, спасение в цепочке рецептов, а не в красоте.
-2. **[archive/concept.md](archive/concept.md)** — механики (§17 режимы линии, §18 «Ваще похуй», §19 термодинамика тильта, §20 Мыпошко, §21 Разбор Геймплея).
-3. **[season1-roadmap.md](season1-roadmap.md)** (активный план) и **[archive/roadmap.md](archive/roadmap.md)** — **§1** (что реально в коде), **§6** (орфаны), **§13** (геймплейный аудит, принятые изменения A+/Б1/C).
-4. **[logic.md](logic.md)** — текущая архитектура кода.
+1. **[skufopedia.html](skufopedia.html)** — актуальный маршрут Steam → UHV, механики и тон квестов.
+2. **[roadmap.md](roadmap.md)** — текущий план проверок и доработок (история — [season1-roadmap.md](season1-roadmap.md) и [archive/roadmap.md](archive/roadmap.md) §1, §6, §13).
+3. **[logic.md](logic.md)** — текущая архитектура кода.
+4. По желанию: **[archive/philosophy.md](archive/philosophy.md)** и **[archive/concept.md](archive/concept.md)** — ранний замысел до кода.
 
-**Приоритет при расхождении:** код > season1-roadmap.md > archive/roadmap.md > archive/concept.md > archive/philosophy.md. В archive/concept.md многое помечено «есть», хотя в коде отсутствует.
+**Приоритет при расхождении:** код > skufopedia.html / FTB Quests > roadmap.md > archive/roadmap.md > archive/concept.md > archive/philosophy.md. В archive/concept.md многое помечено «есть», хотя в коде отсутствует.
 
 ---
 
