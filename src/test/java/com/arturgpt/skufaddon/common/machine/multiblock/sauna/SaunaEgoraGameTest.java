@@ -119,10 +119,67 @@ public final class SaunaEgoraGameTest {
             h.fail("Expected no EU consumed when output is full, drained=" + (initialEnergy - remainingEnergy) + " EU");
             return;
         }
+        if (sauna.isCooling()) h.fail("A blocked sauna must not cool machines for free");
+        int batch = sauna.getWarmVibeSteamAmountPerCycle();
+        outHatch.tank.setFluidInTank(0, SkufMaterials.warmVibeSteam.getFluid(outCap - batch + 1));
+        logic.serverTick();
+        if (!logic.isWaiting() || inHatch.tank.getFluidInTank(0).getAmount() != inCap ||
+                energyHatch.energyContainer.getEnergyStored() != initialEnergy) {
+            h.fail("One mB short of a full batch must still pause the sauna");
+        }
+        outHatch.tank.setFluidInTank(0, SkufMaterials.warmVibeSteam.getFluid(outCap - batch));
+        for (int tick = 0; tick < 19; tick++) logic.serverTick();
+        if (outHatch.tank.getFluidInTank(0).getAmount() != outCap - batch) h.fail("Steam issued too early");
+        outHatch.tank.setFluidInTank(0, SkufMaterials.warmVibeSteam.getFluid(outCap));
+        for (int tick = 0; tick < 25; tick++) logic.serverTick();
+        if (!logic.isWaiting() || sauna.isCooling()) h.fail("Blocked mid-batch sauna kept cooling");
+        outHatch.tank.setFluidInTank(0, SkufMaterials.warmVibeSteam.getFluid(outCap - batch));
+        logic.serverTick();
+        if (!sauna.isCooling() || outHatch.tank.getFluidInTank(0).getAmount() != outCap ||
+                inHatch.tank.getFluidInTank(0).getAmount() != inCap - sauna.getWaterRatePerSecond() ||
+                energyHatch.energyContainer.getEnergyStored() != initialEnergy - 20 * 384) {
+            h.fail("Expected one paid EV batch after freeing exactly one batch of output space");
+        }
+        logic.serverTick();
+        if (!logic.isWaiting() || sauna.isCooling()) h.fail("Cooling continued after the hatch filled");
         h.succeed();
     }
 
-    @GameTest(template = "gameplay_screen", timeoutTicks = 40)
+    @GameTest(template = "gameplay_screen", timeoutTicks = 60)
+    public static void noPowerOrWaterPausesBothInputsAndCooling(GameTestHelper h) {
+        var sauna = formSauna(h);
+        if (sauna == null) return;
+        var water = sauna.getInputFluidHandlers();
+        var energy = sauna.getInputEnergyContainers();
+        var logic = sauna.getRecipeLogic();
+        water.setFluidInTank(0, GTMaterials.Water.getFluid(1000));
+        energy.changeEnergy(383);
+        logic.serverTick();
+        if (!logic.isWaiting() || water.getFluidInTank(0).getAmount() != 1000) {
+            h.fail("Unpowered warmup drained water");
+        }
+        logic.adjustHeatAmount(100);
+        logic.serverTick();
+        if (!logic.isWaiting() || sauna.isCooling() || water.getFluidInTank(0).getAmount() != 1000 ||
+                energy.getEnergyStored() != 383) {
+            h.fail("Hot sauna worked without enough EU");
+        }
+        energy.changeEnergy(1);
+        water.setFluidInTank(0, GTMaterials.Water.getFluid(1));
+        logic.serverTick();
+        if (!logic.isWaiting() || sauna.isCooling() || energy.getEnergyStored() != 384) {
+            h.fail("Sauna spent energy without enough water");
+        }
+        water.setFluidInTank(0, GTMaterials.Water.getFluid(1000));
+        logic.adjustHeatAmount(100);
+        logic.serverTick();
+        if (!sauna.isCooling() || energy.getEnergyStored() != 0 || water.getFluidInTank(0).getAmount() != 996) {
+            h.fail("Expected exactly one paid tick to restart cooling");
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = "gameplay_screen", timeoutTicks = 40, batch = "sauna_water_config")
     public static void waterConsumptionHonorsBaseConfig(GameTestHelper h) {
         var sauna = formSauna(h);
         if (sauna == null) return;
@@ -134,6 +191,22 @@ public final class SaunaEgoraGameTest {
             if (perTick < 8) {
                 h.fail("Expected >= 8 mB/tick when baseWaterConsumeMB=160, got " + perTick);
                 return;
+            }
+            SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB.set(83);
+            var input = sauna.getInputFluidHandlers();
+            input.setFluidInTank(0, GTMaterials.Water.getFluid(1000));
+            sauna.getInputEnergyContainers().changeEnergy(20 * 384);
+            var logic = sauna.getRecipeLogic();
+            logic.adjustHeatAmount(100);
+            for (int tick = 0; tick < 20; tick++) logic.serverTick();
+            if (sauna.getWaterRatePerSecond() != 83 || input.getFluidInTank(0).getAmount() != 917) {
+                h.fail("Non-multiple of 20 was lost from the configured water rate");
+            }
+            SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB.set(1);
+            sauna.getInputEnergyContainers().changeEnergy(20 * 384);
+            for (int tick = 0; tick < 20; tick++) logic.serverTick();
+            if (input.getFluidInTank(0).getAmount() != 916 || !sauna.isCooling()) {
+                h.fail("Expected exactly 1 mB over 20 paid ticks at the minimum configured rate");
             }
         } finally {
             SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB.set(prev);

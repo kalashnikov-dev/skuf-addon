@@ -141,11 +141,11 @@ public final class SkufBalanceConfig {
                 .defineInRange("baseSteamProduceMB", 80, 1, 10000);
 
         SAUNA_STEAM_BONUS_PER_TIER_MB = builder
-                .comment("Additional steam output in mB/s per energy hatch tier above EV. Default: 40")
+                .comment("Additional water input and steam output in mB/s per tier above EV. Default: 40")
                 .defineInRange("steamBonusPerTierMB", 40, 0, 5000);
 
         SAUNA_STEAM_BONUS_PER_TILT_MACHINE_MB = builder
-                .comment("Additional steam output in mB/s per active Tilt machine inside cavity. Default: 60")
+                .comment("Extra water and steam in mB/s per bound Tilt machine, including idle ones. Default: 60")
                 .defineInRange("steamBonusPerTiltMachineMB", 60, 0, 5000);
 
         SAUNA_DRAIN_INTERVAL_TICKS = builder

@@ -53,6 +53,14 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
     @DescSynced
     private int heatAmount;
 
+    // Only paid hot ticks count. Blocking the hatch must not skip the cost of a batch.
+    @Persisted
+    private int steamTicks;
+
+    // Prepaid twentieths of a mB for water rates that do not divide evenly by 20.
+    @Persisted
+    private int waterCredit;
+
     public SaunaEgoraLogic(SaunaEgoraMachine machine) {
         super(machine);
     }
@@ -77,6 +85,8 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
 
     public void resetHeatAmount() {
         this.heatAmount = 0;
+        steamTicks = 0;
+        waterCredit = 0;
     }
 
     public void setDuration(int duration) {
@@ -96,39 +106,38 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
         }
 
         if (maintenanceMachine == null || maintenanceMachine.getNumMaintenanceProblems() < 6) {
-            if (getMachine().isHot() && !canOutputWarmVibeSteam()) {
-                setWaiting(Component.translatable("skufaddon.multiblock.sauna_egora.steam_output_full"));
-                return;
-            }
-            if (!getMachine().isHot() && heatDelta(false) <= 0) {
+            boolean hot = getMachine().isHot();
+            if (!hot && heatDelta(false) <= 0) {
                 setWaiting(Component.translatable("skufaddon.multiblock.sauna_egora.maintenance_stall"));
                 return;
             }
-            if (!consumeWater()) {
-                if (progress > 0 && machine.regressWhenWaiting()) {
-                    this.progress = 1;
-                }
-                if (machine.self().getOffsetTimer() % duration == 0) {
-                    adjustHeat(true);
-                }
-                setWaiting(Component.translatable("gtceu.recipe_logic.insufficient_in").append(": ")
-                        .append(GTMaterials.Water.getLocalizedName()));
+            int batch = getMachine().getWarmVibeSteamAmountPerCycle();
+            if (outputFluidHandler == null || GTTransferUtils.fillFluidAccountNotifiableList(outputFluidHandler,
+                    SkufMaterials.warmVibeSteam.getFluid(batch), FluidAction.SIMULATE) < batch) {
+                setWaiting(Component.translatable("skufaddon.multiblock.sauna_egora.steam_output_full"));
+                return;
+            }
+            int rate = getMachine().getWaterRatePerSecond();
+            int amount = waterForTick(rate);
+            FluidStack water = GTMaterials.Water.getFluid(amount);
+            if (inputFluidHandler == null || (amount > 0 && GTTransferUtils.drainFluidAccountNotifiableList(
+                    inputFluidHandler, water, FluidAction.SIMULATE).getAmount() < amount)) {
+                waitForInput(GTMaterials.Water.getLocalizedName());
                 return;
             }
             if (!consumeEnergy()) {
-                if (progress > 0 && machine.regressWhenWaiting()) {
-                    this.progress = 1;
-                }
-                if (machine.self().getOffsetTimer() % duration == 0) {
-                    adjustHeat(true);
-                }
-                setWaiting(Component.translatable("gtceu.recipe_logic.insufficient_in").append(": ")
-                        .append(EURecipeCapability.CAP.getName()));
+                waitForInput(EURecipeCapability.CAP.getName());
                 return;
             }
+            if (amount > 0) {
+                GTTransferUtils.drainFluidAccountNotifiableList(inputFluidHandler, water, FluidAction.EXECUTE);
+            }
+            waterCredit += amount * 20 - rate;
             setStatus(Status.WORKING);
-            if (getMachine().isHot()) {
-                tryProduceWarmVibeSteam();
+            if (hot && ++steamTicks == FLUID_PRODUCTION_INTERVAL) {
+                GTTransferUtils.fillFluidAccountNotifiableList(outputFluidHandler,
+                        SkufMaterials.warmVibeSteam.getFluid(batch), FluidAction.EXECUTE);
+                steamTicks = 0;
             }
             if (progress++ < getMaxProgress()) {
                 if (!machine.onWorking()) {
@@ -153,30 +162,18 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
         }
     }
 
-    private boolean canOutputWarmVibeSteam() {
-        if (outputFluidHandler == null) {
-            return true;
-        }
-        int amount = getMachine().getWarmVibeSteamAmountPerCycle();
-        FluidStack stack = SkufMaterials.warmVibeSteam.getFluid(amount);
-        return GTTransferUtils.fillFluidAccountNotifiableList(outputFluidHandler, stack, FluidAction.SIMULATE) >=
-                amount;
+    int waterForTick(int rate) {
+        return (rate + 19 - waterCredit) / 20;
     }
 
-    private void tryProduceWarmVibeSteam() {
-        if (outputFluidHandler == null) {
-            return;
+    private void waitForInput(Component input) {
+        if (progress > 0 && machine.regressWhenWaiting()) {
+            progress = 1;
         }
-        if (machine.self().getOffsetTimer() % FLUID_PRODUCTION_INTERVAL != 0) {
-            return;
+        if (machine.self().getOffsetTimer() % duration == 0) {
+            adjustHeat(true);
         }
-
-        int amount = getMachine().getWarmVibeSteamAmountPerCycle();
-        FluidStack stack = SkufMaterials.warmVibeSteam.getFluid(amount);
-        int filled = GTTransferUtils.fillFluidAccountNotifiableList(outputFluidHandler, stack, FluidAction.EXECUTE);
-        if (filled <= 0) {
-            setWaiting(Component.translatable("skufaddon.multiblock.sauna_egora.steam_output_full"));
-        }
+        setWaiting(Component.translatable("gtceu.recipe_logic.insufficient_in").append(": ").append(input));
     }
 
     private int heatDelta(boolean declined) {
@@ -205,21 +202,6 @@ public class SaunaEgoraLogic extends RecipeLogic implements IWorkable {
             }
         }
         return false;
-    }
-
-    private boolean consumeWater() {
-        if (inputFluidHandler == null) {
-            return false;
-        }
-        int amount = getMachine().getWaterAmountPerTick();
-        FluidStack toDrain = GTMaterials.Water.getFluid(amount);
-        FluidStack drained = GTTransferUtils.drainFluidAccountNotifiableList(
-                inputFluidHandler, toDrain, FluidAction.SIMULATE);
-        if (drained.isEmpty() || drained.getAmount() < amount) {
-            return false;
-        }
-        GTTransferUtils.drainFluidAccountNotifiableList(inputFluidHandler, toDrain, FluidAction.EXECUTE);
-        return true;
     }
 
     private int getTierDifference() {

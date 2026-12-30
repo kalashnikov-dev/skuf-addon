@@ -284,10 +284,10 @@ multiplier = 1.0 + (tiltLevel / 100) * 3.0
 - `tiltLevel` (`@Persisted @DescSynced`)
 - `ticksAtMaxTilt` (`@Persisted @DescSynced`)
 
-Каждые `TILT_GROW_INTERVAL` тиков на сервере:
+Сервер проверяет режим на каждом тике. Рост и естественный спад УТ зависят от `tiltGrowIntervalTicks`, охлаждение Сауной от `tiltDrainIntervalTicks`. По умолчанию оба интервала равны 40 тикам.
 
-1. **В активной сауне** (`ISaunaReceiver` → provider ≠ null && `isHot()`):
-   - УТ уменьшается, `ticksAtMaxTilt = 0`
+1. **В активной сауне** (`ISaunaProvider.isCooling()`)
+   - УТ уменьшается раз в `tiltDrainIntervalTicks` тиков, `ticksAtMaxTilt = 0`
 2. **Иначе, если работает** (`isWorking && isWorkingEnabled`):
    - УТ < 100 → `tiltLevel++`
    - УТ == 100 → `ticksAtMaxTilt++`
@@ -320,7 +320,8 @@ Glow:
 
 ```java
 public interface ISaunaProvider {
-    boolean isHot();  // жар ≥ 95%
+    boolean isHot();      // жар ≥ 95%
+    boolean isCooling();  // контроллер прогрет и работает
 }
 
 public interface ISaunaReceiver {
@@ -341,8 +342,8 @@ public interface ISaunaReceiver {
 
 1. Нагревается (накапливает `heatAmount` 0…100), пока есть энергия EV+ и вода.
 2. При `heatAmount ≥ 95` считается **горячей** (`isHot()`).
-3. Горячая сауна остужает все `ISaunaReceiver` (tilt-машины), найденные в полости при формации структуры.
-4. Пока горячая — пассивно производит **Тёплый Вайбовый Пар** (`warmVibeSteam`) в fluid export hatch.
+3. Пока горячая сауна работает, она остужает все `ISaunaReceiver` (tilt-машины), найденные в полости при формации структуры.
+4. За 20 тиков работы при жаре от 95% выдаёт **Тёплый Вайбовый Пар** (`warmVibeSteam`) в выходной люк.
 
 Рецепт-тайп `sauna_egora` в JEI/EMI — **информационный**; реальная логика в `SaunaEgoraLogic`, не через обычный GT recipe match.
 
@@ -358,8 +359,8 @@ public interface ISaunaReceiver {
 
 1. Если тир < EV → waiting «энерговвод EV+».
 2. Если maintenance проблем ≥ 6 → остывание, IDLE.
-3. Иначе: drain воды → drain энергии → WORKING.
-4. Если hot → попытка выдать пар раз в 20 тиков.
+3. Сауна ждёт, если прогрев невозможен из-за обслуживания, не хватает места для полной порции пара, воды или энергии. В ожидании нет расхода ресурсов и охлаждения станков.
+4. При успешной проверке списываются энергия и вода. В горячей сауне счётчик выпуска пара растёт только в такие тики. Пауза сохраняет прогресс партии.
 5. По завершении цикла (`duration` = 400) → `adjustHeat(false)` (нагрев).
 6. При нехватке ресурсов → `adjustHeat(true)` (остывание) по таймеру.
 
@@ -368,7 +369,7 @@ public interface ISaunaReceiver {
 - пока не hot: `VA[tier]` за тик;
 - когда hot: `max(8, 3 * V[tier] / 16)` (дешевле держать жар).
 
-**Вода:** `max(1, steamPerCycle / 20)` mB/тик.
+Расход воды в мБ/с равен `baseWaterConsumeMB` плюс те же прибавки за тир и станки, что у пара. Дробные доли расхода за тик переносятся на следующий тик. Базовый выход пара задаётся отдельно через `baseSteamProduceMB`.
 
 **Пар за цикл (20 тиков):**
 
@@ -475,7 +476,7 @@ Y3–Y5:      только ##P## (труба)
 | Размер | **18 × 11 × 3** |
 | Energy | EV…MAX, 1–3 hatch |
 | Fluid | 1 import, 1–2 export |
-| Passthrough | 1–16 (для tilt-машин / кабелей) |
+| Passthrough | 0–16 (для подачи энергии внутрь) |
 | Полость | air / машины-ресиверы |
 
 Контроллер крафтится из Ядра Егора + 2× Нормисной Сингулярности + frames похуита + стабилизированный вайб (EV).

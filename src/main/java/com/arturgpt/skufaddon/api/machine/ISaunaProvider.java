@@ -8,9 +8,14 @@ package com.arturgpt.skufaddon.api.machine;
 public interface ISaunaProvider {
 
     /**
-     * @return whether the sauna is currently hot enough to affect its receivers
+     * @return whether the sauna is at operating temperature
      */
     boolean isHot();
+
+    /** A hot controller may be waiting for resources or output space. */
+    default boolean isCooling() {
+        return isHot();
+    }
 
     /**
      * Called when a bound receiver is removed from the world so the provider drops stale references.

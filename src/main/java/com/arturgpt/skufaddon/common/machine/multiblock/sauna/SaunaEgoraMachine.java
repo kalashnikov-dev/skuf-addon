@@ -2,6 +2,7 @@ package com.arturgpt.skufaddon.common.machine.multiblock.sauna;
 
 import com.arturgpt.skufaddon.api.machine.ISaunaProvider;
 import com.arturgpt.skufaddon.api.machine.ISaunaReceiver;
+import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
 
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.capability.IEnergyContainer;
@@ -44,15 +45,10 @@ import java.util.Set;
 
 /**
  * Controller for the Sauna Egora multiblock. Acts as an {@link ISaunaProvider}: while the structure
- * is hot it relaxes (lowers) the tilt level of any {@link ISaunaReceiver} tilt machines that were
+ * is hot and running it lowers the tilt level of any {@link ISaunaReceiver} tilt machines that were
  * found inside its cavity when the structure formed.
  */
 public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine implements ISaunaProvider, IDisplayUIMachine {
-
-    /** mB produced per {@link SaunaEgoraLogic#FLUID_PRODUCTION_INTERVAL} while hot. */
-    public static final int STEAM_BASE_MB = 80;
-    public static final int STEAM_MB_PER_TIER = 40;
-    public static final int STEAM_MB_PER_TILT = 60;
 
     protected static final ManagedFieldHolder MANAGED_FIELD_HOLDER = new ManagedFieldHolder(
             SaunaEgoraMachine.class, WorkableMultiblockMachine.MANAGED_FIELD_HOLDER);
@@ -205,51 +201,35 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
         return getRecipeLogic().getHeatAmount() >= SaunaEgoraLogic.HEAT_AMOUNT_THRESHOLD;
     }
 
+    @Override
+    public boolean isCooling() {
+        return isFormed() && isHot() && getRecipeLogic().isWorking();
+    }
+
     public int getSaunaReceiverCount() {
         return saunaReceivers != null ? saunaReceivers.size() : 0;
     }
 
-    /** mB of warm vibe steam per production cycle while the sauna is hot. */
+    private int fluidBonusPerSecond() {
+        return Math.max(0, getTier() - GTValues.EV) * SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TIER_MB.get() +
+                getSaunaReceiverCount() * SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TILT_MACHINE_MB.get();
+    }
+
     public int getWarmVibeSteamAmountPerCycle() {
-        int baseSteam = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_BASE_STEAM_PRODUCE_MB != null ?
-                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_BASE_STEAM_PRODUCE_MB.get() :
-                STEAM_BASE_MB;
-        int tierBonusMB = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TIER_MB != null ?
-                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TIER_MB.get() :
-                STEAM_MB_PER_TIER;
-        int tiltBonusMB = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TILT_MACHINE_MB !=
-                null ? com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TILT_MACHINE_MB.get() : STEAM_MB_PER_TILT;
-
-        int tierBonus = Math.max(0, getTier() - GTValues.EV) * tierBonusMB;
-        int tiltBonus = getSaunaReceiverCount() * tiltBonusMB;
-        return baseSteam + tierBonus + tiltBonus;
+        return getWarmVibeSteamRatePerSecond() * SaunaEgoraLogic.FLUID_PRODUCTION_INTERVAL / 20;
     }
 
-    /** mB per second at 20-tick production interval. */
     public int getWarmVibeSteamRatePerSecond() {
-        return getWarmVibeSteamAmountPerCycle() * 20 / SaunaEgoraLogic.FLUID_PRODUCTION_INTERVAL;
+        return SkufBalanceConfig.SAUNA_BASE_STEAM_PRODUCE_MB.get() + fluidBonusPerSecond();
     }
 
-    /** Water consumed per tick while the sauna is running (scales with steam output). */
+    /** Water due for the next paid tick, including fractional credit. */
     public int getWaterAmountPerTick() {
-        int baseWater = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB != null ?
-                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB.get() :
-                STEAM_BASE_MB;
-        int tierBonusMB = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TIER_MB != null ?
-                com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TIER_MB.get() :
-                STEAM_MB_PER_TIER;
-        int tiltBonusMB = com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TILT_MACHINE_MB !=
-                null ? com.arturgpt.skufaddon.common.config.SkufBalanceConfig.SAUNA_STEAM_BONUS_PER_TILT_MACHINE_MB.get() : STEAM_MB_PER_TILT;
-
-        int tierBonus = Math.max(0, getTier() - GTValues.EV) * tierBonusMB;
-        int tiltBonus = getSaunaReceiverCount() * tiltBonusMB;
-        int waterPerCycle = baseWater + tierBonus + tiltBonus;
-        return Math.max(1, waterPerCycle / SaunaEgoraLogic.FLUID_PRODUCTION_INTERVAL);
+        return getRecipeLogic().waterForTick(getWaterRatePerSecond());
     }
 
-    /** mB of water per second at 20-tick production interval. */
     public int getWaterRatePerSecond() {
-        return getWaterAmountPerTick() * 20;
+        return SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB.get() + fluidBonusPerSecond();
     }
 
     @Override
@@ -263,7 +243,10 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
 
             if (!isWorkingEnabled()) {
                 textList.add(Component.translatable("gtceu.multiblock.work_paused"));
-            } else if (isActive()) {
+            } else if (recipeLogic.isWaiting()) {
+                textList.add(Component.translatable("gtceu.multiblock.waiting").withStyle(ChatFormatting.RED));
+                textList.addAll(recipeLogic.getFancyTooltip());
+            } else if (recipeLogic.isWorking()) {
                 textList.add(Component.translatable("gtceu.multiblock.running"));
                 int currentProgress = (int) (recipeLogic.getProgressPercent() * 100);
                 double maxInSec = recipeLogic.getDuration() / 20.0d;
@@ -274,15 +257,11 @@ public class SaunaEgoraMachine extends WorkableElectricMultiblockMachine impleme
                 textList.add(Component.translatable("gtceu.multiblock.idling"));
             }
 
-            if (recipeLogic.isWaiting()) {
-                textList.add(Component.translatable("gtceu.multiblock.waiting").withStyle(ChatFormatting.RED));
-            }
-
-            if (isHot()) {
+            if (isCooling()) {
                 textList.add(Component.translatable("skufaddon.multiblock.sauna_egora.hot"));
                 textList.add(Component.translatable("skufaddon.multiblock.sauna_egora.steam_rate",
                         getWarmVibeSteamRatePerSecond()));
-            } else {
+            } else if (recipeLogic.isWorking()) {
                 textList.add(Component.translatable("skufaddon.multiblock.sauna_egora.cold"));
             }
             textList.add(Component.translatable("skufaddon.multiblock.sauna_egora.heat_amount",

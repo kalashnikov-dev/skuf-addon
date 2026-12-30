@@ -496,7 +496,7 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
     private boolean isInActiveSauna() {
         if (getMachine() instanceof ISaunaReceiver receiver) {
             ISaunaProvider sauna = receiver.getSauna();
-            return sauna != null && sauna.isHot();
+            return sauna != null && sauna.isCooling();
         }
         return false;
     }

@@ -1,7 +1,6 @@
 package com.arturgpt.skufaddon.common.data;
 
 import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
-import com.arturgpt.skufaddon.common.machine.multiblock.sauna.SaunaEgoraMachine;
 
 import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.data.chemical.ChemicalHelper;
@@ -663,8 +662,8 @@ public class SkufRecipes {
     private static void saunaChain(Consumer<FinishedRecipe> provider) {
         // EMI/JEI info recipe — base rate at EV with no Tilt machines inside; see recipe type tooltips.
         SkufRecipeTypes.SAUNA_EGORA_RECIPES.recipeBuilder("warm_vibe_steam")
-                .inputFluids(GTMaterials.Water.getFluid(SaunaEgoraMachine.STEAM_BASE_MB))
-                .outputFluids(SkufMaterials.warmVibeSteam.getFluid(SaunaEgoraMachine.STEAM_BASE_MB))
+                .inputFluids(GTMaterials.Water.getFluid(SkufBalanceConfig.SAUNA_BASE_WATER_CONSUME_MB.get()))
+                .outputFluids(SkufMaterials.warmVibeSteam.getFluid(SkufBalanceConfig.SAUNA_BASE_STEAM_PRODUCE_MB.get()))
                 .duration(20)
                 .EUt(GTValues.VA[GTValues.EV])
                 .save(provider);
