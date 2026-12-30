@@ -388,9 +388,8 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         if (getMachine().getOffsetTimer() % 10 != 0) {
             return;
         }
-        // Intercept the whole event before either effect, even when both thresholds were crossed at once.
-        boolean checkCables = canCheckCable || (canCheckGear && !hiddenCableDischarged);
-        if (getMachine() instanceof SkufTiltMachine machine && machine.absorbDischarge(checkCables, canCheckGear)) {
+        // A gear discharge can travel along a cable without making the cable a burn target.
+        if (getMachine() instanceof SkufTiltMachine machine && machine.absorbDischarge(canCheckCable, canCheckGear)) {
             hiddenCableDischarged = hiddenGearDischarged = false;
             hiddenHalf = false;
             hiddenRemainder = 0;
@@ -399,7 +398,7 @@ public class SkufTiltRecipeLogic extends RecipeLogic {
         }
         int cablesMelted = 0;
         int gearExploded = 0;
-        if (checkCables) {
+        if (canCheckCable) {
             cablesMelted = HiddenTiltDischarge.burnAttachedCables(getMachine());
             if (cablesMelted > 0) hiddenCableDischarged = true;
         }

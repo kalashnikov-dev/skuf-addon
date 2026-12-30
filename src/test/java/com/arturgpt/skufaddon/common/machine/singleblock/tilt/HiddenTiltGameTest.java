@@ -1,6 +1,7 @@
 package com.arturgpt.skufaddon.common.machine.singleblock.tilt;
 
 import com.arturgpt.skufaddon.SkufAddon;
+import com.arturgpt.skufaddon.common.config.SkufBalanceConfig;
 import com.arturgpt.skufaddon.common.data.SkufItems;
 import com.arturgpt.skufaddon.common.data.SkufSingleblockMachines;
 
@@ -242,6 +243,43 @@ public final class HiddenTiltGameTest {
             } finally {
                 com.arturgpt.skufaddon.common.config.SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.set(prevCable);
                 com.arturgpt.skufaddon.common.config.SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.set(prevGear);
+            }
+        });
+    }
+
+    @GameTest(template = "empty_5x5", timeoutTicks = 60, batch = "tilt_config_gear_only")
+    public static void gearOnlyDischargeIgnoresBareCableUntilBufferConnects(GameTestHelper h) {
+        var pos = new BlockPos(1, 1, 2);
+        var cable = pos.east();
+        h.setBlock(pos, SkufSingleblockMachines.CNC_MACHINE[GTValues.LV].getBlock());
+        var machine = (SkufTiltMachine) MetaMachine.getMachine(h.getLevel(), h.absolutePos(pos));
+        var logic = (SkufTiltRecipeLogic) machine.getRecipeLogic();
+        h.setBlock(cable, GTMaterialBlocks.CABLE_BLOCKS.get(TagPrefix.cableGtSingle, GTMaterials.Tin).get());
+        machine.fuseSlot().insertItem(0, SkufItems.CAPACITOR.asStack(), false);
+        boolean burn = SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.get();
+        boolean explode = SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.get();
+        SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.set(false);
+        SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.set(true);
+        logic.setHiddenTiltForTest(95);
+        h.runAtTickTime(15, () -> {
+            if (!machine.fuseSlot().getStackInSlot(0).is(SkufItems.CAPACITOR.get())) {
+                SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.set(burn);
+                SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.set(explode);
+                h.fail("Gear threshold consumed a capacitor for a disabled cable burn");
+            }
+            h.setBlock(cable.east(), GTMachines.BATTERY_BUFFER_4[GTValues.LV].getBlock());
+        });
+        h.runAtTickTime(30, () -> {
+            try {
+                var buffer = MetaMachine.getMachine(h.getLevel(), h.absolutePos(cable.east()));
+                if (!machine.fuseSlot().getStackInSlot(0).is(SkufItems.BURNT_CAPACITOR.get()) ||
+                        logic.getHiddenTilt() != 0 || !(buffer instanceof BatteryBufferMachine)) {
+                    h.fail("A real gear discharge should still trip the capacitor");
+                }
+                h.succeed();
+            } finally {
+                SkufBalanceConfig.HIDDEN_TILT_ENABLE_CABLE_BURN.set(burn);
+                SkufBalanceConfig.HIDDEN_TILT_ENABLE_GEAR_EXPLODE.set(explode);
             }
         });
     }
