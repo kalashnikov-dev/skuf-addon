@@ -3,20 +3,8 @@ name: Python CI (observer-service & scripts)
 on:
   push:
     branches: ["main"]
-    paths:
-      - "observer-service/**"
-      - "scripts/**"
-      - ".pre-commit-config.yaml"
-      - "ruff.toml"
-      - ".github/workflows/python-ci.yml"
   pull_request:
     branches: ["main"]
-    paths:
-      - "observer-service/**"
-      - "scripts/**"
-      - ".pre-commit-config.yaml"
-      - "ruff.toml"
-      - ".github/workflows/python-ci.yml"
 
 jobs:
   observer-ci:

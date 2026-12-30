@@ -37,5 +37,4 @@ jobs:
       run: ./gradlew runGameTestServer --console=plain
 
     - name: Build with Gradle Wrapper
-      # Auto-fix formatting in CI so spotlessCheck cannot fail the build
-      run: ./gradlew spotlessApply build
+      run: ./gradlew spotlessCheck build

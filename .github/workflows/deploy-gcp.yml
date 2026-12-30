@@ -1,4 +1,5 @@
-# Автодеплой на Google Cloud VM при push в main
+# Деплой на Google Cloud VM (вручную через workflow_dispatch, пока VM не поднята).
+# При возврате VM можно вернуть автодеплой через `workflow_run` после зелёных CI.
 #
 # Нужны Secrets в GitHub (Settings → Secrets and variables → Actions):
 #   GCP_HOST          — External IP, например 35.246.234.79
@@ -11,16 +12,6 @@
 name: Deploy to GCP
 
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "src/**"
-      - "observer-service/**"
-      - "quests/**"
-      - "deploy/**"
-      - "build.gradle"
-      - "gradle.properties"
-      - ".github/workflows/deploy-gcp.yml"
   workflow_dispatch:
     inputs:
       deploy_mod:
@@ -41,36 +32,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      mod: ${{ steps.filter.outputs.mod }}
-      observer: ${{ steps.filter.outputs.observer }}
-      quests: ${{ steps.filter.outputs.quests }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dorny/paths-filter@v4
-        id: filter
-        with:
-          filters: |
-            mod:
-              - 'src/**'
-              - 'build.gradle'
-              - 'gradle.properties'
-              - 'settings.gradle'
-            observer:
-              - 'observer-service/**'
-              - 'deploy/docker-compose.yml'
-              - 'deploy/remote-update.sh'
-            quests:
-              - 'quests/**'
-              - 'deploy/remote-update.sh'
-
   build-mod:
-    needs: changes
-    if: |
-      (github.event_name == 'workflow_dispatch' && inputs.deploy_mod) ||
-      (github.event_name == 'push' && needs.changes.outputs.mod == 'true')
+    if: inputs.deploy_mod
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -90,28 +53,14 @@ jobs:
           if-no-files-found: error
 
   deploy:
-    needs: [changes, build-mod]
+    needs: [build-mod]
     # always(): не блокируем observer/quests, если Java-сборка упала.
     # Jar на VM кладём только при success у build-mod (см. Decide flags).
     if: |
       always() &&
       !cancelled() &&
-      (
-        (github.event_name == 'workflow_dispatch' && (inputs.deploy_mod || inputs.deploy_observer || inputs.deploy_quests)) ||
-        (github.event_name == 'push' && (
-          needs.changes.outputs.mod == 'true' ||
-          needs.changes.outputs.observer == 'true' ||
-          needs.changes.outputs.quests == 'true'
-        ))
-      ) &&
-      (
-        needs.build-mod.result != 'failure' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.deploy_observer || inputs.deploy_quests)) ||
-        (github.event_name == 'push' && (
-          needs.changes.outputs.observer == 'true' ||
-          needs.changes.outputs.quests == 'true'
-        ))
-      )
+      (inputs.deploy_mod || inputs.deploy_observer || inputs.deploy_quests) &&
+      (needs.build-mod.result != 'failure' || inputs.deploy_observer || inputs.deploy_quests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -152,15 +101,9 @@ jobs:
       - name: Decide flags
         id: flags
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            MOD_WANTED="${{ inputs.deploy_mod }}"
-            OBS_WANTED="${{ inputs.deploy_observer }}"
-            QUEST_WANTED="${{ inputs.deploy_quests }}"
-          else
-            MOD_WANTED="${{ needs.changes.outputs.mod }}"
-            OBS_WANTED="${{ needs.changes.outputs.observer }}"
-            QUEST_WANTED="${{ needs.changes.outputs.quests }}"
-          fi
+          MOD_WANTED="${{ inputs.deploy_mod }}"
+          OBS_WANTED="${{ inputs.deploy_observer }}"
+          QUEST_WANTED="${{ inputs.deploy_quests }}"
 
           # Jar только если Gradle реально собрал артефакт
           if [ "$MOD_WANTED" = "true" ] && [ "${{ needs.build-mod.result }}" = "success" ]; then
