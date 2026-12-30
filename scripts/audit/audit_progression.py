@@ -353,12 +353,15 @@ def run_reachability(
                     completed_quests.add(qid)
                     if grant_rewards:
                         for rew in q.get("rewards", []):
-                            item = rew.get("item")
-                            iid = item.get("id") if isinstance(item, dict) else item
-                            if isinstance(iid, str) and is_skuf(iid) and iid not in have:
-                                have.add(iid)
-                                earliest_tier[iid] = tier
-                                first_source[iid] = f"reward:{q['_chapter']}:{q.get('title', qid)}"
+                            # Count a filled bucket as its fluid, exactly as for quest tasks.
+                            if rew.get("type") != "item":
+                                continue
+                            for key in task_keys(rew):
+                                if key in have or not (is_skuf(key) or is_skuf_fluid_key(key)):
+                                    continue
+                                have.add(key)
+                                earliest_tier[key] = tier
+                                first_source[key] = f"reward:{q['_chapter']}:{q.get('title', qid)}"
                                 changed = True
     return have, earliest_tier, first_source, completed_quests
 

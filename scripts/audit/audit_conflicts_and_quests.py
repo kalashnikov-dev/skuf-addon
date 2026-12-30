@@ -186,7 +186,7 @@ def scan_community_pack(
                     if f"'{iid}'" in line or f'"{iid}"' in line:
                         if is_hidden:
                             hidden_hits.append((f"{rel}:{ln}", iid, line.strip()[:120]))
-                        elif "remove" in line:
+                        elif "remove" in line and not re.search(r"\bremoveLoot\s*\(", line):
                             removals_hits.append((f"{rel}:{ln}", iid, line.strip()[:120]))
 
     out.append(f"- KubeJS `remove` hits on Skuf recipe ingredients: **{len(removals_hits)}**")
@@ -203,9 +203,8 @@ def scan_community_pack(
     # FTB Quests merge & ID collision check
     pack_qdir = pack_dir / "config" / "ftbquests" / "quests"
     pack_chapters = pack_qdir / "chapters"
-    addon_files = {p.name for p in addon_chapters_dir.glob("*.snbt")}
-    pack_files = {p.name for p in pack_chapters.glob("*.snbt")} if pack_chapters.exists() else set()
-    filename_collisions = sorted(addon_files & pack_files)
+    addon = {p.name: load_snbt(p) for p in addon_chapters_dir.glob("*.snbt")}
+    installed, outdated, filename_collisions = set(), [], []
 
     pack_id_collisions = []
     if pack_chapters.exists():
@@ -215,6 +214,15 @@ def scan_community_pack(
             except Exception as exc:
                 pack_id_collisions.append((p.name, f"PARSE_ERROR: {exc}"))
                 continue
+            # A deployed copy of our own chapter is not a second, conflicting chapter.
+            expected = addon.get(p.name)
+            if expected:
+                if data.get("id") == expected["id"] and data.get("group") == expected["group"]:
+                    installed.add(p.name)
+                    if data != expected:
+                        outdated.append(p.name)
+                    continue
+                filename_collisions.append(p.name)
             if data.get("id") in skuf_quest_ids:
                 pack_id_collisions.append((p.name, f"chapter id {data.get('id')}"))
             for q in data.get("quests", []):
@@ -223,7 +231,17 @@ def scan_community_pack(
                 for t in q.get("tasks", []):
                     if t.get("id") in skuf_quest_ids:
                         pack_id_collisions.append((p.name, f"task id {t.get('id')}"))
+                for reward in q.get("rewards", []):
+                    if reward.get("id") in skuf_quest_ids:
+                        pack_id_collisions.append((p.name, f"reward id {reward['id']}"))
 
+    groups_path = pack_qdir / "chapter_groups.snbt"
+    groups = load_snbt(groups_path).get("chapter_groups", []) if groups_path.exists() else []
+    missing_groups = {ch["group"] for ch in addon.values()} - {group["id"] for group in groups}
+    out.append(f"- Installed Skuf chapters: **{len(installed)}/{len(addon)}**")
+    out.append(f"- Missing chapter groups: **{sorted(missing_groups) or 'NONE'}**")
+    out.append(f"- Missing chapters: **{sorted(addon.keys() - installed) or 'NONE'}**")
+    out.append(f"- Outdated or modified Skuf chapters: **{outdated or 'NONE'}**")
     out.append(f"- FTB Quests filename collisions: **{filename_collisions or 'NONE'}**")
     out.append(f"- FTB Quests 64-bit ID collisions with pack: **{len(pack_id_collisions)}**")
     for fn, msg in pack_id_collisions[:20]:
