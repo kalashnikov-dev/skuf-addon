@@ -401,7 +401,7 @@
 			id: "7DD52C6B239B035E"
 			advancement: "skufaddon:visit_pgt"
 			icon: "skufaddon:pgt_gate"
-			title: "Войди в Новокопийское через Врата"
+			title: "Войди в Новокопейское через Врата"
 			type: "advancement"
 		}
 		]
@@ -429,7 +429,7 @@
 			id: "32424FC78290EDD1"
 			advancement: "skufaddon:sunset"
 			icon: "skufaddon:last_bus_ticket"
-			title: "Дойди до Дома культуры в Новокопийском"
+			title: "Дойди до Дома культуры в Новокопейском"
 			type: "advancement"
 		}
 		]
